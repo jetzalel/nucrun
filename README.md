@@ -1,2 +1,34 @@
-# nucrun
-polinex nuc run script
+# Nuc Run Macro
+
+  Automates a full Crystal Hollows Nucleus run. Each crystal area is its own module, and all of them run under one **Governor** module that decides what runs next.
+
+  ## Governor
+
+  The governor queues every task and schedules around **Bal**, specifically its respawn timer. Bal is the only task that can jump the queue.
+
+  ### Bal priority rules
+
+  | Situation | What the governor does |
+  | --- | --- |
+  | Bal respawn detected after a task completes | Moves Bal to the top of the queue, completes it, then resumes the other tasks |
+  | A task completes with the Bal crystal still needed, within 5 seconds before Bal spawns | Moves Bal to the top of the queue, completes it, then resumes the other tasks |
+  | Bal respawns mid-module | Finishes the current module, then goes to Bal immediately after |
+  | Bal was missed | Moves on, finishes everything else, then comes back for Bal |
+
+  ### Flow
+
+  1. Queue all modules.
+  2. Before starting the next module, check the Bal respawn timer.
+  3. If Bal is up (or about to be), run Bal first.
+  4. Otherwise run the next module in the queue.
+  5. Repeat until every crystal is collected.
+
+  ## Modules
+
+  | Module | Status |
+  | --- | --- |
+  | Jungle | ✅  Completed |
+  | Precursor | |
+  | Mines of Divan | |
+  | Goblin | |
+  | Bal | |

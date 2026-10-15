@@ -28,7 +28,7 @@
   | Module | Status |
   | --- | --- |
   | Jungle | ✅  Completed |
-  | Precursor | |
+  | Precursor | ✅  Completed |
   | Mines of Divan | |
-  | Goblin | |
+  | Goblin | ✅  Completed |
   | Bal | |

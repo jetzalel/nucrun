@@ -1,0 +1,250 @@
+// full jungle phase: from anywhere in the temple, hand the Jungle Key to the door guardian the waypoints were
+// placed from, etherwarp to green then orange, then hand over to the skip (which ends with the crystal)
+const GUARDIAN_NAME = /door guardian/i;
+const GUARDIAN_SEARCH = 96;
+// guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
+const SAME_GUARDIAN_DIST_SQ = 16;
+const KEY_MATCH = /jungle[ _]key/i;
+const KEY_ACCEPTED = /jungle key!? ?i will open the door|i will open the door/i;
+const GUARDIAN_REACH = 2.8;
+const GUARDIAN_WALK_TIMEOUT_MS = 20000;
+const KEY_TRIES = 3;
+const KEY_CONFIRM_MS = 1500;
+const CROSSHAIR_WAIT_MS = 600;
+const WARP_TIMEOUT_MS = 20000;
+const WARP_ARRIVAL = 1.5;
+const WARP_GAP_MS = [150, 300];
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
+  let run = null;
+
+  function say(msg) {
+    script.chat(`§bJungle Run: §f${msg}`);
+    tracer.log("RUN", msg);
+  }
+
+  function finish(ok, reason) {
+    if (!run) return;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    player.resetWASD();
+    say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
+    if (!ok) tracer.stop(reason);
+    run = null;
+    onEnd(ok);
+  }
+
+  function enter(step) {
+    run.step = step;
+    run.stepAt = Date.now();
+    run.stepTicks = 0;
+    say(`step ${step}`);
+  }
+
+  const elapsed = () => Date.now() - run.stepAt;
+  const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
+
+  // the waypoint may be the block to land on or the air above it, same as the skip's red check
+  function landingBlock(wp) {
+    return world.isSolid(wp) ? wp : { x: wp.x, y: wp.y - 1, z: wp.z };
+  }
+
+  // the mob itself, not its nametag stand: lowest match near the guardian the waypoints were measured from
+  function findGuardian(origin) {
+    let best = null;
+    for (const e of entity.near(GUARDIAN_SEARCH)) {
+      if (e.player || !GUARDIAN_NAME.test(util.stripColor(e.name || ""))) continue;
+      if ((e.x - (origin.x + 0.5)) ** 2 + (e.z - (origin.z + 0.5)) ** 2 >= SAME_GUARDIAN_DIST_SQ) continue;
+      if (!best || e.y < best.y) best = e;
+    }
+    return best;
+  }
+
+  // name or skyblock id, any colour codes; slots 0-8 are the hotbar
+  function findKey() {
+    const found = [];
+    for (let slot = 0; slot < 36; slot++) {
+      const it = player.itemInfo(slot);
+      if (it && (KEY_MATCH.test(util.stripColor(it.name || "")) || KEY_MATCH.test(it.id || ""))) found.push(slot);
+    }
+    return { hotbar: found.find((s) => s < 9) ?? -1, anywhere: found.length };
+  }
+
+  function hotbarNames() {
+    const names = [];
+    for (let slot = 0; slot < 9; slot++) {
+      const it = player.itemInfo(slot);
+      names.push(`${slot}:${it ? `"${util.stripColor(it.name || "")}"/${it.id || "-"}` : "empty"}`);
+    }
+    return names.join(" ");
+  }
+
+  function crosshairOnGuardian() {
+    const e = entity.mouseOver();
+    return e && (e.id === run.guardian.id || GUARDIAN_NAME.test(util.stripColor(e.name || "")));
+  }
+
+  const STEPS = {
+    // 1. walk next to the guardian
+    // 0. guardian out of sight (entities only load nearby): pathfind toward where it stands until it shows up
+    findGuardian() {
+      if (run.stepTicks % 5 === 1) {
+        const g = findGuardian(run.origin);
+        if (g) {
+          nav.stop();
+          run.guardian = g;
+          tracer.log("GUARDIAN", `spotted ${g.id} at ${fmt(g)} from ${fmt(player.pos())}`);
+          return enter("toGuardian");
+        }
+      }
+      if (run.stepTicks === 1) {
+        const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
+        const started = nav.walkTo(target, { arrivalRange: 2 });
+        tracer.log("GUARDIAN", `not in sight, pathing toward its spot ${fmt(target)} started=${started}`);
+        if (!started) return finish(false, "can't see the door guardian and can't path to where it stands");
+      }
+      if (nav.failed()) return finish(false, "path toward the guardian's spot failed");
+      if (nav.finished()) return finish(false, "reached the guardian's spot but no guardian there");
+      if (elapsed() > GUARDIAN_WALK_TIMEOUT_MS) finish(false, "never spotted the door guardian");
+    },
+
+    toGuardian() {
+      const g = entity.byId(run.guardian.id) || run.guardian;
+      const d = Math.hypot(player.x() - g.x, player.z() - g.z);
+      if (run.stepTicks === 1) {
+        const stand = entity.standingPosOf(g.id);
+        const target = stand ? { x: stand.x + 0.5, y: stand.y + 1, z: stand.z + 0.5 } : { x: g.x, y: g.y, z: g.z };
+        const started = d <= GUARDIAN_REACH || nav.walkTo(target, { arrivalRange: GUARDIAN_REACH - 0.5, endLook: { x: g.x, y: g.y + 1.5, z: g.z } });
+        tracer.log("GUARDIAN", `${g.id}:"${util.stripColor(g.name || "")}" at ${fmt(g)}, walking from ${d.toFixed(1)} blocks, started=${started}`);
+        if (!started) return finish(false, "no path to the door guardian");
+        return;
+      }
+      if (d <= GUARDIAN_REACH && (nav.finished() || run.stepTicks > 2)) {
+        nav.stop();
+        player.resetWASD();
+        return enter("giveKey");
+      }
+      if (nav.failed()) return finish(false, `path to the guardian failed, ${d.toFixed(1)} blocks away`);
+      if (nav.finished() && d > GUARDIAN_REACH) return finish(false, `nav stopped ${d.toFixed(1)} blocks from the guardian`);
+      if (elapsed() > GUARDIAN_WALK_TIMEOUT_MS) finish(false, `never reached the guardian (${d.toFixed(1)} blocks away)`);
+    },
+
+    // 2. hold the key, face the guardian, right click it; entity.interact if the crosshair won't land on it
+    giveKey() {
+      if (run.keyClickedAt && tracer.chatSince(run.keyClickedAt, KEY_ACCEPTED)) {
+        tracer.log("KEY", `accepted: "${tracer.chatSince(run.keyClickedAt, KEY_ACCEPTED).text}"`);
+        return enter("warpGreen");
+      }
+      if (run.keyClickedAt && Date.now() - run.keyClickedAt < KEY_CONFIRM_MS) return;
+      if (run.keyTries >= KEY_TRIES) return finish(false, `guardian never took the key after ${run.keyTries} tries`);
+      if (player.heldItemSlot() !== run.keySlot) {
+        player.setHeldItemSlot(run.keySlot);
+        return;
+      }
+      const g = entity.byId(run.guardian.id) || run.guardian;
+      if (!run.aimedAt) {
+        const pt = entity.visiblePointOn(g.id) || { x: g.x, y: g.y + 1.4, z: g.z };
+        rotation.generalRotateToVec(pt.x, pt.y, pt.z);
+        run.aimedAt = Date.now();
+        tracer.log("KEY", `facing guardian at ${fmt(pt)}`);
+        return;
+      }
+      if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
+      const onIt = crosshairOnGuardian();
+      if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      run.keyTries++;
+      run.keyClickedAt = Date.now();
+      run.aimedAt = 0;
+      if (onIt) {
+        const ok = player.rightClick();
+        tracer.log("KEY", `right click #${run.keyTries} on the guardian ok=${ok} held="${player.heldItemName()}"`);
+      } else {
+        const ok = entity.interact(g.id);
+        tracer.log("KEY", `crosshair not on the guardian, entity.interact #${run.keyTries} ok=${ok}`);
+      }
+    },
+
+    // 3/4. polinex etherwarp pathfinder to green, then orange; pathfindTo is called every tick until it reports arrival
+    warpGreen() {
+      warpStep(run.green, "green", "warpOrange");
+    },
+    warpOrange() {
+      warpStep(run.orange, "orange", "skip");
+    },
+
+    // 5. hand over to the skip, which starts from the orange block
+    skip() {
+      if (Date.now() < run.skipAt) return;
+      const wp = getWaypoints();
+      say(`at orange after ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s, starting the skip`);
+      run = null;
+      onEnd(true);
+      skip.start(wp);
+    },
+  };
+
+  function warpStep(block, name, next) {
+    if (run.stepTicks === 1) {
+      tracer.log("WARP", `${name}: etherwarp.pathfindTo landing block ${fmt(block)} from ${fmt(player.pos())}, reach ${etherwarp.range()}`);
+    }
+    const arrived = etherwarp.pathfindTo(block.x, block.y, block.z);
+    const p = player.pos();
+    const onTarget = flatDist(p, { x: block.x + 0.5, z: block.z + 0.5 }) < WARP_ARRIVAL && Math.abs(p.y - (block.y + 1)) < 1.2;
+    if (arrived || (onTarget && player.onGround())) {
+      etherwarp.stop();
+      tracer.log("WARP", `${name}: arrived at ${fmt(p)} (pathfindTo=${arrived}) after ${(elapsed() / 1000).toFixed(2)}s`);
+      run.skipAt = Date.now() + rand(WARP_GAP_MS[0], WARP_GAP_MS[1]);
+      return enter(next);
+    }
+    if (etherwarp.failed() || etherwarp.pathfindFailed()) return finish(false, `etherwarp to ${name} failed at ${fmt(p)} (failed=${etherwarp.failed()}, pathfindFailed=${etherwarp.pathfindFailed()})`);
+    if (elapsed() > WARP_TIMEOUT_MS) finish(false, `etherwarp to ${name} timed out at ${fmt(p)}`);
+  }
+
+  return {
+    running: () => run !== null,
+
+    start() {
+      if (run) return;
+      const wp = getWaypoints();
+      tracer.start("jungle run", wp ? wp.red : null);
+      if (!wp) return finishEarly("no waypoints placed yet");
+      const key = findKey();
+      const keySlot = key.hotbar;
+      const etherSlot = player.etherwarpSlot();
+      const guardian = findGuardian(wp.origin);
+      tracer.log("SETUP", `origin=${JSON.stringify(wp.origin)} green=${JSON.stringify(wp.green)} orange=${JSON.stringify(wp.orange)} keySlot=${keySlot} keysAnywhere=${key.anywhere} etherwarpSlot=${etherSlot} guardian=${guardian ? `${guardian.id}@${fmt(guardian)}` : "not in sight"} from ${fmt(player.pos())}`);
+      if (keySlot < 0) {
+        tracer.log("SETUP", `hotbar: ${hotbarNames()}`);
+        return finishEarly(key.anywhere > 0 ? "move the Jungle Key into your hotbar" : "no Jungle Key found (hotbar logged)");
+      }
+      if (etherSlot < 0) return finishEarly("no etherwarp item in your hotbar");
+      run = {
+        step: null, keySlot, guardian, origin: wp.origin, keyTries: 0, keyClickedAt: 0, aimedAt: 0, skipAt: 0, startedAt: Date.now(),
+        green: landingBlock(wp.green), orange: landingBlock(wp.orange),
+      };
+      tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
+      enter(guardian ? "toGuardian" : "findGuardian");
+    },
+
+    abort(reason) {
+      finish(false, reason);
+    },
+
+    tick() {
+      if (!run) return;
+      run.stepTicks++;
+      if (player.health() < 10) return finish(false, `health down to ${player.health().toFixed(1)}`);
+      STEPS[run.step]();
+    },
+  };
+
+  function finishEarly(reason) {
+    script.chat(`§bJungle Run: §c${reason}`);
+    tracer.stop(reason);
+    onEnd(false);
+  }
+};

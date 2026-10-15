@@ -1,0 +1,58 @@
+# Precursor module (Nucleus run)
+
+Lost Precursor City: hand Professor Robot the Precursor Apparatus, walk onto the slab in front of the
+Sapphire crystal, face it and claim it. Sits beside `jungle_temple/` and will run under the nuc run governor,
+which is responsible for having the apparatus in the inventory. First in-game run 2026-10-14 16:17: crystal claimed in 20.3 s from the nucleus (before the bridge change).
+
+## Files
+
+| File | What it does |
+|---|---|
+| `main.js` | Logs Professor Robot's spot, measures the crystal slab from it, modules, event hooks, waypoints |
+| `run.js` | **Precursor Run**: robot → apparatus → crystal slab → look → claim |
+| `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
+
+Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
+
+## Modules (QOL category)
+
+- **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
+  (cyan outline) and fills the crystal slab (blue). Buttons: Crystal Spot At My Feet, Reset.
+  The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
+- **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory
+  (it's held for the click only when it's in the hotbar).
+
+## Geometry
+
+- Robot spot = feet block of Professor Robot. His nameplate is usually a hologram stand above an unnamed body,
+  so the lowest entity within 1.2 blocks under the nameplate is taken as his feet.
+- Crystal slab = robot + a saved offset (`script.set("crystalOffset")`). It was given as 648 114 764 in the
+  lobby where the city sat at 658 112 749; the first time the robot is logged within 40 blocks of that, the
+  offset is measured and saved. Re-measure by standing on the slab and pressing Crystal Spot At My Feet.
+  Assumes the city is never rotated between lobbies, same as the jungle temple.
+- Standing on a bottom slab puts your feet at slab y + 0.5. If the block isn't a slab (or the given y is the
+  air above one) the run falls back to a full block. The arrival check is flat distance only.
+
+## The run
+
+1. **travel**: `etherwarp.pathfindTo` to a free floor block beside him, called every tick. That's Polinex's
+   full planner (walk + etherwarp + Instant Transmission). From the nucleus his area isn't loaded (`void_air`)
+   and the planner answers "no route to the waypoint", so `nav.walkTo` bridges until it loads (nav does IT
+   hops on its own), then the planner takes over. A planner landing within 6 blocks on his level with a
+   straight walk counts as arrived, instead of letting it recalculate a last hop around hard stone.
+   Planner fails twice, or no etherwarp item: `nav.walkTo` the whole way. 45 s timeout.
+2. **approach**: walks the last bit if the planner landed more than 2.8 blocks out, and waits for his entity
+   (entities only load nearby).
+3. **give**: face him and right click, or `entity.interact` if the crosshair misses. Confirmed by
+   `[NPC] Professor Robot: That's not one of the compon...` (Mado's hand-in line), or by the apparatus leaving
+   the inventory. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
+4. **toCrystal**: straight W walk with yaw re-aim and coast release, the same as the jungle crystal walk.
+   Uses nav from the start if it's over 25 blocks or there's no straight line, and falls back to nav after
+   a 0.5 s stall or 6 s.
+5. **look**: yaw 44–47, pitch −16 to −7 (picked once per run). Starts while coasting.
+6. **claim**: left click, success on `CRYSTAL FOUND`. A `haven't earned this Crystal` reply is retried for 6 s
+   (the robot is still talking after the hand-in), with up to 5 clicks.
+
+Verified 16:17: hand-in line `That's not one of the compon-` with the apparatus held, then "Wait a minute. This
+will work just fine."; left click on the barrier at (647, 116, 765) claims (`✦ CRYSTAL FOUND (2/5)`, Sapphire).
+The slab is only measured when the crystal walk starts, since it reads `void_air` from the nucleus.

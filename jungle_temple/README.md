@@ -1,0 +1,87 @@
+# Jungle module (Nucleus run)
+
+Crystal Hollows Jungle Temple, fully automated: hand the Jungle Key to the door guardian,
+etherwarp to the skip start, armadillo clip through the temple wall, claim the Jade crystal.
+First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦ CRYSTAL FOUND".
+
+## Files
+
+| File | What it does |
+|---|---|
+| `main.js` | Temple waypoints (from Mado's Nucleus Utilities), module toggles, event hooks |
+| `run.js` | **Jungle Temple Run**: guardian → key → etherwarp green → orange → hands off to the skip |
+| `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
+| `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
+
+Stub tests (fake Polinex globals) live outside the scripts folder so Polinex doesn't scan them:
+`polinex/script-dev/jungle_temple/` — `node dry2.js <script dir>` (skip), `node dry_run.js <script dir> [hidden]`
+(full run, `hidden` = guardian not loaded at start), `python3 summarize.py <extracted log>` (timeline).
+They're crude (no walls, instant clips); in-game logs are the real test.
+
+## Modules (QOL category)
+
+- **Jungle Temple Waypoints** — main module; must be on, its toggle gates every hook in the script.
+  Auto-places once both Kalhuiki Door Guardians are loaded. Buttons: Place At My Feet, Reset, Show Anchor.
+  TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
+- **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
+- **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away).
+- **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).
+
+## Geometry
+
+Temples face the same way in every lobby (verified in 3 lobbies), so everything is stored relative to a reference:
+
+- Waypoints are offsets from the **origin** = feet block of the higher-X Kalhuiki Door Guardian
+  (the mob, not its nametag stand): green `(3, 8, 63)`, orange `(29, -32, 65)`, red `(29, -32, 48)`.
+- Red is a solid floor block; standing on it is `red.y + 1`. "rel" positions in logs are offsets from red.
+- Crystal spot: red + `(-10.648, -9, -0.639)`, look yaw 164.1 / pitch -4.0. Its hitbox is a barrier block.
+
+## The skip, step by step
+
+1. **walk** — `nav.walkTo` to the stand point rel `(0.42, 1.685)`. Released early so momentum coasts onto it
+   (stop ≈ pos + motion × 2.2; motionX/Z is the speed kept after release, the prediction steps by real travel).
+   The mount look and rod switch start while coasting. Do NOT walk a straight line here: a step ~1.2 blocks past
+   orange made a straight walk slide west and fall 8 blocks; nav's "curve" routes around it.
+2. **mount** — rod cast swaps Mole → Armadillo (Autopet rule on cast; reel does nothing), click the pet to ride.
+   Yaw 170.6 / pitch 55.8. The pet spawns as an unnamed Zombie (hitbox) + Armor Stand; either under the
+   crosshair works. Waits 0.26 s for it to drift under the crosshair, then tilts pitch only (≤ 25°) toward it.
+3. **corner** — W + jump spam, steer at rel `(0.139, 0.58)` on the west wall, turns only ever go west (never
+   below yaw 92). Done when against the west wall (x frac ≤ 0.16) with z frac ≤ **0.6**, at riding height.
+   Clips worked from z 0.31–0.705; a wedge at 0.87 slipped into the wrong wall block, so 0.6 is the safe cutoff.
+   Armadillo movement is server-paced (moves on ~3 s resyncs), which is most of the variance.
+4. **face** — yaw 90, pitch 48–54. **swapMole** — cast → Mole, the server sets you back, you slip into the wall
+   block west of red (checked: wrong block = stop). Rod is reeled while slipping.
+5. **ride** — cast + click to remount inside the wall. **push** — reel, then hold W + spam space (never tap W)
+   until x ≤ red.x − 0.76 (pins at −0.765 or −0.861). Swapping before that snaps you back into the wall.
+6. **mole2** — cast → Mole drops you into the temple. **land** — turn toward the crystal spot mid-fall.
+7. **toCrystal** — straight W walk to the spot (the 3-block drop is fine), coast release, nav fallback after a
+   0.5 s stall or 6 s. **claim** — face 164.1 / -4.0, left click; success chat `✦ CRYSTAL FOUND (n/5)`,
+   refusal `You haven't earned this Crystal!` (key not handed in).
+
+Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays fixed, pitch may vary.
+
+## The run (run.js)
+
+Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use).
+Guardian often isn't loaded (entity render limit) — it paths toward the origin until it appears.
+Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
+Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
+Etherwarp: `etherwarp.pathfindTo(block)` every tick until it returns true (~0.6 s per hop), then `skip.start()`.
+
+## Polinex API gotchas found here
+
+- `player.yaw()` is not normalised (−190 for 170); wrap before comparing.
+- `nav.followPath` throws `... is not an enum class` even with nodes from `nav.findPath` — unusable.
+- `world.canWalkBetween` ignores height (misses steps/drops).
+- `rotation.general*IsDone()` can report done on the tick a target is set; wait a couple of ticks.
+- `player.rightClick()` sends its packets a tick later; read packet counters before clicking.
+- No riding API: riding = rotation-only move packets with unchanged look, no position packets.
+- Pausing Polinex doesn't stop a script; toggle the module off. Safety stops: health < 10, > 4 blocks from red
+  during the clip steps, step timeouts, wrong wall block.
+- Chat from the network thread: only set flags there, act in tick.
+
+## Safety stops worth knowing
+
+Run refuses without a hotbar key / etherwarp item. Skip refuses > 5 blocks from orange. Any step timing out,
+the push not reaching deep into the wall (stays mounted rather than swapping you into the wall to suffocate),
+or a clip landing in the wrong block ends the run with the reason in chat and `latest.log` (`[JTS]` lines).

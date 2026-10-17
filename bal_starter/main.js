@@ -1,0 +1,486 @@
+// bal part of the nuc run: etherwarp onto bal's barrier cage (offset from the cage anchor, not the drifting detection),
+// wait out the spawn growth, shoot the magma cube once his "Bal" nametag is up, then click the cage roof once
+// grep latest.log for "[BAL]"
+const createTravel = require("./travel");
+
+// stand on the cage roof's south (+z) edge row, any block from x -5 to +5 (user's lobby: anchor 692 41 673, edge 687..697 54 678)
+const STAND_HALF_WIDTH = 5;
+const STAND_DY = 13;
+const STAND_DZ = 5;
+// claim clicks the roof block 2 back (-z) and up to 2 toward the centre x from the stand block
+const CLAIM_BACK = 2;
+const CLAIM_IN = 2;
+const ARRIVED = 1.2;
+// bal's arena is below the ledge; the boss and his nametag stay well inside this
+const BOSS_SEARCH = 128;
+// his tag only loads close up, and yogs are small magma cubes too; without the tag bal is the cube on his spawn block
+// (cage anchor +2 0 +16 in both lobbies measured) or a grown one (size 20+, hp 400+) roaming near it
+const SPAWN_OFFSET = { dx: 2, dy: 0, dz: 16 };
+const ROAM_RADIUS = 40;
+const BIG_HP = 400;
+const BAL_TAG = /\bbal\b/i;
+const MAGMA = /magma/i;
+const WAIT_TIMEOUT_MS = 180000;
+// bal is one persistent magma cube whose vanilla hp is its size^2: 0.1 while dormant on his spawn block (tag still there),
+// grows to 676-784 after "the ground starts to shake", stays full all fight, then shrinks back to 0.1 on his spawn block when he dies
+const DORMANT_HP = 1;
+// he grows and shrinks one size step every 1-1.25s on his spawn block, so 2s with no change means he's settled;
+// away from that block he's out fighting and the fight starts at once
+const GROWN_MS = 2000;
+const SPAWN_RADIUS = 1;
+// fallback end if his cube unloads: the entity and the tag both gone for a while
+const GONE_TICKS = 60;
+const TAG_RISE_DEFAULT = 15;
+const AIM_TOLERANCE = 6;
+const REAIM_MOVE = 0.75;
+const CLAIM_LOOK_MS = 3000;
+const CLAIM_WAIT_MS = 4000;
+const CRYSTAL_CLAIMED = /crystal found/i;
+const CLICK_REACH = 4.5;
+const MIN_HEALTH = 10;
+// polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
+const CAGE_REACH = 12;
+const CAGE_BELOW = 2;
+const CAGE_ABOVE = 16;
+const CAGE_MIN_BARRIERS = 100;
+const CAGE_SPAN = 10;
+
+// main module: hooks only run while it's on, so it stays on to catch the first sighting before Bal moves
+const watcher = module.create({
+  name: "Bal Waypoints",
+  description: "Finds Bal's barrier cage in each lobby (the Bal Starter's anchor)",
+  category: "QOL",
+  settings: [
+    ButtonSetting("Mark Spot", "Log where you stand and look relative to Bal's cage anchor", () => { markPending = true; }),
+  ],
+});
+module.export(watcher);
+
+const mod = module.create({
+  name: "Bal Starter",
+  description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
+  category: "QOL",
+  settings: [
+    SliderSetting("Weapon Slot", "Hotbar slot (1-9) of your bow; ignored if it holds no bow, then the first bow in the hotbar is used", 1, 9, 1),
+    SliderSetting("Shot Delay", "Milliseconds between right clicks while shooting", 100, 1000, 250, 10),
+  ],
+  onEnable: () => start(),
+  onDisable: () => { if (run) finish(false, "toggled off"); },
+});
+
+let run = null;
+let firstBal = null;
+let lastBal = null;
+let cage = null;
+let lastCageMiss = null;
+let markPending = false;
+let balSpawn = null;
+let balCubeId = -1;
+let tickNo = 0;
+const chat = [];
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
+const normYaw = (a) => ((a % 360) + 360) % 360;
+const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
+const strip = (s) => util.stripColor(s || "");
+
+function log(kind, msg) {
+  const t = run ? `${((Date.now() - run.startedAt) / 1000).toFixed(2)}s ` : "";
+  script.log(`[BAL] ${t}${kind} ${msg}`);
+}
+
+function say(msg) {
+  script.chat(`§cBal: §f${msg}`);
+  log("RUN", msg);
+}
+
+// network thread: only queue it
+on("chatReceive", (text) => {
+  chat.push({ at: Date.now(), text: strip(text) });
+  if (chat.length > 40) chat.shift();
+});
+
+function chatSince(at, re) {
+  return chat.find((c) => c.at >= at && re.test(c.text)) || null;
+}
+
+function releaseControls() {
+  nav.stop();
+  etherwarp.stop();
+  rotation.generalStopRotation();
+  rotation.pathFindStopRotation();
+  player.resetWASD();
+}
+
+function finish(ok, reason) {
+  if (!run) return;
+  if (run.trip) run.trip.stop();
+  releaseControls();
+  player.setKey("sprint", false);
+  say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
+  run = null;
+  if (mod.enabled()) mod.toggle(false);
+}
+
+function findBal() {
+  return Array.from(skyblock.chStructures()).find((s) => s.name === "Bal") || null;
+}
+
+// centre of the cage's barrier footprint at its lowest barrier layer, or why it wasn't accepted
+function balCageAnchor(x, y, z) {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity, minZ = Infinity, maxZ = -Infinity, count = 0;
+  for (let bx = x - CAGE_REACH; bx <= x + CAGE_REACH; bx++)
+    for (let bz = z - CAGE_REACH; bz <= z + CAGE_REACH; bz++)
+      for (let by = y - CAGE_BELOW; by <= y + CAGE_ABOVE; by++) {
+        if (world.blockAt(bx, by, bz) !== "minecraft:barrier") continue;
+        count++;
+        minX = Math.min(minX, bx); maxX = Math.max(maxX, bx);
+        minY = Math.min(minY, by); maxY = Math.max(maxY, by);
+        minZ = Math.min(minZ, bz); maxZ = Math.max(maxZ, bz);
+      }
+  const box = count ? `${count} barriers x ${minX}..${maxX} y ${minY}..${maxY} z ${minZ}..${maxZ}` : "no barriers";
+  if (count < CAGE_MIN_BARRIERS || maxX - minX !== CAGE_SPAN || maxZ - minZ !== CAGE_SPAN) return { anchor: null, box };
+  return { anchor: { x: (minX + maxX) / 2, y: minY, z: (minZ + maxZ) / 2 }, box };
+}
+
+function watchBal() {
+  if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  const b = findBal();
+  if (!b) return;
+  const key = `${b.x} ${b.y} ${b.z}`;
+  if (key !== lastBal) {
+    lastBal = key;
+    if (!firstBal) {
+      firstBal = { x: b.x, y: b.y, z: b.z };
+      log("WATCH", `first Bal sighting this lobby at ${key}`);
+    } else {
+      log("WATCH", `Bal detection moved to ${key} (first sighting ${firstBal.x} ${firstBal.y} ${firstBal.z})`);
+    }
+  }
+  if (cage) return;
+  const found = balCageAnchor(b.x, b.y, b.z);
+  if (found.anchor) {
+    cage = found.anchor;
+    const a = cage;
+    log("CAGE", `anchor ${a.x} ${a.y} ${a.z} from detection ${key} (${found.box}), detection rel (${b.x - a.x}, ${b.y - a.y}, ${b.z - a.z})`);
+    say(`cage anchor found at ${a.x} ${a.y} ${a.z}`);
+  } else if (found.box !== lastCageMiss) {
+    lastCageMiss = found.box;
+    log("CAGE", `no cage around detection ${key}: ${found.box}`);
+  }
+}
+
+function markSpot() {
+  const p = player.pos();
+  const look = `${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)}`;
+  const block = player.mouseOverBlock();
+  const target = block ? ` target ${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "";
+  if (!cage) {
+    say(`no cage anchor yet, spot ${fmt(p)} look ${look}`);
+    log("MARK", `no anchor, at ${fmt(p)} look ${look}${target}`);
+    return;
+  }
+  const rel = { x: p.x - cage.x, y: p.y - cage.y, z: p.z - cage.z };
+  const relTarget = block ? ` target rel (${block.x - cage.x}, ${block.y - cage.y}, ${block.z - cage.z}) ${world.blockAt(block.x, block.y, block.z)}` : "";
+  say(`spot rel cage ${fmt(rel)} look ${look}`);
+  log("MARK", `at ${fmt(p)} rel cage ${fmt(rel)} look ${look}${relTarget} (anchor ${cage.x} ${cage.y} ${cage.z})`);
+}
+
+function enter(step) {
+  run.step = step;
+  run.stepAt = Date.now();
+  run.stepTicks = 0;
+  log("STEP", step);
+}
+
+const elapsed = () => Date.now() - run.stepAt;
+
+function distToStand() {
+  return Math.hypot(player.x() - run.stand.x, player.y() - run.stand.y, player.z() - run.stand.z);
+}
+
+function findTag() {
+  for (const e of entity.near(BOSS_SEARCH)) {
+    if (e.player || MAGMA.test(e.type || "")) continue;
+    const name = strip(e.customName || e.name);
+    if (BAL_TAG.test(name)) return e;
+  }
+  return null;
+}
+
+// the cube under the tag; before the tag shows, the biggest-looking one nearest the Bal block
+function findCube(tag) {
+  const ref = tag || run.bal;
+  let best = null;
+  for (const e of entity.near(BOSS_SEARCH)) {
+    if (e.player || !MAGMA.test(e.type || "")) continue;
+    const d = Math.hypot(e.x - ref.x, e.z - ref.z);
+    if (!best || d < best.d) best = { e, d };
+  }
+  return best ? best.e : null;
+}
+
+// skyblock bows say BOW / SHORTBOW in their rarity line; id and name catch the rest
+function isBow(slot) {
+  const item = player.itemInfo(slot);
+  if (!item) return false;
+  const lore = Array.from(item.lore || []).map(strip);
+  return /BOW/.test(item.id || "") || /\bbow\b/i.test(strip(item.name)) || lore.some((l) => /\b(SHORT)?BOW\b/.test(l));
+}
+
+// the etherwarp item is never a weapon: right clicking it casts instant transmission at bal
+function findBowSlot() {
+  const ether = player.etherwarpSlot();
+  const wanted = Math.round(mod.setting("Weapon Slot")) - 1;
+  if (wanted !== ether && isBow(wanted)) return wanted;
+  for (let i = 0; i < 9; i++) if (i !== ether && isBow(i)) return i;
+  return -1;
+}
+
+// the giant cube's visible point sits on an edge, so aim at its middle: the tag floats just over its top
+function cubeBySize() {
+  if (!balSpawn) return null;
+  let best = null;
+  for (const e of entity.near(BOSS_SEARCH)) {
+    if (e.player || !MAGMA.test(e.type || "")) continue;
+    const d = Math.hypot(e.x - balSpawn.x, e.z - balSpawn.z);
+    if (d > ROAM_RADIUS) continue;
+    const onSpawn = d <= SPAWN_RADIUS && Math.abs(e.y - balSpawn.y) < 1;
+    const max = e.maxHealth || 0;
+    if (!onSpawn && max < BIG_HP) continue;
+    const score = onSpawn ? Infinity : max;
+    if (!best || score > best.score) best = { e, score };
+  }
+  return best ? best.e : null;
+}
+
+// false until the bow is in hand; finishes the run if there's none
+function holdBow() {
+  if (run.bowSlot === undefined) {
+    run.bowSlot = findBowSlot();
+    const item = run.bowSlot >= 0 ? player.itemInfo(run.bowSlot) : null;
+    log("BOW", `slot ${run.bowSlot + 1}${item ? ` "${strip(item.name)}" ${item.id}` : ""}, etherwarp slot ${player.etherwarpSlot() + 1}`);
+    if (run.bowSlot < 0) {
+      finish(false, "no bow in the hotbar");
+      return false;
+    }
+  }
+  if (player.heldItemSlot() === run.bowSlot) return true;
+  player.setHeldItemSlot(run.bowSlot);
+  return false;
+}
+
+function aimAt(p) {
+  if (!run.aim || Math.hypot(p.x - run.aim.x, p.y - run.aim.y, p.z - run.aim.z) > REAIM_MOVE || !rotation.generalIsRotating()) {
+    rotation.generalRotateToVec(p.x, p.y, p.z);
+    run.aim = p;
+  }
+}
+
+function isSizeSquare(hp) {
+  if (hp <= DORMANT_HP) return true;
+  const r = Math.round(Math.sqrt(hp));
+  return Math.abs(r * r - hp) < 0.01;
+}
+
+function aimPoint(cube) {
+  return { x: cube.x, y: cube.y + run.tagRise / 2, z: cube.z };
+}
+
+function lookError(p) {
+  const eye = world.eyePos();
+  const dx = p.x - eye.x, dy = p.y - eye.y, dz = p.z - eye.z;
+  const yaw = normYaw(Math.atan2(-dx, dz) * 180 / Math.PI);
+  const pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI;
+  return Math.max(Math.abs(yawDelta(yaw, normYaw(player.yaw()))), Math.abs(pitch - player.pitch()));
+}
+
+const STEPS = {
+  // shared nuc run travel (travel.js) onto the ledge
+  travel() {
+    if (!run.trip) {
+      run.trip = createTravel({
+        log,
+        walk: run.stand,
+        walkRange: ARRIVED - 0.4,
+        landing: () => run.landing,
+        distance: distToStand,
+        arrived: () => distToStand() <= ARRIVED && player.onGround(),
+      });
+      run.trip.begin();
+    }
+    const res = run.trip.tick();
+    if (res === "moving") return;
+    run.trip.stop();
+    run.trip = null;
+    if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
+    log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
+    enter("wait");
+  },
+
+  // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
+  wait() {
+    if (!holdBow()) return;
+    const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
+    if (c) aimAt(aimPoint(c));
+    else if (balSpawn) aimAt(aimPoint(balSpawn));
+    if (run.stepTicks % 5 !== 1) return;
+    // his tag only loads close up; once his cube is known it's tracked by id at any range
+    const tag = findTag();
+    let cube = balCubeId >= 0 ? entity.byId(balCubeId) : null;
+    let how = "remembered id";
+    if (!cube && tag) { cube = findCube(tag); how = `under tag at ${fmt(tag)}`; }
+    if (!cube) { cube = cubeBySize(); how = `by size near spawn ${fmt(balSpawn || { x: 0, y: 0, z: 0 })}`; }
+    if (cube) {
+      if (cube.id !== run.cubeId) {
+        run.cubeId = cube.id;
+        balCubeId = cube.id;
+        log("BOSS", `locked cube ${cube.id} ${cube.type} at ${fmt(cube)} hp ${cube.health} (${how})`);
+      }
+      if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+      if (cube.health !== run.hp) {
+        log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
+        run.hp = cube.health;
+        run.hpAt = Date.now();
+      }
+      if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
+        if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
+        balSpawn = { x: cube.x, y: cube.y, z: cube.z, seen: true };
+      }
+      const roaming = balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SPAWN_RADIUS;
+      const steady = Date.now() - run.hpAt >= GROWN_MS;
+      if (cube.health > DORMANT_HP && (roaming || steady)) {
+        run.fightHp = cube.health;
+        log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
+        return enter("fight");
+      }
+      if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);
+      return;
+    }
+    if (run.stepTicks % 100 === 1) {
+      const cubes = Array.from(entity.near(BOSS_SEARCH)).filter((e) => MAGMA.test(e.type || ""));
+      log("WAIT", `no Bal yet: tag=${!!tag}, spawn ${balSpawn ? fmt(balSpawn) : "unknown"}, magma cubes ${cubes.map((e) => `${e.id}@${fmt(e)} hp ${e.health}/${e.maxHealth}`).join(" ") || "none"}`);
+    }
+    if (elapsed() > WAIT_TIMEOUT_MS) finish(false, "Bal's nametag never showed");
+  },
+
+  fight() {
+    if (!holdBow()) return;
+    const tag = findTag();
+    const cube = entity.byId(run.cubeId);
+    if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
+    // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
+    if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+      // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
+      if (!run.shots) {
+        log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
+        run.hp = null;
+        run.fightHp = 0;
+        return enter("wait");
+      }
+      log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
+      rotation.generalStopRotation();
+      return enter("claim");
+    }
+    if (tag && cube && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+    if (tag || cube) run.gone = 0;
+    else if (++run.gone >= GONE_TICKS) {
+      if (!run.shots) return finish(false, "lost Bal before shooting him");
+      log("BOSS", `nametag and cube ${run.cubeId} gone after ${run.shots} shots`);
+      rotation.generalStopRotation();
+      return enter("claim");
+    }
+    if (!cube) {
+      if (run.stepTicks % 20 === 0) log("FIGHT", `cube ${run.cubeId} not loaded, tag=${!!tag}, holding fire`);
+      return;
+    }
+    const p = aimPoint(cube);
+    aimAt(p);
+    const err = lookError(p);
+    if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} shots, aim error ${err.toFixed(1)}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
+    if (Date.now() < run.nextShot || err > AIM_TOLERANCE) return;
+    player.rightClick();
+    run.shots++;
+    run.nextShot = Date.now() + rand(0.9, 1.1) * mod.setting("Shot Delay");
+    if (run.shots % 20 === 1) log("SHOOT", `shot #${run.shots} at cube ${cube.id} ${fmt(p)} hp=${cube.health}`);
+  },
+
+  // face the claim block on the cage roof and click it once
+  claim() {
+    const b = run.claim;
+    if (!run.lookAt) {
+      const eye = world.eyePos();
+      const dist = Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z);
+      if (dist > CLICK_REACH) log("WARN", `claim block is ${dist.toFixed(2)} from the eye, past click reach`);
+      rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+      run.lookAt = Date.now();
+      log("CLAIM", `facing ${b.x} ${b.y} ${b.z} ${world.blockAt(b.x, b.y, b.z)}, ${dist.toFixed(2)} from the eye`);
+      return;
+    }
+    if (!run.clickedAt) {
+      if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
+      const block = player.mouseOverBlock();
+      const ok = player.leftClick();
+      run.clickedAt = Date.now();
+      log("CLAIM", `left click ok=${ok} on ${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "nothing"}, claim block ${b.x} ${b.y} ${b.z}`);
+      return;
+    }
+    const got = chatSince(run.clickedAt, CRYSTAL_CLAIMED);
+    if (got) return finish(true, `crystal claimed ("${got.text}") in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
+    if (Date.now() - run.clickedAt > CLAIM_WAIT_MS) finish(true, "clicked the crystal once, no claim message seen (check chat)");
+  },
+};
+
+function start() {
+  if (run) return;
+  if (skyblock.location() !== "CRYSTAL_HOLLOWS") return stopEarly("not in the Crystal Hollows");
+  const live = findBal();
+  if (!live) return stopEarly("Bal not detected yet, turn on Polinex's structure scanner for Bal and get near him");
+  if (!cage) {
+    const found = balCageAnchor(live.x, live.y, live.z);
+    if (!found.anchor) return stopEarly(`couldn't find Bal's barrier cage (${found.box}), get closer so it loads`);
+    cage = found.anchor;
+  }
+  if (!balSpawn) balSpawn = { x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false };
+  const off = Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
+  const landing = { x: cage.x + off, y: cage.y + STAND_DY - 1, z: cage.z + STAND_DZ };
+  const stand = { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 };
+  const claim = { x: landing.x + Math.max(-CLAIM_IN, Math.min(CLAIM_IN, -off)), y: landing.y, z: landing.z - CLAIM_BACK };
+  run = {
+    bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
+    gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0,
+  };
+  const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
+  log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
+    + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
+  enter(distToStand() <= ARRIVED ? "wait" : "travel");
+}
+
+function stopEarly(reason) {
+  script.chat(`§cBal: §c${reason}`);
+  script.log(`[BAL] stopped before starting: ${reason}`);
+  if (mod.enabled()) mod.toggle(false);
+}
+
+on("worldLoad", () => {
+  firstBal = null;
+  lastBal = null;
+  cage = null;
+  lastCageMiss = null;
+  balSpawn = null;
+  balCubeId = -1;
+  if (run) finish(false, "world changed");
+});
+
+on("tick", () => {
+  if (++tickNo % 20 === 0) watchBal();
+  if (markPending) {
+    markPending = false;
+    markSpot();
+  }
+  if (!run) return;
+  run.stepTicks++;
+  if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+  STEPS[run.step]();
+});

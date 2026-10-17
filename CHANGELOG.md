@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-18: Jungle green warp steps out first (PR #10)
+
+### Changed
+- The warp to green walks 4 blocks toward it before the first etherwarp, not only after a failed one (user): the
+  guardian stands inside the temple's no-teleport zone, so the first warp from there was always refused. The
+  retries after a failure are unchanged. Orange still warps first: it starts from green, a ledge above it.
+
 ## 2026-10-18: crystal placer left clicks, Click Uncollected test switch (PR #10)
 
 ### Changed

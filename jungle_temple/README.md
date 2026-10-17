@@ -86,7 +86,9 @@ Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door f
 Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).
 Etherwarp: `etherwarp.pathfindTo(block)` every tick until it returns true (~0.6 s per hop), then `skip.start()`.
 The guardian stands inside the temple's no-teleport zone (`You cannot use this item here!`); green is just outside it.
-A failed warp walks 4 blocks toward the waypoint and tries again, twice, then walks the rest of the way (`WARP` lines).
+Green always walks 4 blocks toward the waypoint before its first warp (out of the zone). A failed warp walks 4 more
+blocks and tries again, twice, then walks the rest of the way (`WARP` lines). Orange starts from green, so it warps
+first (green sits on a ledge above it).
 
 ## Polinex API gotchas found here
 

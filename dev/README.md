@@ -20,7 +20,7 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 | File | What it fakes |
 | --- | --- |
 | `travel_dry.js` | `travel.js` alone: nothing walkable, a dead end, and warps refused with "You cannot use this item here!" |
-| `warp_dry.js` | Jungle run: key hand-in, then the green warp refused until you've walked N blocks toward it |
+| `warp_dry.js` | Jungle run: key hand-in, the 4-block step out, then the green warp refused until you've walked N blocks toward it |
 | `door_dry.js` | Jungle run: the guardian accepts the key, or says the door is already open |
 | `robot_dry.js` | Precursor run: Professor Robot takes the apparatus, says it's already done, or neither |
 | `goblin_dry.js` | Goblin run: starts under the king's platform, the planner fails once, "You must hurry!", den ~125 out. `GOBLIN_SILENT=12` makes the king ignore the first 12 clicks |

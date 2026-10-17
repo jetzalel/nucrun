@@ -13,6 +13,7 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `skip.js` | Armadillo wall clip and the crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log` (also the manual-run recorder) |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
@@ -104,3 +105,7 @@ A failed warp walks 4 blocks toward the waypoint and tries again, twice, then wa
 Run refuses without a hotbar key / etherwarp item. Skip refuses > 5 blocks from orange. Any step timing out,
 the push not reaching deep into the wall (stays mounted rather than swapping you into the wall to suffocate),
 or a clip landing in the wrong block ends the run with the reason in chat and `latest.log` (`[JTS]` lines).
+
+## Retries, status line, summary
+
+Retries (up to 2 per run, `RETRY` in `latest.log`): a failed trip or walk to the guardian finds him again, a key he didn't take walks back to him, a failed green/orange warp tries that warp again. The skip itself never retries. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

@@ -2,6 +2,7 @@
 // -> claim the Jade crystal
 const solver = require("./solver");
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 
 // keeper type -> the scavenged item it takes (name or skyblock id, colour codes stripped)
 const ITEMS = {
@@ -171,6 +172,7 @@ const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
 module.exports = function createRunner(tracer, getCenter, onEnd) {
+  const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   let run = null;
 
   function say(msg) {
@@ -202,8 +204,37 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return !ok;
   }
 
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    // the treasure hunt and the hand-ins are left alone: their own retries already cover what's safe to redo
+    travel: { to: "travel", reset: () => ({ warp: null }) },
+    toKeeper: { to: "toKeeper", reset: () => ({ warp: null, walk: null }) },
+    toClaim: { to: "toClaim", reset: () => ({ warp: null, walk: null }) },
+    look: { to: "toClaim", reset: () => ({ warp: null, walk: null }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.travel) run.travel.stop();
+    run.travel = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.travel) run.travel.stop();
     releaseControls();
     etherwarp.stop();
@@ -213,6 +244,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     player.setKey("attack", false);
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
@@ -244,6 +276,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     }
     if (step === "travel") run.travel = null;
     if (step === "hunt") run.walkAt = 0;
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -1267,6 +1300,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
   }
 
   return {
+    draw: () => stats.draw(),
     running: () => run !== null,
     hunt: () => (run && run.step === "hunt" && run.h ? run.h : null),
     claimSpot: () => (run && run.claim) || null,
@@ -1288,11 +1322,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         claimedAt: 0, clicks: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
+      stats.begin();
       if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), center) <= ARRIVE_FLAT)) decide();
       else enter("travel");
     },
 
     abort(reason) {
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

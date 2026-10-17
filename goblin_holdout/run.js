@@ -1,5 +1,6 @@
 // king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal -> aim -> claim
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 // polinex's structure scanner name for king yolkar (feature list: "Goblin Queen/King"; the queen is the den, ~140 away)
 const STRUCTURE = /yolkar|goblin king|^king\b/i;
@@ -73,6 +74,7 @@ const WALK_RETRIES = 1;
 const RETRAVELS = 2;
 
 module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
+  const stats = createRunStats({ tag: "[GBH]", title: "Goblin" });
   let run = null;
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
   let locating = null;
@@ -106,8 +108,41 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     return !ok;
   }
 
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    travel: { to: "travel", reset: () => ({ approachWalk: false, travelTarget: pickTravelTarget(run.origin) }) },
+    approach: { to: "travel", reset: () => ({ approachWalk: false, walk: null, travelTarget: pickTravelTarget(run.origin) }) },
+    give: { to: "approach", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null }) },
+    findDen: { to: "findDen", reset: () => ({ walkAt: 0 }) },
+    toDen: { to: "toDen", reset: () => ({ spotMode: null }) },
+    toSpot: { to: "toDen", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
+    look: { to: "toSpot", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
+    // "haven't earned this Crystal": the stench wore off on the way, so back to the king for a fresh one
+    claim: { to: "travel", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, travelTarget: pickTravelTarget(run.origin) }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -117,6 +152,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     player.setKey("jump", false);
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
@@ -128,6 +164,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -549,6 +586,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   };
 
   const api = {
+    draw: () => stats.draw(),
     running: () => run !== null || locating !== null,
 
     start() {
@@ -580,6 +618,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         claimYaw: 0, claimPitch: 0, retravels: 0,
       };
+      stats.begin();
       // already beside him (the usual case after the previous crystal): skip the planner
       enter(inReach() ? "approach" : "travel");
     },
@@ -590,6 +629,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         locating = null;
         return finishEarly(`stopped: ${reason}`);
       }
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

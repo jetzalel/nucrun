@@ -33,6 +33,24 @@ is a plan, not code yet. Each module currently ends at its crystal; the governor
 - `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
   Precursor, Goblin, Divan; see below). It `require`s `./travel`.
 - `solver.js` (Divan only): treasure spots and metal detector maths.
+- `runstat.js`: **shared run stats, identical in every module** (see below).
+
+## Run stats and retries (`runstat.js`)
+
+Every run (and the Jungle skip) creates `createRunStats({ tag, title })`, calls `stats.begin()` when its run object
+is made, `stats.step(name)` from `enter()`, and `stats.end(ok, reason)` in `finish()`. That gives:
+
+- a **SUMMARY** line per run in `latest.log`, e.g. `[GBH] SUMMARY Goblin: ok in 31.2s: travel 14.6s, give 1.9s,
+  toDen 7.3s, toSpot 0.4s, look 0.3s, claim 1.2s, 1 retry (give->approach)`. Compare these across changes.
+- an **on-screen status line** (top centre, `on("render2d", () => runner.draw())` in each `main.js`): module, step,
+  time in the step, total, retries. The result stays up for 6 s after the run ends.
+- the **retry budget**: `finish(false, reason)` first calls `recover(reason)`, which looks the failed step up in the
+  run's `RECOVER` table (`step: { to, reset }`) and, if `stats.canRecover(reason)`, logs `RETRY n/2`, releases every
+  key, applies `reset()` to the run object and re-enters `to`. At most 2 per run. Never retried (`NO_RETRY` in
+  runstat.js): toggled off, died, world changed, low health, not in the Hollows, missing items, `abort()` (sets
+  `run.noRetry`). The Jungle skip has no retries (redoing a clip from inside a wall isn't safe); Divan only
+  retries travel, walking to a keeper and walking to the claim spot, not the hunt or the hand-ins. A new step that
+  can fail needs a `RECOVER` entry (or none, on purpose) and a `reset` for whatever state its first tick builds.
 
 `require("./x")` works inside a folder script. There is no `Java`, `Packages` or `Polyglot` in the sandbox.
 `polinex.d.ts` in the game's scripts folder is regenerated each launch and is the authoritative API reference
@@ -148,19 +166,24 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - Professor Robot: `You've already completed the task! Go claim your crystal!` means the apparatus was already
   handed in this lobby; treat it as taken. Pattern for both: a run with nothing to hand over clicks the npc once to
   ask, and only stops if he doesn't say it's done.
-- Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`;
-  all five placed gives `CRYSTAL NUCLEUS LOOT BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus`
-  lands at (513.5, 106, 526.5). The crystal placer finds the five slots from hologram stands naming each crystal
-  (unverified in game; its Log Nucleus Entities button dumps what's there). Already claimed: `You have already placed/obtained this Crystal`.
+- Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
+- Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`; all five placed gives `CRYSTAL NUCLEUS LOOT
+  BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus` lands at (513.5, 106, 526.5). The crystal placer
+  finds the five slots from hologram stands naming each crystal (unverified in game; its Log Nucleus Entities button
+  dumps what's there).
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where
   detector readings arrive.
 - Bal: one persistent magma cube per lobby, hp = size². Dormant 0.1, grows after "The ground starts to shake...",
   full hp all fight, shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
-  shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal.
+  shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal. Bal's hp tops out at 784
+  (size 28), even with his nametag up (read 200 and 576 in a fight). Yogs are magma cubes too: one near his spawn
+  read 1024/1024 (size 32), then 34949 once its tag loaded, and got locked and shot. Any cube over 900 hp is ruled out
+  for the lobby (`couldBeBal`), including a remembered id.
 
 ## Testing
 
-There is no automated test suite. Modules were dry-run against fake Polinex globals during development (harnesses
-live outside this repo) and then tuned from in-game `latest.log` traces. Each module README lists what is verified
-in game and what still needs checking.
+`node dev/run_all.js` (Node.js needed) runs the dry-run harnesses in `dev/`: fake Polinex globals and a tiny world,
+the real module files, tick by tick, with PASS/FAIL per scenario (see `dev/README.md`). Run it before every in-game
+test, and add a scenario when a bug is fixed. The harnesses only catch logic mistakes; modules are still tuned from
+in-game `latest.log` traces, and each module README lists what is verified in game and what still needs checking.

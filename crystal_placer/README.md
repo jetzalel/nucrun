@@ -11,6 +11,7 @@ the Governor once all five are collected; for now it runs on its own.
 | `run.js` | The run: travel → find → (walk → click) per slot → summary |
 | `trace.js` | `[NUC]` trace lines in `latest.log` |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 
 ## Using it
 
@@ -33,3 +34,7 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
 The slot stands' names (it assumes the crystal name is on a stand at each slot) and the refusal lines. If a run
 says no slots were found, or some are missing, press **Log Nucleus Entities** at the nucleus and look for the
 `[NUC] ENTITY` lines in `latest.log`: they show every entity's name, nametag and position there.
+
+## Retries, status line, summary
+
+Retries (`RETRY` in `latest.log`): a failed trip to the nucleus goes again, and slots skipped on the first pass get one more pass. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

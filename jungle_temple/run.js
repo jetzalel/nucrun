@@ -1,6 +1,7 @@
 // full jungle phase: from anywhere in the temple, hand the Jungle Key to the door guardian the waypoints were
 // placed from, etherwarp to green then orange, then hand over to the skip (which ends with the crystal)
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
@@ -39,6 +40,7 @@ const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
 module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
+  const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
   let run = null;
   // started before the guardians were logged: travelling to the structure scanner's temple until they are
   let locating = null;
@@ -72,8 +74,37 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     return !ok;
   }
 
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    findGuardian: { to: "findGuardian", reset: () => ({}) },
+    toGuardian: { to: "findGuardian", reset: () => ({ walk: null }) },
+    giveKey: { to: "toGuardian", reset: () => ({ keyTries: 0, keyClickedAt: 0, aimedAt: 0, walk: null }) },
+    warpGreen: { to: "warpGreen", reset: () => ({ warp: null }) },
+    warpOrange: { to: "warpOrange", reset: () => ({ warp: null }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -81,11 +112,13 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     player.resetWASD();
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     if (!ok) tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -250,6 +283,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
       if (Date.now() < run.skipAt) return;
       const wp = getWaypoints();
       say(`at orange after ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s, starting the skip`);
+      stats.end(true, "handed to the skip");
       run = null;
       onEnd(true);
       skip.start(wp);
@@ -335,6 +369,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
   }
 
   const api = {
+    draw: () => stats.draw(),
     running: () => run !== null || locating !== null,
 
     start() {
@@ -366,6 +401,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
         step: null, keySlot, guardian, origin: wp.origin, trip: null, keyTries: 0, keyClickedAt: 0, aimedAt: 0, skipAt: 0, startedAt: Date.now(),
         green: landingBlock(wp.green), orange: landingBlock(wp.orange),
       };
+      stats.begin();
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
       enter(guardian ? "toGuardian" : "findGuardian");
     },
@@ -376,6 +412,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
         locating = null;
         return finishEarly(`stopped: ${reason}`);
       }
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

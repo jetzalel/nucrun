@@ -125,7 +125,11 @@ const frac = (n) => n - Math.floor(n);
 const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
+const createRunStats = require("./runstat");
+
 module.exports = function createSkip(tracer, onEnd) {
+  // no retries here: redoing a clip from inside the wall isn't safe, so this only times the steps
+  const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
   let run = null;
 
   function say(msg) {
@@ -158,11 +162,13 @@ module.exports = function createSkip(tracer, onEnd) {
     releaseAll();
     say(ok ? `§adone: ${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd();
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -772,6 +778,7 @@ module.exports = function createSkip(tracer, onEnd) {
 
   return {
     running: () => run !== null,
+    draw: () => stats.draw(),
 
     start(wp) {
       if (run) return;
@@ -800,6 +807,7 @@ module.exports = function createSkip(tracer, onEnd) {
       // the walk only knows the corridor; started 50 blocks away and 32 up it pathed into a wall until the timeout
       if (fromOrange > MAX_START_FROM_ORANGE) return finish(false, `start on the orange block (you're ${fromOrange.toFixed(1)} blocks from it)`);
       if (fromOrange > 2.5) tracer.log("WARN", `${fromOrange.toFixed(1)} blocks from the orange waypoint`);
+      stats.begin();
       enter("mole");
     },
 

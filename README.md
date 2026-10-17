@@ -33,6 +33,13 @@
   lobbies, so every position is re-checked against the scanner in each lobby. Turn the Structure Scanner
   on in Polinex for every structure the run uses.
 
+  ## While a run is going
+
+  A status line at the top of the screen shows the module, its step and how long it's been going. A step that
+  fails is retried from an earlier step (up to twice) before the run stops, and every run ends with one `SUMMARY`
+  line in `latest.log` with the time each step took. To check a change before testing it in game, run
+  `node dev/run_all.js` (needs Node.js; see `dev/README.md`).
+
   ## Modules
 
   | Module | Status |

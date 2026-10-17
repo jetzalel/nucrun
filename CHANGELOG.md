@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-10-18: retries, status line, run summaries, dev harnesses, Bal's Yog check (PR #10)
+
+### Added
+- `runstat.js`, shared by every module (identical copies, like `travel.js`): times each step, writes one
+  `SUMMARY` line per run to `latest.log` (step times, retries, why it stopped), and draws a status line at the top
+  of the screen (module, step, time in the step, total, retries; the result stays for 6 s).
+- Retries instead of stopping: a failed step goes back to an earlier one, up to 2 times per run (`RETRY n/2` in
+  `latest.log`). Jungle: guardian trip/walk → find the guardian again, key not taken → walk back to him, a failed
+  green/orange warp → that warp again. Precursor: travel/approach → travel, robot didn't take it → approach,
+  crystal walk/look → the crystal walk. Goblin: travel/approach → travel, no stench → approach, den steps → the
+  den trip, "haven't earned this Crystal" → back to the king for a fresh stench. Divan: travel, the walk to a keeper,
+  the walk to the claim spot. Bal: travel, losing him before a shot → wait. Crystal placer: the trip to the nucleus,
+  and one more pass at any skipped slot. Never retried: toggled off, died, world changed, low health, missing
+  items. The Jungle skip itself has no retries (redoing a clip from inside a wall isn't safe).
+- `dev/`: the dry-run harnesses (fake Polinex, real module files) and `run_all.js`, 23 scenarios with PASS/FAIL.
+
+### Fixed
+- Bal locked onto a Yog near his spawn (1024/1024 hp, then 34949) and shot it for 50 s, and the remembered id
+  re-locked it on the next run (23:46). Bal's hp never goes past 784, so any magma cube over 900 hp is ruled out
+  for the lobby, including a remembered one, and a locked cube that turns out bigger drops back to waiting.
+
+### Not yet tested in game
+- All of the above. The retries and the Yog check are dry-run only (`node dev/run_all.js`).
+
 ## 2026-10-18: crystal placer (PR #9)
 
 ### Added

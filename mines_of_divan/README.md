@@ -12,6 +12,7 @@ Keeper, claim the Jade crystal. The run ends at the crystal (the governor will o
 | `run.js` | **Mines of Divan Run**: travel → detector → hunt → keepers → claim |
 | `solver.js` | Keeper offsets, the 42 treasure spots, the detector maths |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `trace.js` | `[MOD]` debug trace in `latest.log`, the chat buffer and the latest detector reading |
 
@@ -79,3 +80,7 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 - The exact `already restored` wording, and whether a Keeper you already gave an item to this cycle can
   drop again from treasure.
 - The y shift between a Keeper's nametag and the offsets: watch the `x/42 treasure spots check out` line.
+
+## Retries, status line, summary
+
+Retries (up to 2 per run, `RETRY` in `latest.log`): travel, the walk to a keeper and the walk to the claim spot get another go. The treasure hunt and the hand-ins don't. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

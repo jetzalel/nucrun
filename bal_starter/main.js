@@ -2,6 +2,7 @@
 // wait out the spawn growth, shoot the magma cube once his "Bal" nametag is up, then click the cage roof once
 // grep latest.log for "[BAL]"
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 
 // stand on the cage roof's south (+z) edge row, any block from x -5 to +5 (user's lobby: anchor 692 41 673, edge 687..697 54 678)
 const STAND_HALF_WIDTH = 5;
@@ -18,6 +19,9 @@ const BOSS_SEARCH = 128;
 const SPAWN_OFFSET = { dx: 2, dy: 0, dz: 16 };
 const ROAM_RADIUS = 40;
 const BIG_HP = 400;
+// bal tops out at 784 (size 28). a yog near his spawn was locked at 1024 max hp (size 32), then read 34949 (its
+// skyblock hp), and the remembered id re-locked it the next run too: a cube over this is never bal
+const BAL_MAX_HP = 900;
 const BAL_TAG = /\bbal\b/i;
 const MAGMA = /magma/i;
 const WAIT_TIMEOUT_MS = 180000;
@@ -65,7 +69,11 @@ const mod = module.create({
     SliderSetting("Shot Delay", "Milliseconds between right clicks while shooting", 100, 1000, 250, 10),
   ],
   onEnable: () => start(),
-  onDisable: () => { if (run) finish(false, "toggled off"); },
+  onDisable: () => {
+    if (!run) return;
+    run.noRetry = true;
+    finish(false, "toggled off");
+  },
 });
 
 let run = null;
@@ -78,6 +86,9 @@ let balSpawn = null;
 let balCubeId = -1;
 let tickNo = 0;
 const chat = [];
+// cubes ruled out as bal this lobby (a yog with more hp than bal can have)
+const notBal = new Set();
+const stats = createRunStats({ tag: "[BAL]", title: "Bal" });
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
@@ -113,12 +124,34 @@ function releaseControls() {
   player.resetWASD();
 }
 
+// a failed step goes back to an earlier one instead of ending the run, within runstat.js's budget; stops the player
+// or the game caused, and a missing bow, never retry
+const RECOVER = {
+  travel: { to: "travel", reset: () => ({}) },
+  fight: { to: "wait", reset: () => ({ cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null }) },
+};
+
+function recover(reason) {
+  const r = RECOVER[run.step];
+  if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+  stats.recover(run.step, r.to, reason);
+  say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+  if (run.trip) run.trip.stop();
+  run.trip = null;
+  releaseControls();
+  Object.assign(run, r.reset());
+  enter(r.to);
+  return true;
+}
+
 function finish(ok, reason) {
   if (!run) return;
+  if (!ok && recover(reason)) return;
   if (run.trip) run.trip.stop();
   releaseControls();
   player.setKey("sprint", false);
   say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
+  stats.end(ok, reason);
   run = null;
   if (mod.enabled()) mod.toggle(false);
 }
@@ -188,6 +221,7 @@ function markSpot() {
 }
 
 function enter(step) {
+  stats.step(step);
   run.step = step;
   run.stepAt = Date.now();
   run.stepTicks = 0;
@@ -214,7 +248,7 @@ function findCube(tag) {
   const ref = tag || run.bal;
   let best = null;
   for (const e of entity.near(BOSS_SEARCH)) {
-    if (e.player || !MAGMA.test(e.type || "")) continue;
+    if (e.player || !MAGMA.test(e.type || "") || !couldBeBal(e)) continue;
     const d = Math.hypot(e.x - ref.x, e.z - ref.z);
     if (!best || d < best.d) best = { e, d };
   }
@@ -243,7 +277,7 @@ function cubeBySize() {
   if (!balSpawn) return null;
   let best = null;
   for (const e of entity.near(BOSS_SEARCH)) {
-    if (e.player || !MAGMA.test(e.type || "")) continue;
+    if (e.player || !MAGMA.test(e.type || "") || !couldBeBal(e)) continue;
     const d = Math.hypot(e.x - balSpawn.x, e.z - balSpawn.z);
     if (d > ROAM_RADIUS) continue;
     const onSpawn = d <= SPAWN_RADIUS && Math.abs(e.y - balSpawn.y) < 1;
@@ -276,6 +310,17 @@ function aimAt(p) {
     rotation.generalRotateToVec(p.x, p.y, p.z);
     run.aim = p;
   }
+}
+
+// bal's hp is always size^2 up to 784; anything bigger, or ruled out before, is another magma cube (a yog)
+function couldBeBal(e) {
+  if (notBal.has(e.id)) return false;
+  if ((e.health || 0) > BAL_MAX_HP || (e.maxHealth || 0) > BAL_MAX_HP) {
+    notBal.add(e.id);
+    log("BOSS", `cube ${e.id} at ${fmt(e)} hp ${e.health}/${e.maxHealth} is more than Bal can have, ruled out for this lobby`);
+    return false;
+  }
+  return true;
 }
 
 function isSizeSquare(hp) {
@@ -329,6 +374,11 @@ const STEPS = {
     // his tag only loads close up; once his cube is known it's tracked by id at any range
     const tag = findTag();
     let cube = balCubeId >= 0 ? entity.byId(balCubeId) : null;
+    if (cube && !couldBeBal(cube)) {
+      cube = null;
+      balCubeId = -1;
+      run.cubeId = -1;
+    }
     let how = "remembered id";
     if (!cube && tag) { cube = findCube(tag); how = `under tag at ${fmt(tag)}`; }
     if (!cube) { cube = cubeBySize(); how = `by size near spawn ${fmt(balSpawn || { x: 0, y: 0, z: 0 })}`; }
@@ -369,6 +419,12 @@ const STEPS = {
     if (!holdBow()) return;
     const tag = findTag();
     const cube = entity.byId(run.cubeId);
+    if (cube && !couldBeBal(cube)) {
+      log("BOSS", `locked cube ${cube.id} isn't Bal (hp ${cube.health}), back to waiting for him`);
+      balCubeId = -1;
+      Object.assign(run, { cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null, shots: 0 });
+      return enter("wait");
+    }
     if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
     // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
     if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
@@ -451,6 +507,7 @@ function start() {
     bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
     gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0,
   };
+  stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
     + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
@@ -470,8 +527,14 @@ on("worldLoad", () => {
   lastCageMiss = null;
   balSpawn = null;
   balCubeId = -1;
-  if (run) finish(false, "world changed");
+  notBal.clear();
+  if (run) {
+    run.noRetry = true;
+    finish(false, "world changed");
+  }
 });
+
+on("render2d", () => stats.draw());
 
 on("tick", () => {
   if (++tickNo % 20 === 0) watchBal();

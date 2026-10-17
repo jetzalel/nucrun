@@ -54,6 +54,8 @@ on("tick", () => {
   seen = skyblock.location() === "CRYSTAL_HOLLOWS" ? Object.values(findSlots()) : [];
 });
 
+on("render2d", () => runner.draw());
+
 on("render3d", () => {
   const list = runner.running() ? runner.slots() : seen;
   for (const s of list) {

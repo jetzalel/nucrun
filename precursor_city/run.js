@@ -1,5 +1,6 @@
 // robot -> hand in the Precursor Apparatus -> straight walk onto the crystal slab -> face the crystal -> claim
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 // polinex's structure scanner name for the city (feature list: "Precursor City")
 const STRUCTURE = /precursor/i;
@@ -57,6 +58,7 @@ const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
+  const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
   let locating = null;
@@ -90,8 +92,37 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     return !ok;
   }
 
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    travel: { to: "travel", reset: () => ({ approachWalk: false }) },
+    approach: { to: "travel", reset: () => ({ approachWalk: false, walk: null }) },
+    give: { to: "approach", reset: () => ({ approachWalk: false, tries: 0, clickedAt: 0, aimedAt: 0, walk: null }) },
+    toCrystal: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
+    look: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -100,6 +131,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     player.setKey("sprint", false);
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
@@ -111,6 +143,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -448,6 +481,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   };
 
   const api = {
+    draw: () => stats.draw(),
     running: () => run !== null || locating !== null,
 
     start() {
@@ -479,6 +513,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
       };
+      stats.begin();
       enter("travel");
     },
 
@@ -488,6 +523,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         locating = null;
         return finishEarly(`stopped: ${reason}`);
       }
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

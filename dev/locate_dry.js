@@ -1,0 +1,194 @@
+// dry run of the structure-scanner anchor + locate path with fake polinex globals (flat world, straight walking).
+// usage: node locate_dry.js <repo dir> <jungle|precursor|goblin|divan>
+// lobby 1: no saved offset -> run started far away travels to the scanner's structure, npc loads, offset learned.
+// lobby 2: same store, structure moved -> anchor placed from the scanner alone before any npc loads.
+const fs = require("fs");
+const path = require("path");
+const repo = path.resolve(process.argv[2]);
+const which = process.argv[3];
+const DIRS = { jungle: "jungle_temple", precursor: "precursor_city", goblin: "goblin_holdout", divan: "mines_of_divan" };
+const dir = path.join(repo, DIRS[which]);
+
+let now = 1_000_000;
+Date.now = () => now;
+let seed = 7;
+Math.random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648);
+
+const FLOOR = 60;
+const store = process.argv[4] ? JSON.parse(process.argv[4]) : {};
+let lobby;
+// npc/anchor offsets from each structure point (the "truth" the module should learn)
+const TRUTH = {
+  jungle: { name: "Jungle Temple", npcName: "Kalhuiki Door Guardian", off: { x: -14, y: -9, z: 6 } },
+  precursor: { name: "Precursor City", npcName: "Professor Robot", off: { x: 9, y: -4, z: -12 } },
+  goblin: { name: "Goblin King", npcName: "King Yolkar", off: { x: 3, y: -2, z: 7 } },
+  divan: { name: "Mines of Divan", npcName: null, off: null },
+};
+const T = TRUTH[which];
+
+function makeLobby(sx, sz) {
+  const s = { name: T.name, x: sx, y: FLOOR + 10, z: sz };
+  const ents = [];
+  if (which === "jungle") {
+    // two guardians, the higher-x one is the origin
+    const o = { x: s.x + T.off.x, y: s.y + T.off.y, z: s.z + T.off.z };
+    ents.push({ id: 1, name: "§cKalhuiki Door Guardian", x: o.x + 0.5, y: o.y, z: o.z + 0.5 });
+    ents.push({ id: 2, name: "§cKalhuiki Door Guardian", x: o.x - 6.5, y: o.y, z: o.z + 0.5 });
+  } else if (which !== "divan") {
+    const o = { x: s.x + T.off.x, y: s.y + T.off.y, z: s.z + T.off.z };
+    ents.push({ id: 1, name: T.npcName, x: o.x + 0.5, y: o.y, z: o.z + 0.5 });
+  } else {
+    // keepers around centre = structure + (4,-5,4)
+    const c = { x: s.x + 4, y: s.y - 5, z: s.z + 4 };
+    const K = { diamond: [33, 0, 3], lapis: [-33, 0, -3], emerald: [-3, 0, 33], gold: [3, 0, -33] };
+    let id = 1;
+    for (const [t, o] of Object.entries(K)) ents.push({ id: id++, name: `Keeper of ${t[0].toUpperCase()}${t.slice(1)}`, x: c.x - o[0] + 0.5, y: c.y - o[1], z: c.z - o[2] + 0.5 });
+    lobby = { s, ents, center: c };
+    return;
+  }
+  lobby = { s, ents };
+}
+
+const blockAt = (x, y, z) => {
+  x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+  if (lobby && lobby.center) {
+    // divan treasure blocks so the centre verifies
+    const src = fs.readFileSync(path.join(dir, "solver.js"), "utf8");
+    if (!blockAt.offs) blockAt.offs = JSON.parse(src.match(/const TREASURE_OFFSETS = (\[[\s\S]*?\]);/)[1].replace(/\s/g, "").replace(",]", "]"));
+    const c = lobby.center;
+    for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b === y && c.z + d === z) return "minecraft:gold_block";
+    for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b < y && y < c.y + b + 3 && c.z + d === z) return "minecraft:air";
+  }
+  // only chunks within 96 blocks are loaded
+  if (Math.hypot(x - P.x, z - P.z) > 96) return "minecraft:void_air";
+  return y < FLOOR ? "minecraft:stone" : "minecraft:air";
+};
+
+const P = { x: 0, y: FLOOR, z: 0, px: 0, pz: 0 };
+const logs = [];
+const handlers = {};
+global.on = (e, h) => { (handlers[e] = handlers[e] || []).push(h); };
+const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
+const modules = [];
+let mainModule = null;
+const makeModule = (cfg) => { const m = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); } }; modules.push(m); return m; };
+global.script = {
+  log: (m) => logs.push(m), info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m), chat: (m) => logs.push(`CHAT> ${m.replace(/§./g, "")}`),
+  get: (k) => store[k] ?? null, set: (k, v) => { store[k] = v; }, remove: (k) => { delete store[k]; }, has: (k) => k in store,
+};
+global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
+global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
+global.ButtonSetting = (n, d, fn) => ({ n, fn });
+global.BooleanSetting = (n, d, v) => ({ n, value: v });
+global.SliderSetting = (n, d, a, b, v) => ({ n, value: v });
+global.esp = { blockOutline() {}, blockFill() {} };
+global.client = { tps: () => 20, fps: () => 120 };
+global.packet = new Proxy({}, { get: (t, k) => String(k) });
+global.scan = { create: () => ({ start() {}, stop() {}, positions: () => [], count: () => 0 }) };
+const heldNames = { jungle: ["Jungle Key", "JUNGLE_KEY"], precursor: ["Precursor Apparatus", "PRECURSOR_APPARATUS"], goblin: ["Goblin Egg", "GOBLIN_EGG"], divan: ["Metal Detector", "DWARVEN_METAL_DETECTOR"] };
+const inv = new Array(36).fill(null);
+inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID", count: 1, lore: [] };
+inv[1] = { name: heldNames[which][0], id: heldNames[which][1], count: 1, lore: [] };
+inv[2] = { name: "Fishing Rod", id: "ROD", count: 1, lore: [] };
+global.player = {
+  pos: () => ({ x: P.x, y: P.y, z: P.z }), blockPos: () => ({ x: Math.floor(P.x), y: Math.floor(P.y), z: Math.floor(P.z) }),
+  x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
+  yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
+  heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey() {}, isKeyDown: () => false,
+  rightClick: () => true, leftClick: () => true, mouseOverBlock: () => null,
+};
+const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
+global.entity = {
+  near: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
+  byId: (id) => loadedEnts().find((e) => e.id === id) || null,
+  mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: () => true,
+};
+global.world = {
+  blockAt, blockState: (p) => (/void_air/.test(blockAt(p.x, p.y, p.z)) ? null : { id: blockAt(p.x, p.y, p.z), properties: {} }),
+  isSolid: (p) => !/air/.test(blockAt(p.x, p.y, p.z)),
+};
+let navT = null, navRange = 1;
+global.nav = {
+  walkTo(t, o) { navT = { x: t.x, y: t.y, z: t.z }; navRange = (o && o.arrivalRange) || 1; return true; },
+  retarget(t) { navT = { x: t.x, y: t.y, z: t.z }; return true; },
+  finished: () => !navT, failed: () => false, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
+  distances: (from, ts) => ts.map((t) => Math.hypot(t.x - from.x, t.z - from.z) * 1.3),
+  findPathAsync: () => ({ status: () => "found", result: () => [1, 2, 3], error: () => null, cancel() {} }),
+};
+let warp = null;
+global.etherwarp = {
+  pathfindTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+  stop() { warp = null; }, failed: () => false, pathfindFailed: () => false, range: () => 57,
+  findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
+};
+global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };
+
+function load(file, cache = {}) {
+  const key = file;
+  if (cache[key]) return cache[key].exports;
+  const code = fs.readFileSync(path.join(dir, file), "utf8");
+  const mod = { exports: {}, create: makeModule, export: (h) => { mainModule = h; } };
+  cache[key] = mod;
+  const req = (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache);
+  new Function("module", "exports", "require", code)(mod, mod.exports, req);
+  return mod.exports;
+}
+
+function tick(n) {
+  for (let i = 0; i < n; i++) {
+    now += 50;
+    P.px = P.x; P.pz = P.z;
+    if (navT) {
+      const d = Math.hypot(navT.x - P.x, navT.z - P.z);
+      if (d <= navRange) navT = null;
+      else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; }
+    }
+    emit("tick");
+  }
+}
+
+function runLobby(label, sx, sz) {
+  logs.length = 0;
+  makeModule.reset;
+  P.x = 0; P.z = 0; P.y = FLOOR; navT = null; warp = null;
+  makeLobby(sx, sz);
+  emit("worldLoad");
+  tick(60);
+  const runMod = modules.find((m) => /Run$/.test(m.cfg.name) && m !== mainModule);
+  runMod.toggle(true);
+  let lastStep = "";
+  for (let i = 0; i < 20 * 120 && runMod.on; i++) {
+    tick(1);
+    const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
+    if (st && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/.test(st)) { lastStep = st; break; }
+  }
+  console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);
+  console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
+  console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "DID NOT reach the run's next step"}; saved store keys: ${Object.keys(store).filter((k) => /ffset/.test(k)).map((k) => `${k}=${store[k]}`).join(" ")}`);
+  runMod.toggle(false);
+  tick(5);
+  if (which === 'divan') { navT = null; P.x = lobby.center.x; P.z = lobby.center.z; tick(200); console.log(logs.filter((l) => /ANCHOR|mines found/.test(l)).join('\n')); }
+}
+
+makeLobby(400, 300);
+load("main.js");
+mainModule.toggle(true);
+runLobby("lobby 1 (nothing saved)", 400, 300);
+if (process.env.STALE) {
+  // warp to another lobby while the scripts aren't listening (no worldLoad), then reload them
+  P.x = 0; P.z = 0; navT = null;
+  makeLobby(-350, 420);
+  for (const k of Object.keys(handlers)) delete handlers[k];
+  modules.length = 0; mainModule = null; logs.length = 0;
+  load("main.js");
+  mainModule.toggle(true);
+  tick(1);
+  const runMod = modules.find((m) => /Run$/.test(m.cfg.name) && m !== mainModule);
+  runMod.toggle(true);   // started right away, before the per-second check
+  tick(3);
+  console.log(`===== ${which} reload after an unseen lobby change: structure now at (-350, 70, 420)`);
+  console.log(logs.filter((l) => /restored|ANCHOR|another lobby|placed from|SETUP|mines detected|mines found/.test(l)).map((l) => l.slice(0, 230)).join("\n"));
+  runMod.toggle(false);
+} else {
+  runLobby("lobby 2 (offset saved, structure elsewhere)", -350, 420);
+}

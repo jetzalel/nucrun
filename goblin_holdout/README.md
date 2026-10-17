@@ -11,6 +11,7 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 | `run.js` | **Goblin Holdout Run**: travel → approach → give → findDen → toDen → toSpot → look → claim |
 | `trace.js` | `[GBH]` debug trace in `latest.log` and the chat buffer the run reads |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 
 ## Modules (QOL category)
@@ -55,3 +56,7 @@ cauldron braziers either side, a cyan terracotta seat between them and clay behi
 
 - Plain clicks from the floor hit a barrier and get no reply; the jump click is what works.
 - Losing the stench (water, timeout) means going back to the king.
+
+## Retries, status line, summary
+
+Retries (up to 2 per run, `RETRY` in `latest.log`): travel or the approach goes back to travel, no stench goes back to the approach, the den steps go back to the den trip, and "haven't earned this Crystal" (stench wore off) goes back to the king. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

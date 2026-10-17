@@ -2,6 +2,7 @@
 // "✦ You placed the <name> Crystal!", nearest first. the slots are found from their hologram stands, not fixed
 // coordinates, so a layout this script has never seen still works (Log Nucleus Entities shows what it sees)
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 
 const CRYSTALS = ["Amber", "Amethyst", "Jade", "Sapphire", "Topaz"];
 const CRYSTAL_NAME = /\b(amber|amethyst|jade|sapphire|topaz)\b/i;
@@ -61,6 +62,7 @@ function logEntities(log) {
 
 module.exports = function createRunner(tracer, onEnd) {
   let run = null;
+  const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
   function say(msg) {
     script.chat(`§dCrystal Placer: §f${msg}`);
@@ -76,14 +78,24 @@ module.exports = function createRunner(tracer, onEnd) {
 
   function finish(ok, reason) {
     if (!run) return;
+    // a failed trip to the nucleus gets another go (runstat.js budget)
+    if (!ok && run.step === "travel" && !run.noRetry && stats.canRecover(reason)) {
+      stats.recover("travel", "travel", reason);
+      say(`§e${reason}; retrying the trip (${stats.recoveries()}/${stats.max})`);
+      release();
+      run.trip = null;
+      return enter("travel");
+    }
     release();
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -161,6 +173,7 @@ module.exports = function createRunner(tracer, onEnd) {
     // nearest slot not done yet
     next() {
       if (!run.todo.length) return wrapUp();
+      stats.note(`${run.placed.length + run.already.length}/${CRYSTALS.length} placed`);
       const p = player.pos();
       run.todo.sort((a, b) => flatDist(p, run.slots[a]) - flatDist(p, run.slots[b]));
       run.current = run.todo.shift();
@@ -240,6 +253,7 @@ module.exports = function createRunner(tracer, onEnd) {
 
   function skip(why) {
     run.skipped.push(`${run.current} (${why})`);
+    run.skippedNames.push(run.current);
     tracer.log("WARN", `skipping ${run.current}: ${why}`);
     nav.stop();
     player.resetWASD();
@@ -247,6 +261,19 @@ module.exports = function createRunner(tracer, onEnd) {
   }
 
   function wrapUp() {
+    // slots skipped on the first pass get one more (a walk that went wrong, a click that didn't land)
+    if (run.skipped.length && !run.secondPass && stats.canRecover("skipped slots")) {
+      run.secondPass = true;
+      const again = run.skippedNames.filter((n) => !run.placed.includes(n) && !run.already.includes(n));
+      if (again.length) {
+        stats.recover("next", "next", `skipped ${again.join(", ")}`);
+        say(`§eone more go at ${again.join(", ")}`);
+        run.todo = again;
+        run.skipped = [];
+        run.skippedNames = [];
+        return enter("next");
+      }
+    }
     const done = run.placed.length + run.already.length;
     const bundle = tracer.chatSince(run.startedAt, BUNDLE);
     const parts = [`${done}/${CRYSTALS.length} placed`];
@@ -259,6 +286,7 @@ module.exports = function createRunner(tracer, onEnd) {
 
   return {
     running: () => run !== null,
+    draw: () => stats.draw(),
 
     start() {
       if (run) return;
@@ -270,7 +298,8 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       const d = flatDist(player.pos(), NUCLEUS);
       run = { step: null, stepAt: 0, stepTicks: 0, trip: null, slots: {}, todo: [], current: null, tries: 0, clickedAt: 0, aimedAt: 0, nextAt: 0, walk: null,
-        placed: [], already: [], skipped: [], startedAt: Date.now() };
+        placed: [], already: [], skipped: [], skippedNames: [], secondPass: false, startedAt: Date.now() };
+      stats.begin();
       tracer.log("SETUP", `${d.toFixed(1)} blocks from the nucleus at ${fmt(player.pos())}`);
       enter(d <= NEAR_NUCLEUS ? "find" : "travel");
     },
@@ -283,6 +312,7 @@ module.exports = function createRunner(tracer, onEnd) {
     },
 
     abort(reason) {
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

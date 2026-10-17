@@ -171,6 +171,8 @@ on("tick", () => {
   script.log(`[PCR] ${msg}`);
 });
 
+on("render2d", () => runner.draw());
+
 on("render3d", () => {
   if (!origin) return;
   esp.blockOutline(origin.x, origin.y, origin.z, argb(0xFF, ROBOT_COLOR));

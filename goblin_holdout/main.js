@@ -258,6 +258,8 @@ on("tick", () => {
   stopScanner();
 });
 
+on("render2d", () => runner.draw());
+
 on("render3d", () => {
   if (king) esp.blockOutline(king.x, king.y, king.z, argb(0xFF, KING_COLOR));
   if (!den) return;

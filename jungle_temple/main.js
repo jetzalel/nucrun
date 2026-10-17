@@ -198,6 +198,11 @@ on("tick", () => {
   if (e) placeFrom(e, `the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset`, "structure");
 });
 
+on("render2d", () => {
+  runner.draw();
+  skip.draw();
+});
+
 on("render3d", () => {
   if (!origin) return;
   OFFSETS.forEach(([dx, dy, dz], i) => {

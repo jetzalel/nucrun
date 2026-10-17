@@ -5,10 +5,6 @@ const createRunner = require("./run");
 const { findSlots, logEntities, textOf } = require("./run");
 
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
-const COLORS = { Amber: 0xFFAA00, Amethyst: 0xAA00AA, Jade: 0x55FF55, Sapphire: 0x5555FF, Topaz: 0xFFFF55 };
-const DONE_COLOR = 0xFFFFFF;
-// a slot whose label hasn't loaded yet
-const UNKNOWN_COLOR = 0xAAAAAA;
 const RECORD_LIMIT_MS = 120000;
 
 module.export(module.create({
@@ -66,12 +62,8 @@ const runModule = module.create({
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 
-// outside a run the slots are re-read now and then, just for the outlines
-let seen = [];
-let tickCount = 0;
 
 on("worldLoad", () => {
-  seen = [];
   if (runner.running()) runner.abort("world changed");
 });
 
@@ -100,20 +92,12 @@ on("tick", () => {
     recordModule.toggle(false);
     script.chat("§dCrystal Placer: §frecording stopped after 2 min, saved to latest.log");
   }
-  if (tickCount++ % 20 !== 0 || runner.running()) return;
-  seen = skyblock.location() === "CRYSTAL_HOLLOWS" ? Object.values(findSlots()) : [];
 });
 
 on("render2d", () => runner.draw());
 
-// each slot gets a thin outline where its labels float (nothing to click there); the barrier block the run is about
-// to click gets the fill
+// only the barrier block the run is about to click is drawn (outlining the slots' label columns read as a target)
 on("render3d", () => {
-  const list = runner.running() ? runner.slots() : seen;
-  for (const s of list) {
-    const color = s.done ? DONE_COLOR : COLORS[s.name] || UNKNOWN_COLOR;
-    esp.blockOutline(Math.floor(s.x), Math.floor(s.y), Math.floor(s.z), argb(0x80, color));
-  }
   const t = runner.target();
   if (t) {
     esp.blockFill(t.x, t.y, t.z, argb(0x60, 0xFFFFFF));

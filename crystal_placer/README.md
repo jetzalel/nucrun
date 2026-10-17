@@ -30,11 +30,13 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   middle, on the floor around y 109 (the stands float over a pit).
 - **Hand**: before walking up to the first slot it switches to an empty hotbar slot (or a harmless item; the
   Aspect of the Void tries to warp on a right click), and switches back at the end.
-- **Placing** (recorded 2026-10-18 from manual placements): face the slot's nearest **barrier block** (a box of barriers
-  at y 111-112 reaching ~4.5 blocks out from the slot) and right click it. Clicking the floating stands does
+- **Placing** (recorded 2026-10-18 from manual placements): aim the way a player does, at the slot's column just
+  above its floating labels. From the standing spot that crosshair ray meets the slot's **barrier** box (barriers at
+  y 111-112 reaching ~4.5 blocks out from the slot) first, the block Minecraft outlines and every manual click hit.
+  Only if that line is blocked or out of reach does it aim at the nearest barrier instead. Right click once the
+  crosshair is on that slot's barrier. Clicking the floating stands does
   nothing. It checks the crosshair is on that slot's barrier before clicking, and goes 2 blocks closer if no barrier
-  is in reach. On screen, each slot gets a thin outline where its labels float (that spot is empty, nothing is clicked
-  there) and the barrier it's about to click gets a white fill. Up to 3 clicks per slot until `✦ You placed the <name> Crystal!`; `already placed` counts as done,
+  is in reach. On screen, the barrier it's about to click gets a white fill (nothing else is drawn). Up to 3 clicks per slot until `✦ You placed the <name> Crystal!`; `already placed` counts as done,
   `You have not found this Crystal yet!` skips it. The held slot is switched back at the end.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
 

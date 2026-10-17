@@ -81,4 +81,4 @@ for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 1) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   emit("tick");
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|WALK|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));

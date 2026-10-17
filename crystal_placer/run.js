@@ -102,6 +102,24 @@ function standSpot(s, standIn) {
   return { x: bx + 0.5, y: 109, z: bz + 0.5 };
 }
 
+// where a player aims to place: the slot's column just above its floating labels (the user's screenshot, 01:45: the
+// crosshair on the label column, with minecraft outlining the barrier box there). looking at it from the standing
+// spot, the crosshair ray meets the slot's barrier wall first, which is the block every manual click hit
+const aimPoint = (s) => ({ x: s.x, y: Math.floor(s.topY) + 1.5, z: s.z });
+
+// the first barrier of the slot along the line from your eyes to its aim point, as the crosshair will meet it
+function aimedBarrier(s) {
+  const eye = world.eyePos(), a = aimPoint(s);
+  const dx = a.x - eye.x, dy = a.y - eye.y, dz = a.z - eye.z, len = Math.hypot(dx, dy, dz);
+  for (let t = 0; t <= Math.min(len, CLICK_REACH + 1); t += 0.05) {
+    const x = Math.floor(eye.x + dx / len * t), y = Math.floor(eye.y + dy / len * t), z = Math.floor(eye.z + dz / len * t);
+    const id = world.blockAt(x, y, z);
+    if (id === "minecraft:barrier") return { x, y, z, d: t };
+    if (world.isSolid({ x, y, z })) return null;
+  }
+  return null;
+}
+
 // the slot's barrier block nearest your eyes, in click reach, or null
 function nearestBarrier(s) {
   const eye = world.eyePos();
@@ -315,7 +333,7 @@ module.exports = function createRunner(tracer, onEnd) {
       const s = refresh(run.current);
       if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: ${reachOf(s).toFixed(1)} blocks away`);
-      enter(nearestBarrier(s) ? "click" : "walkTo");
+      enter(aimedBarrier(s) && aimedBarrier(s).d <= CLICK_REACH ? "click" : "walkTo");
     },
 
     walkTo() {
@@ -372,16 +390,19 @@ module.exports = function createRunner(tracer, onEnd) {
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
       if (!holdHarmless()) return;
       if (!run.aimedAt) {
-        run.target = nearestBarrier(s);
+        // aim where a player does (the label column); only if that line is blocked or out of reach, the nearest barrier
+        const viaLabel = aimedBarrier(s);
+        run.target = viaLabel && viaLabel.d <= CLICK_REACH ? viaLabel : nearestBarrier(s);
+        run.aimAt = viaLabel && viaLabel.d <= CLICK_REACH ? aimPoint(s) : run.target && { x: run.target.x + 0.5, y: run.target.y + 0.5, z: run.target.z + 0.5 };
         if (!run.target) {
           if (run.reapproached) return skip("no barrier block of it in reach");
           run.reapproached = true;
           tracer.log("WARN", `no barrier of ${label(s)} within ${CLICK_REACH} blocks from ${fmt(player.pos())}, walking ${STAND_IN_CLOSER} blocks in from it`);
           return enter("walkTo");
         }
-        const t = run.target;
-        rotation.generalRotateToVec(t.x + 0.5, t.y + 0.5, t.z + 0.5);
+        rotation.generalRotateToVec(run.aimAt.x, run.aimAt.y, run.aimAt.z);
         run.aimedAt = Date.now();
+        tracer.log("AIM", `${label(s)}: aiming at ${fmt(run.aimAt)} (${viaLabel && viaLabel.d <= CLICK_REACH ? "its label column, like a player" : "nearest barrier, the label column was blocked or out of reach"}), expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
         return;
       }
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;

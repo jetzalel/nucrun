@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-18: crystal placer aims like a player (PR #10)
+
+### Changed
+- It aims at the slot's label column, just above the floating text, like the user does (screenshot 01:45), so the
+  crosshair meets the same barrier Minecraft outlines for a manual click. The nearest barrier is only a fallback.
+  `AIM` lines in `latest.log` say which it used. The slot outlines are gone; only the barrier about to be clicked
+  is filled.
+
 ## 2026-10-18: crystal placer hand and highlight (PR #10)
 
 ### Fixed

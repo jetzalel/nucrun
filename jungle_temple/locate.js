@@ -12,6 +12,11 @@ const NEAR = 12;
 const ARRIVED_WAIT_MS = 15000;
 const FLOOR_SEARCH = 6;
 const FLOOR_WINDOW_Y = 12;
+// a held anchor further than this from this lobby's scanner estimate is from another lobby (offsets are exact, so
+// this only absorbs the odd block of nametag / rounding slack); with no offset yet, only beyond STALE_FAR
+const STALE_FLAT = 3;
+const STALE_Y = 6;
+const STALE_FAR = 120;
 
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const isAir = (id) => id === "minecraft:air" || id === "minecraft:cave_air";
@@ -130,7 +135,8 @@ function createLocate(opts) {
 // the scanner's point is fixed relative to its structure (every structure but bal, whose point drifts), so a module's
 // anchor (an npc's feet, a block) sits at the same offset from it in every lobby. the offset is measured the first
 // time both are known and kept for good in the script store; after that the scanner alone gives the anchor.
-// opts: log(kind, msg), match (regex on the structure name), what (label), key (script store key)
+// opts: log(kind, msg), match (regex on the structure name), what (label), key (script store key), optional
+// fallback offset used until one is measured
 function createAnchor(opts) {
   const { log, what } = opts;
   const load = () => {
@@ -143,16 +149,36 @@ function createAnchor(opts) {
   let offset = load();
   const point = (s) => ({ x: Math.floor(s.x), y: Math.floor(s.y), z: Math.floor(s.z) });
 
-  return {
-    offset: () => offset,
+  // the anchor from the scanner alone (with whatever extra the module saved alongside), or null
+  function estimate() {
+    const o = offset || opts.fallback;
+    if (!o) return null;
+    const s = find(opts.match);
+    if (!s) return null;
+    const p = point(s);
+    return { x: p.x + o.x, y: p.y + o.y, z: p.z + o.z, extra: o.extra, structure: p };
+  }
 
-    // the anchor from the scanner alone (with whatever extra the module saved alongside), or null
-    estimate() {
-      if (!offset) return null;
+  return {
+    offset: () => offset || opts.fallback || null,
+    estimate,
+
+    // structures move between lobbies, so a held anchor (restored after a script reload, or logged before a lobby
+    // change the module never saw) is checked against this lobby's scanner point. null while it agrees or the scanner
+    // has nothing yet; otherwise { estimate, why } with the anchor to use instead (null before the first measurement)
+    stale(a) {
+      if (!a) return null;
+      const e = estimate();
+      if (e) {
+        const off = Math.max(Math.abs(a.x - e.x), Math.abs(a.z - e.z));
+        if (off <= STALE_FLAT && Math.abs(a.y - e.y) <= STALE_Y) return null;
+        return { estimate: e, why: `${off} blocks from where the scanner puts it this lobby (${e.x}, ${e.y}, ${e.z})` };
+      }
+      // no offset yet: only a gross mismatch is certain
       const s = find(opts.match);
       if (!s) return null;
-      const p = point(s);
-      return { x: p.x + offset.x, y: p.y + offset.y, z: p.z + offset.z, extra: offset.extra, structure: p };
+      const far = Math.hypot(a.x - s.x, a.z - s.z);
+      return far > STALE_FAR ? { estimate: null, why: `${far.toFixed(0)} blocks from the scanner's "${s.name}" this lobby` } : null;
     },
 
     // the module's own finder logged its anchor: measure (or re-check) the offset from the scanner's point

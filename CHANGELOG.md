@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-17: check every structure against this lobby's scanner (PR #7)
+
+### Fixed
+- Jungle, Precursor, Goblin and Divan kept the previous lobby's positions: a script reloaded (or approved) after a
+  warp restored its saved guardian origin / robot spot / king / mines centre from the script store and treated it as
+  final, so the run travelled to the old lobby's coordinates (seen 21:01 in a lobby after warping).
+
+### Changed
+- `locate.js`: `anchor.stale(held)` compares a held anchor with this lobby's structure scanner estimate; `fallback`
+  offset option (Divan's `(4, -5, 4)`).
+- Every module checks what it holds against this lobby's scanner once a second and whenever its run asks for it, and
+  replaces anything from another lobby with the scanner's position. Restored positions are only a guess until the
+  scanner or the npc confirms them; Goblin's den is re-found the same way. Jungle's Place At My Feet is left alone.
+
+### Not yet tested in game
+- The stale check after a real reload in a new lobby (`ANCHOR held ... is from another lobby` in `latest.log`).
+
 ## 2026-10-17: skip hand-ins already done (PR #6)
 
 ### Changed

@@ -55,7 +55,7 @@ const skipModule = module.create({
   onDisable: () => { if (skip.running()) skip.abort("toggled off"); },
 });
 
-const runner = createRunner(tracer, skip, () => waypoints(), () => runModule.toggle(false));
+const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, () => runModule.toggle(false));
 
 const runModule = module.create({
   name: "Jungle Temple Run",
@@ -84,7 +84,9 @@ const recordModule = module.create({
   },
 });
 
-// TEMPORARY (user asked, remove when told): waypoints survive a script reload in the same lobby
+// TEMPORARY (user asked, remove when told): waypoints survive a script reload in the same lobby. the reload may have
+// happened after a lobby change this script never saw, so a restored origin is only a guess until this lobby's
+// structure scanner (or the guardians) confirm it
 const SAVED_ORIGIN_KEY = "origin";
 let origin = loadSavedOrigin();
 let tickCount = 0;
@@ -92,8 +94,9 @@ let tickCount = 0;
 function loadSavedOrigin() {
   try {
     const saved = JSON.parse(script.get(SAVED_ORIGIN_KEY) || "null");
-    if (saved) script.chat(`§bJungle Temple: §fwaypoints restored from before the reload (${saved.x}, ${saved.y}, ${saved.z})`);
-    return saved;
+    if (!saved) return null;
+    script.chat(`§bJungle Temple: §fwaypoints restored from before the reload (${saved.x}, ${saved.y}, ${saved.z}), checking them against this lobby`);
+    return saved.from === "manual" ? saved : { ...saved, from: "restored" };
   } catch (e) {
     return null;
   }
@@ -105,7 +108,8 @@ function setOrigin(value) {
   else script.remove(SAVED_ORIGIN_KEY);
 }
 
-// from: "guardian" (measured, final), "structure" (scanner + saved offset, replaced once the guardians load) or "manual"
+// from: "guardian" (measured this lobby), "structure" (scanner + saved offset, replaced once the guardians load),
+// "restored" (from before a script reload, may be another lobby's) or "manual" (Place At My Feet, never replaced)
 function placeFrom(feet, source, from) {
   setOrigin({ x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z), from });
   script.chat(`§bJungle Temple: §fwaypoints placed from ${source} (${origin.x}, ${origin.y}, ${origin.z})`);
@@ -128,6 +132,25 @@ function findGuardianFeet() {
   }
   if (guardians.length < 2) return null;
   return guardians.reduce((a, b) => (b.x > a.x ? b : a));
+}
+
+// structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and
+// whenever a run asks for it, so a run started right after a reload never sees another lobby's spot)
+let lastCheck = 0;
+function checkLobby() {
+  if (Date.now() - lastCheck < 250 || skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  lastCheck = Date.now();
+  if (origin && origin.from !== "manual") {
+    const st = anchor.stale(origin);
+    if (st) {
+      script.log(`[JTS] ANCHOR held origin (${origin.x}, ${origin.y}, ${origin.z}, ${origin.from}) is from another lobby: ${st.why}`);
+      if (st.estimate) placeFrom(st.estimate, "this lobby's structure scanner (the old ones were from another lobby)", "structure");
+      else {
+        setOrigin(null);
+        script.chat("§bJungle Temple: §ewaypoints were from another lobby, cleared until the guardians load");
+      }
+    }
+  }
 }
 
 on("worldLoad", () => {
@@ -157,9 +180,11 @@ on("tick", () => {
     script.chat("§bJungle Skip: §frecording stopped after 90s, saved to latest.log");
   }
 
-  // only a scanner estimate (or nothing) is worth replacing; the guardians, your feet or a restored origin are final
-  if ((origin && origin.from !== "structure") || tickCount++ % 20 !== 0) return;
+  if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  checkLobby();
+  // only a scanner estimate, a restored origin or nothing is worth replacing; the guardians or your feet are final
+  if (origin && origin.from !== "structure" && origin.from !== "restored") return;
   const feet = findGuardianFeet();
   if (feet) {
     const f = { x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z) };

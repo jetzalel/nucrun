@@ -29,7 +29,8 @@
 
   Every module (except Bal, for now) places its area from Polinex's Structure Scanner, which sees structures from
   anywhere in the lobby. The first time a module's NPC loads it measures where it sits relative to the scanner's
-  point and saves that, so after one visit no lobby needs you to go near an area first. Turn the Structure Scanner
+  point and saves that, so after one visit no lobby needs you to go near an area first. Structures move between
+  lobbies, so every position is re-checked against the scanner in each lobby. Turn the Structure Scanner
   on in Polinex for every structure the run uses.
 
   ## Modules

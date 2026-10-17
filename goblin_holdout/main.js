@@ -54,7 +54,7 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => king, () => den, () => runModule.toggle(false));
+const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false));
 
 const runModule = module.create({
   name: "Goblin Holdout Run",
@@ -65,12 +65,15 @@ const runModule = module.create({
 });
 
 // TEMPORARY, same as the jungle waypoints: the king's spot survives a script reload in the same lobby
+// the reload may have happened after a lobby change this script never saw, so a restored king is only a guess until
+// this lobby's structure scanner (or the king himself) confirms it
 let king = loadJson(SAVED_KING_KEY);
+if (king) king = { ...king, from: "restored" };
 let den = null;
 let scanner = null;
 let tickCount = 0;
 
-if (king) script.chat(`§6Goblin Holdout: §fKing Yolkar restored from before the reload (${king.x}, ${king.y}, ${king.z})`);
+if (king) script.chat(`§6Goblin Holdout: §fKing Yolkar restored from before the reload (${king.x}, ${king.y}, ${king.z}), checking it against this lobby`);
 
 function loadJson(key) {
   try {
@@ -176,6 +179,30 @@ function placeFromKing(found) {
     + `nameplate ${found.tag.id} y ${found.tag.y.toFixed(2)}, ${found.named} name matches`);
 }
 
+// structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and
+// whenever a run asks for it, so a run started right after a reload never sees another lobby's spot)
+let lastCheck = 0;
+function checkLobby() {
+  if (Date.now() - lastCheck < 250 || skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  lastCheck = Date.now();
+  if (king) {
+    const st = kingAnchor.stale(king);
+    if (st) {
+      slog("ANCHOR", `held king (${king.x}, ${king.y}, ${king.z}, ${king.from}) is from another lobby: ${st.why}`);
+      setKing(st.estimate ? { x: st.estimate.x, y: st.estimate.y, z: st.estimate.z, from: "structure" } : null);
+      say(king ? `King Yolkar was from another lobby, now (${king.x}, ${king.y}, ${king.z}) from the structure scanner` : "§eKing Yolkar was from another lobby, cleared until he loads");
+    }
+  }
+  if (den) {
+    const st = denAnchor.stale(den.anchor);
+    if (st) {
+      slog("ANCHOR", `held den (${den.anchor.x}, ${den.anchor.y}, ${den.anchor.z}, ${den.from}) is from another lobby: ${st.why}`);
+      den = null;
+      stopScanner();
+    }
+  }
+}
+
 on("worldLoad", () => {
   setKing(null);
   den = null;
@@ -196,8 +223,9 @@ on("tick", () => {
 
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
-  // a scanner estimate is replaced as soon as the real thing loads; a logged or restored one is final
-  if (!king || king.from === "structure") {
+  checkLobby();
+  // a scanner estimate or a restored king is replaced as soon as the real thing loads; one logged this lobby is final
+  if (!king || king.from === "structure" || king.from === "restored") {
     const found = findKingFeet();
     if (found) placeFromKing(found);
     else if (!king) {

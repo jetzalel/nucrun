@@ -42,3 +42,4 @@
   | Mines of Divan | ✅  Completed |
   | Goblin | ✅  Completed |
   | Bal | ✅  Completed |
+  | Crystal Placer | 🧪  Built, not tested in game |

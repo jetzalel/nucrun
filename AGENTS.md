@@ -17,6 +17,7 @@ a reload alone is not enough).
 | `goblin_holdout/` | Amber (Goblin Holdout) | `[GBH]` | yes |
 | `mines_of_divan/` | Jade (Mines of Divan) | `[MOD]` | yes |
 | `bal_starter/` | Topaz (Bal, Magma Fields) | `[BAL]` | yes |
+| `crystal_placer/` | Places all five in the Crystal Nucleus | `[NUC]` | yes |
 
 The **Governor** in the root `README.md` (one script that queues the modules and schedules around Bal's respawn)
 is a plan, not code yet. Each module currently ends at its crystal; the governor will own travel between areas.
@@ -147,7 +148,10 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - Professor Robot: `You've already completed the task! Go claim your crystal!` means the apparatus was already
   handed in this lobby; treat it as taken. Pattern for both: a run with nothing to hand over clicks the npc once to
   ask, and only stops if he doesn't say it's done.
-- Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
+- Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`;
+  all five placed gives `CRYSTAL NUCLEUS LOOT BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus`
+  lands at (513.5, 106, 526.5). The crystal placer finds the five slots from hologram stands naming each crystal
+  (unverified in game; its Log Nucleus Entities button dumps what's there). Already claimed: `You have already placed/obtained this Crystal`.
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where
   detector readings arrive.

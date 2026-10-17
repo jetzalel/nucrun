@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18: crystal placer (PR #9)
+
+### Added
+- `crystal_placer/`: places all five crystals in the Crystal Nucleus. Finds the slots from the hologram stands
+  naming each crystal around the nucleus, walks to the nearest, right clicks it until `✦ You placed the <name>
+  Crystal!`, and ends with `n/5 placed` (placed now, already placed, skipped). Travels to the `/warp nucleus` spot
+  first when started further than 30 blocks out. Log Nucleus Entities writes every entity there to `latest.log`.
+  Meant to be started by the Governor once all five are collected; runs on its own for now.
+
+### Not yet tested in game
+- Everything: the slot stands' names are assumed (crystal name on a stand at each slot), as are the refusal lines.
+  Only the placed line is from the game.
+
 ## 2026-10-18: fixes from the first in-game test of the travel retries (PR #8)
 
 ### Fixed

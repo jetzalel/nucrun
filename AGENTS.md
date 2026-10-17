@@ -60,9 +60,6 @@ warp onto one is a stepping stone and hopping carries on from there), then resca
 stall timer (`stopped getting closer`) ends a trip. travel.js registers its own `chatReceive` hook for
 `You cannot use this item here!` and walks 8 blocks closer before warping again when it sees it.
 
-Copies: `bal_starter/travel.js` may lag behind the other four while Bal is off limits (see `CHANGELOG.md`); sync it
-when Bal is opened up again.
-
 ## Structure scanner anchors (`locate.js`)
 
 `skyblock.chStructures()` (Polinex's Structure Scanner, exposed to scripts) reports Crystal Hollows structures by

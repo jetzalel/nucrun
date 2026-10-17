@@ -22,8 +22,7 @@
   now only counts 250 ms after the walk started, and the same walk is asked for once more before the run stops.
 
 ### Changed
-- `bal_starter/travel.js` is left as it was (Bal is off limits until its fix lands), so its md5 differs from the other
-  four copies until it's synced.
+- `bal_starter/travel.js` gets the same travel changes (all five copies identical again). Nothing else in Bal changed.
 
 ### Not yet tested in game
 - The wider rescan and etherwarp-to-unwalkable-spot paths (`rescan #`, `no walkable hop, checking an etherwarp route`

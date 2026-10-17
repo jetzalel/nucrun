@@ -21,7 +21,7 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 - **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
   (cyan outline) and fills the crystal slab (blue). Buttons: Crystal Spot At My Feet, Reset.
   The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
-- **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory
+- **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
   (it's held for the click only when it's in the hotbar).
 
 ## Finding the robot
@@ -55,6 +55,8 @@ the estimate when he loads. Before the first measurement, starting the run with 
 3. **give**: face him and right click, or `entity.interact` if the crosshair misses. Confirmed by
    `[NPC] Professor Robot: That's not one of the compon...` (Mado's hand-in line), or by the apparatus leaving
    the inventory. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
+   `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as
+   taken too. With no apparatus at all the run clicks him once to check, and stops only if he doesn't say that.
 4. **toCrystal**: straight W walk with yaw re-aim and coast release, the same as the jungle crystal walk.
    Uses nav from the start if it's over 25 blocks or there's no straight line, and falls back to nav after
    a 0.5 s stall or 6 s.

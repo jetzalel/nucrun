@@ -166,12 +166,36 @@ const fmtB = (p) => `(${p.x}, ${p.y}, ${p.z})`;
 const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
+// see walk() / walkFailed()
+const WALK_SETTLE_MS = 250;
+const WALK_RETRIES = 1;
+
 module.exports = function createRunner(tracer, getCenter, onEnd) {
   let run = null;
 
   function say(msg) {
     script.chat(`§aMines Run: §f${msg}`);
     tracer.log("RUN", msg);
+  }
+
+  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
+  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
+  function walk(target, options) {
+    run.walk = { target, options, at: Date.now(), retries: 0 };
+    return nav.walkTo(target, options);
+  }
+
+  function walkFailed() {
+    const w = run && run.walk;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (w.retries >= WALK_RETRIES) return true;
+    w.retries++;
+    w.at = Date.now();
+    nav.stop();
+    const ok = nav.walkTo(w.target, w.options);
+    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
+    return !ok;
   }
 
   function finish(ok, reason) {
@@ -529,12 +553,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         run.walkPending = false;
         run.walkingToEntity = !!k;
         const target = { x: spot.x, y: spot.y, z: spot.z };
-        const started = nav.walkTo(target, { arrivalRange: KEEPER_REACH - 0.6, endLook: { x: target.x, y: target.y + 1.5, z: target.z } });
+        const started = walk(target, { arrivalRange: KEEPER_REACH - 0.6, endLook: { x: target.x, y: target.y + 1.5, z: target.z } });
         tracer.log("KEEPER", `walking to the Keeper of ${type} (${run.purpose}) at ${fmt(target)} ${k ? `entity ${k.id}` : "(not loaded, its usual spot)"}, ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return finish(false, `no path to the Keeper of ${type}`);
         return;
       }
-      if (nav.failed()) return finish(false, `path to the Keeper of ${type} failed ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) return finish(false, `path to the Keeper of ${type} failed ${d.toFixed(1)} blocks away`);
       if (nav.finished() && d > KEEPER_REACH + 1) {
         if (!k) return finish(false, `at the Keeper of ${type}'s spot but he isn't there`);
         run.walkingToEntity = false;
@@ -688,13 +712,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
         const t = run.claim;
         const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
-        const started = nav.walkTo(t, { arrivalRange: CLAIM_ARRIVAL, endLook });
+        const started = walk(t, { arrivalRange: CLAIM_ARRIVAL, endLook });
         tracer.log("CLAIM", `nav.walkTo ${fmt(t)} started=${started}`);
         if (!started) return finish(false, "no path to the claim spot");
         return;
       }
       const d = flatDist(player.pos(), run.claim);
-      if (nav.failed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+      if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
       if ((nav.finished() || d < CLAIM_ARRIVAL) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
         nav.stop();
         player.resetWASD();

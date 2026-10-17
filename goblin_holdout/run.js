@@ -60,6 +60,10 @@ const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
+// see walk() / walkFailed()
+const WALK_SETTLE_MS = 250;
+const WALK_RETRIES = 1;
+
 module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   let run = null;
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
@@ -68,6 +72,26 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   function say(msg) {
     script.chat(`§6Goblin Run: §f${msg}`);
     tracer.log("RUN", msg);
+  }
+
+  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
+  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
+  function walk(target, options) {
+    run.walk = { target, options, at: Date.now(), retries: 0 };
+    return nav.walkTo(target, options);
+  }
+
+  function walkFailed() {
+    const w = run && run.walk;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (w.retries >= WALK_RETRIES) return true;
+    w.retries++;
+    w.at = Date.now();
+    nav.stop();
+    const ok = nav.walkTo(w.target, w.options);
+    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
+    return !ok;
   }
 
   function finish(ok, reason) {
@@ -213,7 +237,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     const t = run.claim;
     const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
     const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
-    const started = nav.walkTo({ x: t.x, y: t.y, z: t.z }, { arrivalRange: SPOT_ARRIVAL, endLook });
+    const started = walk({ x: t.x, y: t.y, z: t.z }, { arrivalRange: SPOT_ARRIVAL, endLook });
     tracer.log("SPOT", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
     if (!started) return finish(false, "no path to the claim spot");
     run.spotMode = "nav";
@@ -260,11 +284,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       if (d > KING_REACH && !run.approachWalk) {
         run.approachWalk = true;
         const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
-        const started = nav.walkTo(target, { arrivalRange: KING_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
+        const started = walk(target, { arrivalRange: KING_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
         tracer.log("KING", `${d.toFixed(1)} blocks out after travel, walking in started=${started}`);
         if (!started) return finish(false, "no path to King Yolkar");
       }
-      if (nav.failed()) return finish(false, `path to the king failed, ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) return finish(false, `path to the king failed, ${d.toFixed(1)} blocks away`);
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.king ? `never reached the king (${d.toFixed(1)} blocks away)` : "at his logged spot but King Yolkar isn't there");
     },
 
@@ -397,7 +421,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       }
 
       if (run.spotMode === "nav") {
-        if (nav.failed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+        if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
         if (nav.awaitingPath()) return;
         const released = coastRelease(target);
         if (!released && !nav.finished() && d > SPOT_ARRIVAL) {

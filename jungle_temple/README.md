@@ -84,6 +84,8 @@ Key handoff: face + right click; if the crosshair misses the NPC, `entity.intera
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
 Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).
 Etherwarp: `etherwarp.pathfindTo(block)` every tick until it returns true (~0.6 s per hop), then `skip.start()`.
+The guardian stands inside the temple's no-teleport zone (`You cannot use this item here!`); green is just outside it.
+A failed warp walks 4 blocks toward the waypoint and tries again, twice, then walks the rest of the way (`WARP` lines).
 
 ## Polinex API gotchas found here
 

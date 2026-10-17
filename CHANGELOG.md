@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-17: travel and warps keep trying instead of stopping (PR #8)
+
+### Fixed
+- Shared travel (`travel.js`) quit the moment it ran out of walkable hops (`nav has no path for any hop`; the Goblin
+  run stopped 0.27 s in, five times in one lobby, because none of the scanned spots near (450, 123, 570) were
+  walkable). It now tries, in order: the etherwarp planner on the goal itself when it's in range and loaded, an
+  etherwarp route to the scanned spots walking couldn't reach (up to 3), then a wider rescan after 1.5 s (more columns
+  to the sides, more rings around the goal, taller column search). Only the 20 s stall timer ends the trip.
+- Shared travel kept clicking the Aspect of the Void into "You cannot use this item here!" (the server blocks
+  teleports inside the Jungle Temple zone, about 15 times on one trip). That chat line now sends it back to walking,
+  8 blocks closer before the planner gets another go.
+- Jungle run: the etherwarp to green stopped on the first failure. From the guardian every warp was refused with
+  "You cannot use this item here!" (the guardian is inside the temple's no-teleport zone; green is just outside it).
+  A failed warp (that line, the planner giving up, or 8 s without arriving) now walks 4 blocks toward the waypoint and
+  warps again; after a third failure it walks the rest of the way. Same for orange. The planner gets 400 ms per
+  attempt instead of the 75 ms default.
+- Every run step that walks with `nav.walkTo` (Jungle guardian, Precursor robot and crystal slab, Goblin king and
+  claim spot, Divan keepers and claim spot) stopped on `nav.failed()` straight after starting a walk, which can still
+  hold the previous walk's result (Precursor stopped 0.4 s into a slab walk at 21:13 that worked at 22:19). A failure
+  now only counts 250 ms after the walk started, and the same walk is asked for once more before the run stops.
+
+### Changed
+- `bal_starter/travel.js` is left as it was (Bal is off limits until its fix lands), so its md5 differs from the other
+  four copies until it's synced.
+
+### Not yet tested in game
+- The wider rescan and etherwarp-to-unwalkable-spot paths (`rescan #`, `no walkable hop, checking an etherwarp route`
+  in `latest.log`).
+- Jungle's step-forward retries (`WARP green: warp 1 failed ... walking 4 blocks toward it`).
+- The walk retry (`nav failed toward ... asking again (retry 1)`).
+
 ## 2026-10-17: check every structure against this lobby's scanner (PR #7)
 
 ### Fixed

@@ -54,6 +54,15 @@ toward it (a fan of columns plus rings around the goal, priced together with `na
 loaded and within range, Polinex's full planner (`etherwarp.pathfindTo`: walk + etherwarp + Instant Transmission)
 takes over. Long whole-way routes are only checked off-thread (`nav.findPathAsync`, `etherwarp.findPathAsync`).
 
+It never gives up just because nothing is walkable: with no walkable hop left it tries the planner on the goal (when
+in range and loaded), then an etherwarp route to the scanned spots nav couldn't price (`etherwarp.findPathAsync`, a
+warp onto one is a stepping stone and hopping carries on from there), then rescans wider after 1.5 s. Only the 20 s
+stall timer (`stopped getting closer`) ends a trip. travel.js registers its own `chatReceive` hook for
+`You cannot use this item here!` and walks 8 blocks closer before warping again when it sees it.
+
+Copies: `bal_starter/travel.js` may lag behind the other four while Bal is off limits (see `CHANGELOG.md`); sync it
+when Bal is opened up again.
+
 ## Structure scanner anchors (`locate.js`)
 
 `skyblock.chStructures()` (Polinex's Structure Scanner, exposed to scripts) reports Crystal Hollows structures by
@@ -108,6 +117,11 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `nav.walkTo` on a long route it can't find freezes the game ~1.5 s per try; `etherwarp.scan` froze it ~7 s.
   Never run either on the client thread for long routes.
 - `chatReceive` runs on the network thread: only record there, act from the tick.
+- Several handlers for the same event are allowed (per `polinex.d.ts`), so a shared file like `travel.js` can
+  register its own hook at load without the module wiring it up.
+- `nav.failed()` can still hold the **previous** walk's result for a tick or two after a new `nav.walkTo`. Never stop
+  a run on it right after starting a walk: each `run.js` walks through `walk(target, options)` and checks
+  `walkFailed()`, which ignores the first 250 ms and asks for the same walk once more before reporting a failure.
 - Particles never reach scripts: `CLIENTBOUND_LEVEL_PARTICLES` is hard-dropped and there is no particle event or
   API, so anything read from particles (the Wishing Compass trail) can't be done as a script.
 - Hooks (including `worldLoad`) only fire while a script's main module is on, and a script loaded or approved after
@@ -117,6 +131,10 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   lines do land in `latest.log` ("routed to ... N warps", "route failed, replanning").
 
 ## Game facts the code relies on
+
+- `You cannot use this item here!`: the server refuses teleport items (Aspect of the Void etherwarp) in some zones,
+  including the whole Jungle Temple and the Door Guardian's spot. Polinex's planner just keeps casting and then says
+  "route keeps stalling". Walk out and warp again; Jungle's green and orange waypoints sit just outside the zone.
 
 - Jungle guardian: `The door is open, go in!` means the key was already handed in this lobby; treat it as accepted.
   Chat mods can append a stack counter like ` (x3)` to repeated lines, so never anchor chat regexes at the end.

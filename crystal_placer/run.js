@@ -145,13 +145,17 @@ function wallPoint(s) {
 
 const inSlotBox = (b, s) => !!b && Math.abs(b.x + 0.5 - s.x) <= BARRIER_BOX + 0.5 && Math.abs(b.z + 0.5 - s.z) <= BARRIER_BOX + 0.5;
 
-// a hotbar slot whose right click does nothing: empty first, else anything that isn't a teleport, rod or bow
+// a hotbar slot to click with: empty first, else anything but a teleport item (the aspect of the void tried to warp on
+// the user's own clicks). anything else is fine, the user said, a terminator shooting included
+const TELEPORT = /aspect of the (void|end)|etherwarp|ether transmission|instant transmission/i;
 function harmlessSlot() {
   for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) return i;
   const ether = player.etherwarpSlot();
   for (let i = 0; i < 9; i++) {
     const it = player.itemInfo(i);
-    if (i !== ether && it && !/ASPECT_OF|VOID|ROD|BOW|WAND|STAFF|SWORD|BLADE/i.test(`${it.id || ""} ${util.stripColor(it.name || "")}`)) return i;
+    if (i === ether || !it) continue;
+    const text = [it.id || "", util.stripColor(it.name || ""), ...Array.from(it.lore || []).map((l) => util.stripColor(l))].join(" | ");
+    if (!TELEPORT.test(text)) return i;
   }
   return -1;
 }
@@ -168,7 +172,9 @@ function logEntities(log) {
   return list.length;
 }
 
-module.exports = function createRunner(tracer, onEnd) {
+// opts.clickUncollected(): test switch, click slots whose label says the crystal isn't collected yet (the server
+// answers "You have not found this Crystal yet!", which shows the click works)
+module.exports = function createRunner(tracer, onEnd, opts = {}) {
   let run = null;
   const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
@@ -240,7 +246,7 @@ module.exports = function createRunner(tracer, onEnd) {
     if (run.handSlot === undefined) {
       run.handSlot = harmlessSlot();
       if (run.handSlot < 0) {
-        finish(false, "no empty or harmless hotbar slot to click with (free one up)");
+        finish(false, "every hotbar slot holds a teleport item, nothing to click with (free one up)");
         return false;
       }
       tracer.log("HAND", `clicking with hotbar slot ${run.handSlot + 1} (${player.itemInfo(run.handSlot) ? `"${util.stripColor(player.itemInfo(run.handSlot).name || "")}"` : "empty"}), was slot ${player.heldItemSlot() + 1}`);
@@ -257,6 +263,7 @@ module.exports = function createRunner(tracer, onEnd) {
     return false;
   }
 
+  const testing = () => !!(opts.clickUncollected && opts.clickUncollected());
   const slot = () => run.slots[run.current];
   const reachOf = (s) => Math.hypot(player.x() - s.x, player.z() - s.z);
   const label = (s) => s.name || `the slot at (${s.x.toFixed(1)}, ${s.z.toFixed(1)})`;
@@ -331,7 +338,7 @@ module.exports = function createRunner(tracer, onEnd) {
       run.target = null;
       run.spot = null;
       const s = refresh(run.current);
-      if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
+      if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: ${reachOf(s).toFixed(1)} blocks away`);
       enter(aimedBarrier(s) && aimedBarrier(s).d <= CLICK_REACH ? "click" : "walkTo");
     },
@@ -363,7 +370,7 @@ module.exports = function createRunner(tracer, onEnd) {
       const s = run.slots[run.current];
       if (!run.clickedAt && !run.tries) {
         refresh(run.current);
-        if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
+        if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
         if (!s.text && !run.labelWaitAt) run.labelWaitAt = Date.now();
         if (!s.text && Date.now() - run.labelWaitAt < LABEL_WAIT_MS) return;
       }
@@ -384,7 +391,10 @@ module.exports = function createRunner(tracer, onEnd) {
           return enter("next");
         }
         const notFound = tracer.chatSince(run.clickedAt, NOT_FOUND);
-        if (notFound) return skip(`not collected yet ("${notFound.text}")`, true);
+        if (notFound) {
+          if (testing()) tracer.log("PLACE", `${label(s)}: the click worked, the server answered "${notFound.text}"`);
+          return skip(`not collected yet ("${notFound.text}")`, true);
+        }
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
@@ -418,8 +428,9 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       run.tries++;
       run.clickedAt = Date.now();
-      const ok = player.rightClick();
-      tracer.log("CLICK", `${label(s)} #${run.tries} right click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
+      // a plain left click on the barrier (the user's call: no right click needed)
+      const ok = player.leftClick();
+      tracer.log("CLICK", `${label(s)} #${run.tries} left click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
     },
 
     pause() {

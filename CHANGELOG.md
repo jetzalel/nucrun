@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-18: crystal placer left clicks, Click Uncollected test switch (PR #10)
+
+### Changed
+- It places with a plain left click on the barrier (the user's call) instead of a right click.
+- The hand: an empty hotbar slot, or else anything but a teleport item (Aspect of the Void / End). The 01:54 run
+  had no empty slot and took a Precise Terminator, which the user says is fine.
+
+### Added
+- **Click Uncollected** setting: a test switch that clicks slots whose crystal isn't collected yet, so the clicking
+  can be checked in a lobby with nothing to place (the 01:54 run hovered every slot and clicked none, correctly:
+  all five labels said "Find this Crystal in...").
+
 ## 2026-10-18: crystal placer aims like a player (PR #10)
 
 ### Changed

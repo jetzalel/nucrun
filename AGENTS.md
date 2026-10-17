@@ -177,7 +177,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   the slot's **barrier blocks** (a box at y 111-112 reaching ~4.5 blocks out from the slot), not on the stands, which
   ignore clicks. A player stands ~7 blocks in from the slot toward the middle at y 109 (the slot sits over a pit).
   Uncollected reply: `You have not found this Crystal yet! Place it here when you have found it!`. Clicking with the
-  Aspect of the Void in hand also tries a warp (`There are blocks in the way!`), so click with an empty slot.
+  Aspect of the Void in hand also tries a warp (`There are blocks in the way!`), so click with an empty slot or any
+  non-teleport item. The run uses a left click (the user's call).
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where
   detector readings arrive.

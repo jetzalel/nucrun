@@ -11,6 +11,8 @@ global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS" };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
+// CLICK_UNCOLLECTED=1 turns on the run's test switch
+global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && process.env.CLICK_UNCOLLECTED ? true : v });
 global.esp = { blockOutline() {}, blockFill() {} };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });
 const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };
@@ -43,7 +45,7 @@ function crosshairBlock() {
   return null;
 }
 let heldSlot = 0;
-function rightClick() {
+function click() {
   const b = crosshairBlock();
   const slot = b && slotOfBarrier(b.x, b.y, b.z);
   if (heldSlot === 0) chatLater.push({ at: now + 100, text: "There are blocks in the way!" });
@@ -59,7 +61,7 @@ const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.hypot(x + 0.5 - (sx + 0.
 const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
 global.world = { blockAt, blockState: () => ({}), isSolid: (p) => blockAt(p.x, p.y, p.z) !== "minecraft:air", eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => -1,
-  rightClick, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
+  rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
   itemInfo: (i) => (i === 0 ? { name: "Heroic Aspect of the Void", id: "ASPECT_OF_THE_VOID" } : null), yaw: () => yaw, pitch: () => pitch, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false };
 const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
 global.entity = { near, byId: (i) => near().find((e) => e.id === i) || null, mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: clickStand };

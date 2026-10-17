@@ -28,17 +28,22 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   it here!`. Those slots are skipped without clicking.
 - **Order**: nearest slot first. It walks to where a player stands for that slot: 6.5 blocks in from it toward the
   middle, on the floor around y 109 (the stands float over a pit).
-- **Hand**: before walking up to the first slot it switches to an empty hotbar slot (or a harmless item; the
-  Aspect of the Void tries to warp on a right click), and switches back at the end.
+- **Hand**: before walking up to the first slot it switches to an empty hotbar slot, or else anything that isn't a
+  teleport item (the Aspect of the Void tried to warp on the user's clicks; a Terminator is fine), and switches back
+  at the end.
 - **Placing** (recorded 2026-10-18 from manual placements): aim the way a player does, at the slot's column just
   above its floating labels. From the standing spot that crosshair ray meets the slot's **barrier** box (barriers at
   y 111-112 reaching ~4.5 blocks out from the slot) first, the block Minecraft outlines and every manual click hit.
-  Only if that line is blocked or out of reach does it aim at the nearest barrier instead. Right click once the
-  crosshair is on that slot's barrier. Clicking the floating stands does
+  Only if that line is blocked or out of reach does it aim at the nearest barrier instead. A plain **left click**
+  once the crosshair is on that slot's barrier (the user's call). Clicking the floating stands does
   nothing. It checks the crosshair is on that slot's barrier before clicking, and goes 2 blocks closer if no barrier
   is in reach. On screen, the barrier it's about to click gets a white fill (nothing else is drawn). Up to 3 clicks per slot until `✦ You placed the <name> Crystal!`; `already placed` counts as done,
   `You have not found this Crystal yet!` skips it. The held slot is switched back at the end.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
+
+**Click Uncollected** (setting on Crystal Placer Run, off by default): a test switch that clicks slots whose crystal
+isn't collected yet too. The game answers `You have not found this Crystal yet!`, logged as `the click worked`, so
+the clicking can be checked in a lobby with nothing to place.
 
 ## Crystal Placer Recorder
 

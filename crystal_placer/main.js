@@ -20,7 +20,8 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => runModule.toggle(false));
+const clickUncollected = BooleanSetting("Click Uncollected", "Test switch: click slots whose crystal isn't collected yet too (the game answers 'You have not found this Crystal yet!')", false);
+const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncollected: () => clickUncollected.value });
 
 // manual mode: place a crystal by hand with this on and it logs exactly what you clicked (the block and entity under
 // your crosshair, where you stood, what you held) and the chat that came back, so the run can click the same thing
@@ -58,6 +59,7 @@ const runModule = module.create({
   name: "Crystal Placer Run",
   description: "Walks to each crystal slot at the Crystal Nucleus and places all five crystals",
   category: "QOL",
+  settings: [clickUncollected],
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });

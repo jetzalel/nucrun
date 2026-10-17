@@ -2,6 +2,7 @@
 // Precursor Apparatus, walks to the slab in front of the Sapphire crystal and claims it
 const createTracer = require("./trace");
 const createRunner = require("./run");
+const { createAnchor } = require("./locate");
 
 const ROBOT_NAME = /professor robot/i;
 const SCAN_RADIUS = 128;
@@ -12,6 +13,10 @@ const BODY_BELOW = 3.5;
 // changes per lobby, so it's stored as an offset from the robot, measured the first time he's seen near it
 const REFERENCE_CRYSTAL = { x: 648, y: 114, z: 764 };
 const CALIBRATE_RANGE = 40;
+// polinex's structure scanner point for the city is fixed relative to it, so the robot's spot is that point plus an
+// offset measured the first time he loads (then saved for every lobby)
+const STRUCTURE = /precursor/i;
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[PCR] ${kind} ${msg}`), match: STRUCTURE, what: "Professor Robot", key: "structureOffset" });
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const ROBOT_COLOR = 0x55FFFF;
 const CRYSTAL_COLOR = 0x5555FF;
@@ -100,7 +105,8 @@ function findRobotFeet() {
 
 function placeFromRobot(found) {
   const f = found.feet;
-  setOrigin({ x: Math.floor(f.x), y: Math.floor(f.y + 0.01), z: Math.floor(f.z) });
+  setOrigin({ x: Math.floor(f.x), y: Math.floor(f.y + 0.01), z: Math.floor(f.z), from: "robot" });
+  anchor.learn(origin);
   const msg = `Professor Robot logged at (${origin.x}, ${origin.y}, ${origin.z})`;
   script.chat(`§bPrecursor: §f${msg}`);
   script.log(`[PCR] ${msg}: feet ${f.id}:"${util.stripColor(f.name || "")}" (${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)}), `
@@ -129,10 +135,18 @@ on("tick", () => {
   tracer.onTick();
   runner.tick();
 
-  if (origin || tickCount++ % 20 !== 0) return;
+  // only a scanner estimate (or nothing) is worth replacing; a logged or restored robot spot is final
+  if ((origin && origin.from !== "structure") || tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   const found = findRobotFeet();
-  if (found) placeFromRobot(found);
+  if (found) return placeFromRobot(found);
+  if (origin) return;
+  const e = anchor.estimate();
+  if (!e) return;
+  setOrigin({ x: e.x, y: e.y, z: e.z, from: "structure" });
+  const msg = `Professor Robot placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset: (${e.x}, ${e.y}, ${e.z})`;
+  script.chat(`§bPrecursor: §f${msg}`);
+  script.log(`[PCR] ${msg}`);
 });
 
 on("render3d", () => {

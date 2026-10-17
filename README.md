@@ -25,6 +25,13 @@
   4. Otherwise run the next module in the queue.
   5. Repeat until every crystal is collected.
 
+  ## Finding each area
+
+  Every module (except Bal, for now) places its area from Polinex's Structure Scanner, which sees structures from
+  anywhere in the lobby. The first time a module's NPC loads it measures where it sits relative to the scanner's
+  point and saves that, so after one visit no lobby needs you to go near an area first. Turn the Structure Scanner
+  on in Polinex for every structure the run uses.
+
   ## Modules
 
   | Module | Status |

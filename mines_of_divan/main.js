@@ -3,6 +3,7 @@
 const createTracer = require("./trace");
 const createRunner = require("./run");
 const solver = require("./solver");
+const { createAnchor } = require("./locate");
 
 const SCAN_RADIUS = 128;
 // a centre the treasure blocks agree with; below this it's kept but flagged, since those chunks may just be unloaded
@@ -11,6 +12,9 @@ const TRUSTED_SCORE = 8;
 // (detection 680 96 408, keeper centre 684 91 412), so it stands in for the centre until a keeper loads
 const STRUCTURE_NAME = "Mines of Divan";
 const STRUCTURE_TO_CENTER = { x: 4, y: -5, z: 4 };
+// re-measured whenever the keepers give the centre and saved, so a lobby that disagrees corrects it for good;
+// the measured (4, -5, 4) above stands in until then
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset" });
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const KEEPER_COLOR = { diamond: 0x55FFFF, lapis: 0x5555FF, emerald: 0x55FF55, gold: 0xFFAA00 };
 const CENTER_COLOR = 0xFFFFFF;
@@ -67,7 +71,7 @@ function setCenter(value) {
 function lookForStructure() {
   const s = Array.from(skyblock.chStructures()).find((d) => d.name === STRUCTURE_NAME);
   if (!s) return;
-  const o = STRUCTURE_TO_CENTER;
+  const o = anchor.offset() || STRUCTURE_TO_CENTER;
   setCenter({ x: s.x + o.x, y: s.y + o.y, z: s.z + o.z, score: -1, from: "structure scanner", detection: { x: s.x, y: s.y, z: s.z } });
   say(`mines detected by the structure scanner at (${s.x}, ${s.y}, ${s.z}), centre estimated (${center.x}, ${center.y}, ${center.z}) until a keeper loads`);
 }
@@ -83,8 +87,15 @@ function lookForMines() {
     const d = center.detection;
     script.log(`[MOD] structure detection ${d.x} ${d.y} ${d.z} is centre + (${d.x - c.x}, ${d.y - c.y}, ${d.z - c.z}) from the keepers`);
   }
-  if (center && center.x === c.x && center.y === c.y && center.z === c.z) return;
+  const same = center && center.x === c.x && center.y === c.y && center.z === c.z;
   setCenter({ x: c.x, y: c.y, z: c.z, score: found.score, from: "keepers" });
+  // the keepers agreeing with the scanner's estimate still verifies it (and is worth re-checking the offset from)
+  if (same) {
+    if (found.score >= TRUSTED_SCORE) anchor.learn(c);
+    return;
+  }
+  // only a verified centre is worth measuring the scanner's offset from
+  if (found.score >= TRUSTED_SCORE) anchor.learn(c);
   say(`mines found, centre (${c.x}, ${c.y}, ${c.z}), ${found.score}/${solver.TREASURE_OFFSETS.length} treasure spots check out`
     + (found.score < TRUSTED_SCORE ? " §e(not verified yet, will re-check as the area loads)" : ""));
 }

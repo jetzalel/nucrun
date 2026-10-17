@@ -1,6 +1,9 @@
 // full jungle phase: from anywhere in the temple, hand the Jungle Key to the door guardian the waypoints were
 // placed from, etherwarp to green then orange, then hand over to the skip (which ends with the crystal)
 const createTravel = require("./travel");
+const { createLocate } = require("./locate");
+// polinex's structure scanner name for the temple (feature list: "Jungle Temple")
+const STRUCTURE = /jungle temple/i;
 const GUARDIAN_NAME = /door guardian/i;
 const GUARDIAN_SEARCH = 96;
 // guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
@@ -21,6 +24,8 @@ const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
   let run = null;
+  // started before the guardians were logged: travelling to the structure scanner's temple until they are
+  let locating = null;
 
   function say(msg) {
     script.chat(`§bJungle Run: §f${msg}`);
@@ -221,14 +226,24 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     if (elapsed() > WARP_TIMEOUT_MS) finish(false, `etherwarp to ${name} timed out at ${fmt(p)}`);
   }
 
-  return {
-    running: () => run !== null,
+  const api = {
+    running: () => run !== null || locating !== null,
 
     start() {
-      if (run) return;
+      if (run || locating) return;
       const wp = getWaypoints();
       tracer.start("jungle run", wp ? wp.red : null);
-      if (!wp) return finishEarly("no waypoints placed yet");
+      if (!wp) {
+        // check what the run will need before a trip across the lobby
+        const k = findKey();
+        if (k.hotbar < 0) return finishEarly(k.anywhere > 0 ? "move the Jungle Key into your hotbar" : "no Jungle Key found");
+        if (player.etherwarpSlot() < 0) return finishEarly("no etherwarp item in your hotbar");
+        const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "the Door Guardians", ready: () => getWaypoints() !== null, noEtherwarp: true });
+        if (!l.begin()) return finishEarly("no waypoints placed yet and Polinex's structure scanner hasn't found the Jungle Temple (turn its scanner on, or get near the guardians)");
+        locating = l;
+        say("guardians not logged yet, heading for the temple the structure scanner found");
+        return;
+      }
       const key = findKey();
       const keySlot = key.hotbar;
       const etherSlot = player.etherwarpSlot();
@@ -248,16 +263,34 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     },
 
     abort(reason) {
+      if (locating) {
+        locating.stop();
+        locating = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       finish(false, reason);
     },
 
     tick() {
+      if (locating) {
+        if (player.health() < 10) {
+          locating.stop();
+          locating = null;
+          return finishEarly(`stopped: health down to ${player.health().toFixed(1)}`);
+        }
+        const res = locating.tick();
+        if (res === "moving") return;
+        locating = null;
+        if (res === "ready") return api.start();
+        return finishEarly(`stopped: ${res}`);
+      }
       if (!run) return;
       run.stepTicks++;
       if (player.health() < 10) return finish(false, `health down to ${player.health().toFixed(1)}`);
       STEPS[run.step]();
     },
   };
+  return api;
 
   function finishEarly(reason) {
     script.chat(`§bJungle Run: §c${reason}`);

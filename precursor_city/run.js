@@ -1,5 +1,8 @@
 // robot -> hand in the Precursor Apparatus -> straight walk onto the crystal slab -> face the crystal -> claim
 const createTravel = require("./travel");
+const { createLocate } = require("./locate");
+// polinex's structure scanner name for the city (feature list: "Precursor City")
+const STRUCTURE = /precursor/i;
 const ROBOT_NAME = /professor robot/i;
 const ROBOT_SEARCH = 96;
 const SAME_ROBOT_DIST_SQ = 16;
@@ -48,6 +51,8 @@ const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   let run = null;
+  // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
+  let locating = null;
 
   function say(msg) {
     script.chat(`§bPrecursor: §f${msg}`);
@@ -400,15 +405,23 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     },
   };
 
-  return {
-    running: () => run !== null,
+  const api = {
+    running: () => run !== null || locating !== null,
 
     start() {
-      if (run) return;
+      if (run || locating) return;
       tracer.start("precursor run");
       const origin = getOrigin();
       const spot = getCrystal();
-      if (!origin) return finishEarly("Professor Robot not logged yet, get him loaded first");
+      if (!origin) {
+        // check what the run will need before a trip across the lobby
+        if (findApparatus().anywhere === 0) return finishEarly("no Precursor Apparatus in your inventory");
+        const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "Professor Robot", ready: () => getOrigin() !== null });
+        if (!l.begin()) return finishEarly("Professor Robot not logged yet and Polinex's structure scanner hasn't found Precursor City (turn its scanner on, or get him loaded)");
+        locating = l;
+        say("Professor Robot not logged yet, heading for the structure scanner's Precursor City");
+        return;
+      }
       if (!spot) return finishEarly("crystal spot not measured, stand on its slab and press Crystal Spot At My Feet");
       const app = findApparatus();
       const robot = findRobot(origin);
@@ -429,14 +442,32 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     },
 
     abort(reason) {
+      if (locating) {
+        locating.stop();
+        locating = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       finish(false, reason);
     },
 
     tick() {
+      if (locating) {
+        if (player.health() < MIN_HEALTH) {
+          locating.stop();
+          locating = null;
+          return finishEarly(`stopped: health down to ${player.health().toFixed(1)}`);
+        }
+        const res = locating.tick();
+        if (res === "moving") return;
+        locating = null;
+        if (res === "ready") return api.start();
+        return finishEarly(`stopped: ${res}`);
+      }
       if (!run) return;
       run.stepTicks++;
       if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
       STEPS[run.step]();
     },
   };
+  return api;
 };

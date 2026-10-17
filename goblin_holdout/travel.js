@@ -22,6 +22,9 @@ const PLANNER_TRIES = 4;
 // from the nucleus the planner had no route 120+ out even with the area cached (bal: missed at 86 and 141, made it from 53 and 127)
 const PLANNER_RANGE = 90;
 const PLANNER_RETRY_GAIN = 20;
+// closer than twice the gain there's no "20 blocks closer" left to walk (under the goblin king it was 3 blocks): the
+// planner just gets another go after a pause
+const PLANNER_RETRY_MS = 2000;
 // the planner's search time per attempt (polinex default 75ms); long climbing routes failed in ~0.15s at the default
 const PLANNER_BUDGET_MS = 400;
 // hop spots are scanned, not fixed: open floors in a fan of columns along the way (every SAMPLE_STEP out to
@@ -46,6 +49,27 @@ const ETHER_RETRY_GAIN = 15;
 // nothing loaded to stand on yet: a bare point this far out at our height, which nav did walk to from the nucleus
 const BARE_HOP = 100;
 const SAME_SPOT = 5;
+// nothing walkable left to hop to: the goblin trip quit 0.27s in on that. instead, etherwarp-check the scanned spots
+// nav couldn't price, then rescan wider after a pause; only the stall timer ends the trip
+// each nav.walkTo blocks the game ~150ms while it plans, so rescans that keep finding nothing back off (1.5s, 3s,
+// 4.5s, ... up to 6s) instead of stuttering every 1.5s
+const RESCAN_MS = 1500;
+const RESCAN_MAX_MS = 6000;
+// a warp onto a scanned spot has to be worth it: one 15 blocks out from 229 sent the goblin trip sideways
+const MIN_ETHER_HOP_GAIN = 25;
+// a walk that failed from here isn't asked for again until we've moved this far
+const SAME_START = 4;
+const MAX_WIDEN = 2;
+const WIDE_LATERAL = [-20, 20, -30, 30];
+const WIDE_RINGS = [24, 32];
+const ETHER_HOP_TRIES = 3;
+// "You cannot use this item here!": the server blocks teleports in that zone (the jungle temple and its door), so walk
+// this much closer before the planner gets another go
+const NO_WARP = /you cannot use this item here/i;
+const NO_WARP_GAIN = 8;
+
+// distance at which the planner gets its next try after a miss (or a refused warp) `gain` blocks out
+const retryDistance = (d, gain) => (d > 2 * gain ? d - gain : Infinity);
 
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const isAir = (id) => id === "minecraft:air" || id === "minecraft:cave_air";
@@ -55,12 +79,18 @@ function unloaded(b) {
   return world.blockState({ x: b.x, y: b.y, z: b.z }) === null || /void_air/.test(world.blockAt(b.x, b.y, b.z));
 }
 
+// chatReceive runs on the network thread: only stamp the time, every trip reads it from its tick
+let noWarpAt = 0;
+on("chatReceive", (message) => {
+  if (NO_WARP.test(util.stripColor(message || ""))) noWarpAt = Date.now();
+});
+
 const floorAt = (x, y, z) => isFloor(world.blockAt(x, y, z)) && isAir(world.blockAt(x, y + 1, z)) && isAir(world.blockAt(x, y + 2, z));
 
 // open floor in the column with feet closest to y0 (searching outward, first hit wins), never below minFeet
-function openFloor(x, z, y0, minFeet) {
+function openFloor(x, z, y0, minFeet, windowY) {
   if (unloaded({ x, y: y0, z })) return null;
-  for (let k = 0; k <= SAMPLE_WINDOW_Y; k++) {
+  for (let k = 0; k <= (windowY || SAMPLE_WINDOW_Y); k++) {
     for (const feet of k ? [y0 + k, y0 - k] : [y0]) {
       if (feet >= minFeet && floorAt(x, feet - 1, z)) return { x: x + 0.5, y: feet, z: z + 0.5 };
     }
@@ -77,7 +107,7 @@ module.exports = function createTravel(opts) {
   let t = null;
 
   function release() {
-    for (const k of ["etherQuery", "wholeQuery"]) {
+    for (const k of ["etherQuery", "wholeQuery", "hopQuery"]) {
       if (t && t[k]) {
         t[k].cancel();
         t[k] = null;
@@ -105,6 +135,8 @@ module.exports = function createTravel(opts) {
       c.gain = flatNow - flatToGoal(c);
     });
     const direct = cands.filter((c) => c.cost >= 0 && c.gain > 0 && c.cost <= c.gain * MAX_COST_PER_GAIN);
+    // spots walking can't reach may still be a warp away, tried once no walkable hop is left
+    t.etherCands = cands.filter((c) => c.cost < 0 && c.gain >= MIN_ETHER_HOP_GAIN).sort((a, b) => b.gain - a.gain).slice(0, ETHER_HOP_TRIES);
     const shown = cands.filter((c) => c.cost >= 0).slice(0, 8);
     log("TRAVEL", `hop prices (${cands.length - shown.length} unreachable or not shown): ${shown.map((c) => `${c.label}: cost ${c.cost.toFixed(0)} for ${c.gain.toFixed(0)} closer`).join(", ") || "none reachable"}`);
     if (direct.length) return direct.sort((a, b) => b.gain - a.gain);
@@ -117,16 +149,21 @@ module.exports = function createTravel(opts) {
     const dx = s.x - p.x, dz = s.z - p.z, flat = Math.hypot(dx, dz);
     const ux = dx / flat, uz = dz / flat;
     const tasks = [];
+    // each rescan after an empty one looks wider (further to the sides, more rings, taller columns)
+    const wide = t.widen > 0;
+    const laterals = wide ? SAMPLE_LATERAL.concat(WIDE_LATERAL) : SAMPLE_LATERAL;
+    const rings = wide ? GOAL_RINGS.concat(WIDE_RINGS) : GOAL_RINGS;
     for (let along = SAMPLE_STEP; along <= Math.min(SAMPLE_MAX, flat - 2 * HOP_HANDOFF); along += SAMPLE_STEP) {
       // heights follow a line from ours to the goal's, so a walk that starts high works down instead of staying up top
       const y0 = p.y + (s.y - p.y) * (along / flat);
-      for (const side of SAMPLE_LATERAL) tasks.push({ x: p.x + ux * along - uz * side, z: p.z + uz * along + ux * side, y0, label: `${along} out${side ? ` ${side > 0 ? "+" : ""}${side}` : ""}` });
+      for (const side of laterals) tasks.push({ x: p.x + ux * along - uz * side, z: p.z + uz * along + ux * side, y0, label: `${along} out${side ? ` ${side > 0 ? "+" : ""}${side}` : ""}` });
     }
-    for (const r of GOAL_RINGS) {
+    for (const r of rings) {
       if (flat <= r + 2 * HOP_HANDOFF) continue;
       for (let a = 0; a < 8; a++) tasks.push({ x: s.x + Math.cos(a * Math.PI / 4) * r, z: s.z + Math.sin(a * Math.PI / 4) * r, y0: s.y, label: `goal ring ${r}` });
     }
-    t.plan = { tasks, i: 0, found: [], from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, startedAt: Date.now(), workMs: 0, ticks: 0 };
+    t.plan = { tasks, i: 0, found: [], from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
+    if (wide) log("TRAVEL", `rescan #${t.widen} from ${fmt(p)}, wider: ${tasks.length} columns`);
   }
 
   // a slice of the column scan; true once the queue is built
@@ -135,7 +172,7 @@ module.exports = function createTravel(opts) {
     pl.ticks++;
     while (pl.i < pl.tasks.length && Date.now() - sliceStart < SLICE_MS) {
       const c = pl.tasks[pl.i++];
-      const spot = openFloor(Math.floor(c.x), Math.floor(c.z), Math.floor(c.y0), pl.minFeet);
+      const spot = openFloor(Math.floor(c.x), Math.floor(c.z), Math.floor(c.y0), pl.minFeet, pl.windowY);
       // a hop ending right beside the goal is just the goal with an extra stop
       if (!spot || flatToGoal(spot) < 2 * HOP_HANDOFF || pl.found.some((f) => Math.hypot(f.x - spot.x, f.z - spot.z) < SAME_SPOT)) continue;
       pl.found.push({ x: spot.x, y: spot.y, z: spot.z, label: c.label, guess: pl.flat - flatToGoal(spot) });
@@ -144,15 +181,19 @@ module.exports = function createTravel(opts) {
     if (pl.i < pl.tasks.length) return false;
     const priceStart = Date.now();
     const sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
+    t.etherCands = [];
     const out = priceHops(sampled, pl.flat).slice(0, MAX_HOPS);
     log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking`);
     const p = player.pos();
-    if (!out.length && pl.flat > BARE_HOP) {
+    // a bare point is only a guess for when nothing ahead is loaded; with open spots scanned and none walkable, nav
+    // can't walk to a bare point either (it froze ~150ms and failed every time)
+    if (!out.length && !pl.found.length && pl.flat > BARE_HOP) {
       const k = BARE_HOP / pl.flat;
       out.push({ x: p.x + (s.x - p.x) * k, y: p.y, z: p.z + (s.z - p.z) * k, label: "bare 100 hop" });
     }
     const whole = { x: s.x, y: s.y, z: s.z, label: "whole way", final: true };
-    t.queue = pl.flat <= WHOLE_WAY_DIRECT ? [whole, ...out] : out;
+    const wholeFailedHere = t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START;
+    t.queue = pl.flat <= WHOLE_WAY_DIRECT && !wholeFailedHere ? [whole, ...out] : out;
     if (pl.flat > WHOLE_WAY_DIRECT && !t.wholeQuery) {
       t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !opts.noEtherwarp });
       t.wholeQueryAt = Date.now();
@@ -186,14 +227,67 @@ module.exports = function createTravel(opts) {
     }
     if (t.target && t.target.final) return;
     log("TRAVEL", `walking route the whole way found in ${ms}ms (${(q.result() || []).length} nodes), taking it`);
+    t.stuck = false;
+    t.rescanAt = 0;
     t.queue = [];
     t.needNext = false;
     t.plan = null;
     startHop({ ...opts.walk, label: "whole way", final: true }, t.navStarted);
   }
 
+  // no walkable hop left: warp-check the spots nav couldn't reach one by one, then rescan wider after a pause.
+  // never fails by itself, the stall timer decides
+  function stuckTick(d) {
+    // the whole-way check may still come back with a route
+    checkWholeWay();
+    if (!t.stuck) return "moving";
+    const q = t.hopQuery;
+    if (q) {
+      const status = q.status();
+      if (status === "pending") return "moving";
+      t.hopQuery = null;
+      if (status === "found") {
+        t.hopLanding = t.hopCand;
+        toPlanner(`etherwarp route to ${t.hopCand.label} spot ${fmt(t.hopLanding)} (walking couldn't reach it), ${d.toFixed(1)} out`);
+        return "moving";
+      }
+      log("TRAVEL", `no etherwarp route to ${t.hopCand.label} spot ${fmt(t.hopCand)} either (${status})`);
+    }
+    const warpable = !opts.noEtherwarp && player.etherwarpSlot() >= 0 && Date.now() - noWarpAt > RESCAN_MS;
+    // the goal itself first, when the planner could take it from here
+    if (warpable && !t.stuckPlanner && d <= Math.min(PLANNER_RANGE, t.retryD) && Date.now() >= t.plannerRetryAt && !unloaded(opts.landing())) {
+      t.stuckPlanner = true;
+      toPlanner(`no walkable hop, ${d.toFixed(1)} out, trying the planner on the goal`);
+      return "moving";
+    }
+    const c = warpable && t.etherCands.length ? t.etherCands.shift() : null;
+    if (c) {
+      t.hopCand = { x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z), label: c.label };
+      t.hopQuery = etherwarp.findPathAsync(null, { x: t.hopCand.x, y: t.hopCand.y, z: t.hopCand.z }, { budgetMs: PLANNER_BUDGET_MS });
+      log("TRAVEL", `no walkable hop, checking an etherwarp route to ${c.label} spot ${fmt(t.hopCand)} instead`);
+      return "moving";
+    }
+    if (!t.rescanAt) {
+      const wait = Math.min(RESCAN_MAX_MS, RESCAN_MS * (1 + t.rescans));
+      t.rescans++;
+      t.rescanAt = Date.now() + wait;
+      log("WARN", `nav has no path for any hop (${d.toFixed(1)} blocks away), rescanning wider in ${wait}ms`);
+    }
+    if (Date.now() < t.rescanAt) return "moving";
+    t.rescanAt = 0;
+    t.stuck = false;
+    t.stuckPlanner = false;
+    t.widen = Math.min(MAX_WIDEN, t.widen + 1);
+    t.queue = [];
+    t.queueFromHops = false;
+    t.needNext = true;
+    return "moving";
+  }
+
   function toBridge() {
     t.mode = "bridge";
+    t.stuck = false;
+    t.rescanAt = 0;
     t.navStarted = false;
     t.queue = [];
     t.queueFromHops = false;
@@ -217,11 +311,13 @@ module.exports = function createTravel(opts) {
   }
 
   function bridgeTick(d) {
+    if (t.stuck) return stuckTick(d);
     const p = player.pos();
     // failed() can still hold the previous walk's result for a tick or two after a new walkTo
     const settled = t.navStarted && t.ticks - t.navAt > 3;
     if (settled && nav.failed()) {
       log("WARN", `nav failed toward ${fmt(t.target)} from ${fmt(p)}`);
+      if (t.target.final) t.wholeFailedFrom = { x: p.x, z: p.z };
       nav.stop();
       t.navStarted = false;
       t.needNext = true;
@@ -237,6 +333,7 @@ module.exports = function createTravel(opts) {
     if (!t.needNext && t.navStarted && settled && (nav.finished() || nearHop)) {
       // plan fresh hops from here while still walking this one; the stall timer catches hops that go nowhere
       log("TRAVEL", `hop ${nav.finished() ? "done" : "nearly done"} at ${fmt(p)}, ${(t.hopFrom - d).toFixed(1)} blocks closer, planning the next`);
+      t.widen = 0;
       t.queue = [];
       t.queueFromHops = false;
       t.needNext = true;
@@ -245,7 +342,10 @@ module.exports = function createTravel(opts) {
       const next = nextTarget();
       if (next !== PENDING) {
         t.needNext = false;
-        if (!next) return `nav has no path for any hop (${d.toFixed(1)} blocks away)`;
+        if (!next) {
+          t.stuck = true;
+          return stuckTick(d);
+        }
         // still walking the old hop: retarget without stopping
         startHop(next, t.navStarted && !nav.finished());
       }
@@ -253,13 +353,16 @@ module.exports = function createTravel(opts) {
     if (t.ticks % 20 === 0) {
       log("NAV", `at ${fmt(player.pos())} ${d.toFixed(1)} out, awaitingPath=${nav.awaitingPath()} finished=${nav.finished()} failed=${nav.failed()} nodes=${nav.remainingNodes()}`);
     }
-    if (!opts.noEtherwarp && player.etherwarpSlot() >= 0 && d <= Math.min(PLANNER_RANGE, t.retryD, t.etherRetryD)) checkEther(d);
+    if (!opts.noEtherwarp && player.etherwarpSlot() >= 0 && d <= Math.min(PLANNER_RANGE, t.retryD, t.etherRetryD) && Date.now() - noWarpAt > RESCAN_MS && Date.now() >= t.plannerRetryAt) checkEther(d);
     return "moving";
   }
 
   function toPlanner(why) {
     release();
     t.mode = "planner";
+    t.stuck = false;
+    t.rescanAt = 0;
+    t.plannerAt = Date.now();
     log("TRAVEL", `switching to the planner: ${why}`);
   }
 
@@ -288,15 +391,36 @@ module.exports = function createTravel(opts) {
     if (status === "unavailable") return toPlanner(`async route check unavailable, ${d.toFixed(1)} out`);
     log("TRAVEL", `no etherwarp route to ${fmt(t.etherLanding)} (${status}${q.error() ? `: ${q.error()}` : ""}) after ${ms}ms, still walking`);
     if (!(opts.nextLanding && opts.nextLanding())) {
-      t.etherRetryD = d - ETHER_RETRY_GAIN;
+      t.etherRetryD = retryDistance(d, ETHER_RETRY_GAIN);
+      t.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;
       log("TRAVEL", `no landing has a route yet, checking again ${ETHER_RETRY_GAIN} blocks closer`);
     }
   }
 
   function plannerTick(d) {
-    const l = opts.landing();
+    const hop = t.hopLanding;
+    const l = hop || opts.landing();
+    // the server refused the warp here: walk on and let the planner try again further along
+    if (noWarpAt > t.plannerAt) {
+      log("WARN", `server says "You cannot use this item here!" at ${fmt(player.pos())}, walking ${NO_WARP_GAIN} blocks closer before warping again`);
+      t.hopLanding = null;
+      t.retryD = Math.min(t.retryD, retryDistance(d, NO_WARP_GAIN));
+      t.etherRetryD = Math.min(t.etherRetryD, retryDistance(d, NO_WARP_GAIN));
+      t.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;
+      release();
+      toBridge();
+      return "moving";
+    }
     if (etherwarp.pathfindTo(l.x, l.y, l.z, { budgetMs: PLANNER_BUDGET_MS })) {
       release();
+      if (hop) {
+        // only a stepping stone: walk / plan on from here
+        log("TRAVEL", `warped onto the ${hop.label} spot, at ${fmt(player.pos())}, ${d.toFixed(1)} out`);
+        t.hopLanding = null;
+        t.widen = 0;
+        toBridge();
+        return "moving";
+      }
       log("TRAVEL", `planner reports arrival at ${fmt(player.pos())}, ${d.toFixed(1)} out`);
       return "arrived";
     }
@@ -304,6 +428,12 @@ module.exports = function createTravel(opts) {
     if (!failed && !pathfindFailed) return "moving";
     // read before stop(), which clears both flags
     etherwarp.stop();
+    if (hop) {
+      log("WARN", `planner gave up on the ${hop.label} spot at ${fmt(player.pos())} (failed=${failed}, pathfindFailed=${pathfindFailed}), back to hopping`);
+      t.hopLanding = null;
+      toBridge();
+      return "moving";
+    }
     // a different landing (that block may just not be warpable) gets a fresh planner try without counting as a miss
     if (opts.nextLanding && opts.nextLanding()) {
       log("WARN", `planner gave up on that landing at ${fmt(player.pos())} ${d.toFixed(1)} out (failed=${failed}, pathfindFailed=${pathfindFailed}), trying ${fmt(opts.landing())}`);
@@ -312,7 +442,8 @@ module.exports = function createTravel(opts) {
     t.plannerFails++;
     log("WARN", `planner gave up at ${fmt(player.pos())} ${d.toFixed(1)} out (failed=${failed}, pathfindFailed=${pathfindFailed}), fail #${t.plannerFails}`);
     if (t.plannerFails >= PLANNER_TRIES) return "the etherwarp planner couldn't get there";
-    t.retryD = d - PLANNER_RETRY_GAIN;
+    t.retryD = retryDistance(d, PLANNER_RETRY_GAIN);
+    t.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;
     toBridge();
     return "moving";
   }
@@ -320,7 +451,7 @@ module.exports = function createTravel(opts) {
   return {
     begin() {
       release();
-      t = { mode: "bridge", plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
+      t = { mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
       const d = opts.distance();
       log("TRAVEL", `${t.mode} toward ${fmt(opts.walk)} from ${fmt(player.pos())}, ${d.toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}`);
     },
@@ -331,6 +462,7 @@ module.exports = function createTravel(opts) {
       const d = opts.distance();
       if (opts.arrived()) {
         release();
+        t.hopLanding = null;
         log("TRAVEL", `arrived at ${fmt(player.pos())} after ${((Date.now() - t.startedAt) / 1000).toFixed(2)}s`);
         return "arrived";
       }
@@ -339,6 +471,7 @@ module.exports = function createTravel(opts) {
       if (d < t.bestD - PROGRESS) {
         t.bestD = d;
         t.progressAt = Date.now();
+        t.rescans = 0;
       }
       if (Date.now() - t.progressAt > STALL_MS) return `stopped getting closer (${d.toFixed(1)} blocks away)`;
       return "moving";

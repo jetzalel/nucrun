@@ -142,6 +142,8 @@ on("tick", () => {
   if (!center) lookForStructure();
 });
 
+on("render2d", () => runner.draw());
+
 on("render3d", () => {
   if (!center) return;
   esp.blockOutline(center.x, center.y, center.z, argb(0xFF, CENTER_COLOR));

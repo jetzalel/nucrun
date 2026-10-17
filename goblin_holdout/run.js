@@ -1,5 +1,6 @@
 // king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal -> aim -> claim
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 // polinex's structure scanner name for king yolkar (feature list: "Goblin Queen/King"; the queen is the den, ~140 away)
 const STRUCTURE = /yolkar|goblin king|^king\b/i;
@@ -11,7 +12,13 @@ const EGG_NAME = /^goblin egg$/i;
 const EGG_ID = /^goblin_egg$/i;
 // the hand-in line; the first click usually only gets "You need my foul stench again? Bring me a Goblin Egg"
 const STENCH = /yolkar.*(well done|covering you in my foul stench)/i;
+// the stench is still on from an earlier hand-in (a run that stopped after it): "You must hurry! Get to the Goblin
+// Queen before my stench escapes you!" counts as accepted, same as the jungle door / precursor robot lines
+const STENCH_ACTIVE = /yolkar.*(you must hurry|get to the (goblin )?queen before my stench)/i;
 const KING_REACH = 2.8;
+// in reach means level with him too: the planner gave up 3.2 flat but 8 below him (under his platform), travel called
+// that arrived and the egg clicks went into the floor
+const KING_REACH_Y = 2;
 const APPROACH_TIMEOUT_MS = 8000;
 const STAND_SEARCH = 2;
 const NEAR_MISS = 6;
@@ -60,7 +67,14 @@ const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
+// see walk() / walkFailed()
+const WALK_SETTLE_MS = 250;
+const WALK_RETRIES = 1;
+// times a run goes back to travel after landing out of reach (king or claim spot)
+const RETRAVELS = 2;
+
 module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
+  const stats = createRunStats({ tag: "[GBH]", title: "Goblin" });
   let run = null;
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
   let locating = null;
@@ -70,8 +84,65 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     tracer.log("RUN", msg);
   }
 
+  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
+  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
+  function walk(target, options) {
+    run.walk = { target, options, at: Date.now(), retries: 0 };
+    return nav.walkTo(target, options);
+  }
+
+  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
+  // nav.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+
+  function walkFailed() {
+    const w = run && run.walk;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (w.retries >= WALK_RETRIES) return true;
+    w.retries++;
+    w.at = Date.now();
+    nav.stop();
+    const ok = nav.walkTo(w.target, w.options);
+    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
+    return !ok;
+  }
+
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    travel: { to: "travel", reset: () => ({ approachWalk: false, travelTarget: pickTravelTarget(run.origin) }) },
+    approach: { to: "travel", reset: () => ({ approachWalk: false, walk: null, travelTarget: pickTravelTarget(run.origin) }) },
+    give: { to: "approach", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null }) },
+    findDen: { to: "findDen", reset: () => ({ walkAt: 0 }) },
+    toDen: { to: "toDen", reset: () => ({ spotMode: null }) },
+    toSpot: { to: "toDen", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
+    look: { to: "toSpot", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
+    // "haven't earned this Crystal": the stench wore off on the way, so back to the king for a fresh one
+    claim: { to: "travel", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, travelTarget: pickTravelTarget(run.origin) }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -81,6 +152,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     player.setKey("jump", false);
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
@@ -92,6 +164,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -140,6 +213,9 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   function distToKing() {
     return Math.hypot(player.x() - (run.origin.x + 0.5), player.z() - (run.origin.z + 0.5));
   }
+
+  const levelWithKing = () => Math.abs(player.y() - run.origin.y) < KING_REACH_Y;
+  const inReach = () => distToKing() <= KING_REACH && levelWithKing();
 
   // a floor block next to him with room to stand, on the side you're coming from; his own block if none is loaded
   function pickTravelTarget(origin) {
@@ -213,7 +289,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     const t = run.claim;
     const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
     const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
-    const started = nav.walkTo({ x: t.x, y: t.y, z: t.z }, { arrivalRange: SPOT_ARRIVAL, endLook });
+    const started = walk({ x: t.x, y: t.y, z: t.z }, { arrivalRange: SPOT_ARRIVAL, endLook });
     tracer.log("SPOT", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
     if (!started) return finish(false, "no path to the claim spot");
     run.spotMode = "nav";
@@ -232,10 +308,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
           walk: feet,
           walkRange: KING_REACH - 0.5,
           landing: () => run.travelTarget,
-          distance: distToKing,
+          // with height, so standing under his platform isn't "0.1 blocks away"
+          distance: () => Math.hypot(distToKing(), player.y() - o.y),
           // a hop that lands short makes the planner recalculate a whole last hop, so walking in from close counts too
-          arrived: () => player.onGround() && (distToKing() <= KING_REACH
-            || (distToKing() <= NEAR_MISS && Math.abs(player.y() - o.y) < 2 && world.canWalkBetween(player.pos(), feet))),
+          arrived: () => player.onGround() && (inReach()
+            || (distToKing() <= NEAR_MISS && levelWithKing() && world.canWalkBetween(player.pos(), feet))),
         });
         run.trip.begin();
       }
@@ -252,26 +329,40 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     approach() {
       if (run.stepTicks % 5 === 1) spotKing();
       const d = distToKing();
-      if (d <= KING_REACH && run.king) {
+      if (inReach() && run.king) {
         nav.stop();
         player.resetWASD();
         return enter("give");
       }
-      if (d > KING_REACH && !run.approachWalk) {
+      // not level with him (under or over his platform): a short walk can't fix that, travel again
+      if (!levelWithKing() && player.onGround() && !run.approachWalk) {
+        if (run.retravels >= RETRAVELS) return finish(false, `${Math.abs(player.y() - run.origin.y).toFixed(1)} blocks below/above King Yolkar and travel can't get level with him`);
+        run.retravels++;
+        tracer.log("KING", `${d.toFixed(1)} out but ${(player.y() - run.origin.y).toFixed(1)} off his height, travelling again (#${run.retravels})`);
+        return enter("travel");
+      }
+      if (!inReach() && !run.approachWalk) {
         run.approachWalk = true;
         const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
-        const started = nav.walkTo(target, { arrivalRange: KING_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
+        const started = walk(target, { arrivalRange: KING_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
         tracer.log("KING", `${d.toFixed(1)} blocks out after travel, walking in started=${started}`);
         if (!started) return finish(false, "no path to King Yolkar");
       }
-      if (nav.failed()) return finish(false, `path to the king failed, ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) return finish(false, `path to the king failed, ${d.toFixed(1)} blocks away`);
+      if (run.approachWalk && walkDone() && !inReach()) {
+        if (run.retravels >= RETRAVELS) return finish(false, `walk ended ${d.toFixed(1)} blocks from King Yolkar`);
+        run.retravels++;
+        run.approachWalk = false;
+        tracer.log("KING", `walk ended ${d.toFixed(1)} out, ${(player.y() - run.origin.y).toFixed(1)} off his height, travelling again (#${run.retravels})`);
+        return enter("travel");
+      }
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.king ? `never reached the king (${d.toFixed(1)} blocks away)` : "at his logged spot but King Yolkar isn't there");
     },
 
     // hold the egg, face him, keep right clicking until the stench line; entity.interact if the crosshair won't land
     give() {
       if (run.clickedAt) {
-        const stench = tracer.chatSince(run.firstClickAt, STENCH);
+        const stench = tracer.chatSince(run.firstClickAt, STENCH) || tracer.chatSince(run.firstClickAt, STENCH_ACTIVE);
         if (stench) {
           tracer.log("GIVE", `accepted after ${run.clicks} click(s): "${stench.text}"`);
           run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
@@ -280,6 +371,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         if (Date.now() < run.nextClickAt) return;
       }
       if (run.clicks >= GIVE_CLICKS) return finish(false, `no foul stench after ${run.clicks} clicks (eggs left: ${findEgg().anywhere})`);
+      // clicking from out of reach does nothing; get back in reach first
+      if (!inReach()) {
+        tracer.log("GIVE", `out of reach (${distToKing().toFixed(1)} flat, ${(player.y() - run.origin.y).toFixed(1)} off his height), back to the approach`);
+        run.approachWalk = false;
+        run.aimedAt = 0;
+        return enter("approach");
+      }
       if (findEgg().anywhere === 0) return finish(false, "out of Goblin Eggs before the foul stench line");
       if (run.eggSlot >= 0 && player.heldItemSlot() !== run.eggSlot) {
         player.setHeldItemSlot(run.eggSlot);
@@ -329,26 +427,35 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       return enter(player.etherwarpSlot() < 0 ? "toSpot" : "toDen");
     },
 
+    // shared travel (walk hops, etherwarp planner once in range) to the claim spot's block; the den is ~170 blocks
+    // from the king, past the planner's range, where a bare pathfindTo gave up at once and the long nav walk after it
+    // never got there
     toDen() {
-      const t = run.denTarget;
       const p = player.pos();
-      const arrived = etherwarp.pathfindTo(t.x, t.y, t.z);
-      if (run.stepTicks % 20 === 1) {
-        tracer.log("DEN", `rotating general=${rotation.generalIsRotating()} ether=${rotation.etherwarpIsRotating()} path=${rotation.pathFindIsRotating()} nav=${!nav.finished()}`);
+      const near = () => flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
+      if (!run.trip) {
+        const c = run.claim;
+        run.trip = createTravel({
+          log: tracer.log,
+          walk: { x: c.x, y: c.y, z: c.z },
+          walkRange: DEN_ARRIVAL - 0.5,
+          landing: () => run.denTarget,
+          distance: () => flatDist(player.pos(), run.claim),
+          arrived: () => player.onGround() && near(),
+        });
+        run.trip.begin();
       }
-      const near = flatDist(p, run.claim) < DEN_ARRIVAL && Math.abs(p.y - run.claim.y) < 1.2;
-      if (arrived || (near && player.onGround())) {
-        etherwarp.stop();
-        tracer.log("DEN", `planner arrived at ${fmt(p)} (pathfindTo=${arrived}) ${flatDist(p, run.claim).toFixed(2)} from the spot after ${(elapsed() / 1000).toFixed(2)}s`);
-        return enter("toSpot");
+      const res = run.trip.tick();
+      if (res === "moving") {
+        if (elapsed() > DEN_TRAVEL_TIMEOUT_MS) finish(false, `never got to the den (${flatDist(p, run.claim).toFixed(1)} blocks away)`);
+        return;
       }
-      const failed = etherwarp.failed(), pathfindFailed = etherwarp.pathfindFailed();
-      if (failed || pathfindFailed) {
-        etherwarp.stop();
-        tracer.log("WARN", `planner to the den gave up at ${fmt(p)} (failed=${failed}, pathfindFailed=${pathfindFailed}), walking instead`);
-        return enter("toSpot");
-      }
-      if (elapsed() > DEN_TRAVEL_TIMEOUT_MS) finish(false, `never got to the den (${flatDist(p, run.claim).toFixed(1)} blocks away)`);
+      run.trip.stop();
+      run.trip = null;
+      if (res !== "arrived") return finish(false, `couldn't get to the den: ${res}`);
+      tracer.log("DEN", `arrived at ${fmt(player.pos())} ${flatDist(player.pos(), run.claim).toFixed(2)} from the spot after ${(elapsed() / 1000).toFixed(2)}s`);
+      run.spotMode = null;
+      return enter("toSpot");
     },
 
     // straight W onto the exact spot like the jungle crystal walk; nav takes over on a stall, a timeout or a long walk
@@ -363,7 +470,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target);
         tracer.log("SPOT", `to ${fmt(target)} dist=${d.toFixed(2)} straight=${straight}`);
         if (straight) run.spotMode = "direct";
-        else return startSpotNav("no straight walk");
+        else if (d > DIRECT_WALK_MAX && run.retravels < RETRAVELS) {
+          // a long walk is the travel's job
+          run.retravels++;
+          return enter("toDen");
+        } else return startSpotNav("no straight walk");
       }
 
       if (run.spotMode === "direct") {
@@ -397,8 +508,17 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       }
 
       if (run.spotMode === "nav") {
-        if (nav.failed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
-        if (nav.awaitingPath()) return;
+        if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+        if (nav.awaitingPath() || !walkSettled()) return;
+        // nav "finished" far from the spot (it settled 169 blocks out and clicked at nothing): travel there instead
+        if (walkDone() && d > DEN_ARRIVAL) {
+          if (run.retravels >= RETRAVELS || player.etherwarpSlot() < 0) return finish(false, `nav stopped ${d.toFixed(1)} blocks from the claim spot`);
+          run.retravels++;
+          tracer.log("SPOT", `nav stopped ${d.toFixed(1)} from the claim spot, travelling there (#${run.retravels})`);
+          nav.stop();
+          run.spotMode = null;
+          return enter("toDen");
+        }
         const released = coastRelease(target);
         if (!released && !nav.finished() && d > SPOT_ARRIVAL) {
           if (Date.now() - run.spotNavAt > SPOT_NAV_TIMEOUT_MS) finish(false, `never reached the claim spot (dist ${d.toFixed(2)})`);
@@ -413,6 +533,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       player.setKey("sprint", false);
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED || !player.onGround()) return;
       tracer.log("SPOT", `settled at ${fmt(player.pos())} dist=${d.toFixed(3)}`);
+      if (d > DEN_ARRIVAL) return finish(false, `stopped ${d.toFixed(1)} blocks from the claim spot, not clicking from there`);
       enter("look");
     },
 
@@ -465,6 +586,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   };
 
   const api = {
+    draw: () => stats.draw(),
     running: () => run !== null || locating !== null,
 
     start() {
@@ -494,10 +616,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         step: null, origin, king, travelTarget, trip: null, approachWalk: false, eggSlot: egg.hotbar,
         clicks: 0, clickedAt: 0, firstClickAt: 0, nextClickAt: 0, aimedAt: 0, walkAt: 0,
         claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
-        claimYaw: 0, claimPitch: 0,
+        claimYaw: 0, claimPitch: 0, retravels: 0,
       };
+      stats.begin();
       // already beside him (the usual case after the previous crystal): skip the planner
-      enter(distToKing() <= KING_REACH ? "approach" : "travel");
+      enter(inReach() ? "approach" : "travel");
     },
 
     abort(reason) {
@@ -506,6 +629,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         locating = null;
         return finishEarly(`stopped: ${reason}`);
       }
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

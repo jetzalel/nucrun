@@ -1,5 +1,103 @@
 # Changelog
 
+## 2026-10-18: retries, status line, run summaries, dev harnesses, Bal's Yog check (PR #10)
+
+### Added
+- `runstat.js`, shared by every module (identical copies, like `travel.js`): times each step, writes one
+  `SUMMARY` line per run to `latest.log` (step times, retries, why it stopped), and draws a status line at the top
+  of the screen (module, step, time in the step, total, retries; the result stays for 6 s).
+- Retries instead of stopping: a failed step goes back to an earlier one, up to 2 times per run (`RETRY n/2` in
+  `latest.log`). Jungle: guardian trip/walk → find the guardian again, key not taken → walk back to him, a failed
+  green/orange warp → that warp again. Precursor: travel/approach → travel, robot didn't take it → approach,
+  crystal walk/look → the crystal walk. Goblin: travel/approach → travel, no stench → approach, den steps → the
+  den trip, "haven't earned this Crystal" → back to the king for a fresh stench. Divan: travel, the walk to a keeper,
+  the walk to the claim spot. Bal: travel, losing him before a shot → wait. Crystal placer: the trip to the nucleus,
+  and one more pass at any skipped slot. Never retried: toggled off, died, world changed, low health, missing
+  items. The Jungle skip itself has no retries (redoing a clip from inside a wall isn't safe).
+- `dev/`: the dry-run harnesses (fake Polinex, real module files) and `run_all.js`, 23 scenarios with PASS/FAIL.
+
+### Fixed
+- Bal locked onto a Yog near his spawn (1024/1024 hp, then 34949) and shot it for 50 s, and the remembered id
+  re-locked it on the next run (23:46). Bal's hp never goes past 784, so any magma cube over 900 hp is ruled out
+  for the lobby, including a remembered one, and a locked cube that turns out bigger drops back to waiting.
+
+### Not yet tested in game
+- All of the above. The retries and the Yog check are dry-run only (`node dev/run_all.js`).
+
+## 2026-10-18: crystal placer (PR #9)
+
+### Added
+- `crystal_placer/`: places all five crystals in the Crystal Nucleus. Finds the slots from the hologram stands
+  naming each crystal around the nucleus, walks to the nearest, right clicks it until `✦ You placed the <name>
+  Crystal!`, and ends with `n/5 placed` (placed now, already placed, skipped). Travels to the `/warp nucleus` spot
+  first when started further than 30 blocks out. Log Nucleus Entities writes every entity there to `latest.log`.
+  Meant to be started by the Governor once all five are collected; runs on its own for now.
+
+### Not yet tested in game
+- Everything: the slot stands' names are assumed (crystal name on a stand at each slot), as are the refusal lines.
+  Only the placed line is from the game.
+
+## 2026-10-18: fixes from the first in-game test of the travel retries (PR #8)
+
+### Fixed
+- Shared travel lagged: every `nav.walkTo` blocks the game ~150 ms while it plans, and with nothing walkable the
+  1.5 s rescans asked for a walk each time (a bare point 100 blocks out, or the whole way) that nav then failed.
+  The bare point is now only used when nothing ahead has loaded at all, a whole-way walk that failed isn't asked for
+  again from the same spot, and empty rescans back off 1.5 s, 3 s, 4.5 s, up to 6 s (reset by progress).
+- Shared travel warped onto a spot 15 blocks out from 229 away: a warp onto a spot walking can't reach now has to
+  gain at least 25 blocks.
+- Shared travel couldn't retry the planner close to the goal: a miss waited until 20 blocks closer, which never
+  comes 8 blocks out. Within twice that distance the planner gets another go after 2 s instead.
+- Goblin: the planner gave up 3.2 blocks from the king but 8 below his platform (23:28), travel called that
+  arrived (flat distance only), and the run clicked the egg into the floor 12 times. In reach now needs to be level
+  with him; travel measures the height too, and landing off his height travels again (twice at most). The give
+  step goes back to the approach instead of clicking from out of reach.
+- Goblin: "You must hurry! Get to the Goblin Queen before my stench escapes you!" (stench still on from an earlier
+  hand-in) wasn't accepted, so the run clicked 12 times and stopped (23:24).
+- Goblin: the den is ~170 blocks from the king, past the planner's range; `toDen` gave up at once and the long nav
+  walk after it never arrived (23:23). It now uses shared travel.
+- Goblin: a claim-spot walk "finished" on its first tick (nav's stale result) 169 blocks away, and the run went on
+  to click the crystal from there (23:26). `nav.finished()` after a walk now only counts once the walk has settled
+  (all modules, `walkDone()`); a walk that ends far off travels again, and no module clicks from far away.
+- Goblin: the queen's scanner point alternated between two spots 6 blocks apart, so the den was called stale every
+  second, re-scanned (cauldron scan) and its offset re-learned, over and over. `createAnchor` takes a `slack`; the
+  den uses 8 blocks.
+
+### Not yet tested in game
+- All of the above (dry runs against fake Polinex globals only).
+- Bal: in one lobby it locked onto a magma cube that wasn't Bal (stationary ~34 blocks from his spawn, hp not
+  size²). Not changed here; Bal's own logic is the friend's.
+
+## 2026-10-17: travel and warps keep trying instead of stopping (PR #8)
+
+### Fixed
+- Shared travel (`travel.js`) quit the moment it ran out of walkable hops (`nav has no path for any hop`; the Goblin
+  run stopped 0.27 s in, five times in one lobby, because none of the scanned spots near (450, 123, 570) were
+  walkable). It now tries, in order: the etherwarp planner on the goal itself when it's in range and loaded, an
+  etherwarp route to the scanned spots walking couldn't reach (up to 3), then a wider rescan after 1.5 s (more columns
+  to the sides, more rings around the goal, taller column search). Only the 20 s stall timer ends the trip.
+- Shared travel kept clicking the Aspect of the Void into "You cannot use this item here!" (the server blocks
+  teleports inside the Jungle Temple zone, about 15 times on one trip). That chat line now sends it back to walking,
+  8 blocks closer before the planner gets another go.
+- Jungle run: the etherwarp to green stopped on the first failure. From the guardian every warp was refused with
+  "You cannot use this item here!" (the guardian is inside the temple's no-teleport zone; green is just outside it).
+  A failed warp (that line, the planner giving up, or 8 s without arriving) now walks 4 blocks toward the waypoint and
+  warps again; after a third failure it walks the rest of the way. Same for orange. The planner gets 400 ms per
+  attempt instead of the 75 ms default.
+- Every run step that walks with `nav.walkTo` (Jungle guardian, Precursor robot and crystal slab, Goblin king and
+  claim spot, Divan keepers and claim spot) stopped on `nav.failed()` straight after starting a walk, which can still
+  hold the previous walk's result (Precursor stopped 0.4 s into a slab walk at 21:13 that worked at 22:19). A failure
+  now only counts 250 ms after the walk started, and the same walk is asked for once more before the run stops.
+
+### Changed
+- `bal_starter/travel.js` gets the same travel changes (all five copies identical again). Nothing else in Bal changed.
+
+### Not yet tested in game
+- The wider rescan and etherwarp-to-unwalkable-spot paths (`rescan #`, `no walkable hop, checking an etherwarp route`
+  in `latest.log`).
+- Jungle's step-forward retries (`WARP green: warp 1 failed ... walking 4 blocks toward it`).
+- The walk retry (`nav failed toward ... asking again (retry 1)`).
+
 ## 2026-10-17: check every structure against this lobby's scanner (PR #7)
 
 ### Fixed

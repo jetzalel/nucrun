@@ -1,0 +1,56 @@
+// runs every dry-run harness against the scripts in this repo and checks what each one printed.
+// usage (from the repo root): node dev/run_all.js
+// each harness fakes the polinex globals (player, world, nav, etherwarp, entities, chat) with a tiny flat world,
+// loads the real module files and runs them tick by tick. they catch logic mistakes (wrong step, stale flag, missed
+// chat line), not terrain or lag ones, so in-game testing still decides
+const { spawnSync } = require("child_process");
+const path = require("path");
+
+const repo = path.resolve(__dirname, "..");
+const dev = (f) => path.join(__dirname, f);
+const mod = (d) => path.join(repo, d);
+
+// [label, harness, args, env, checks (regexes that must match), forbidden (regexes that must not)]
+const CASES = [
+  ["travel: nothing walkable, warps across", "travel_dry.js", [mod("jungle_temple/travel.js"), "unreachable"], {}, [/==> unreachable: arrived/]],
+  ["travel: dead end stops on the stall timer only", "travel_dry.js", [mod("jungle_temple/travel.js"), "deadend"], {}, [/==> deadend: stopped getting closer/, /rescanning wider in 6000ms/]],
+  ["travel: refused warps walk on", "travel_dry.js", [mod("jungle_temple/travel.js"), "nowarp"], {}, [/You cannot use this item here/, /==> nowarp: arrived/]],
+  ["jungle: green warp first try", "warp_dry.js", [mod("jungle_temple"), "0"], {}, [/=> ended=true/]],
+  ["jungle: green warp after two 4-block steps", "warp_dry.js", [mod("jungle_temple"), "16"], {}, [/warp 2 failed/, /green: arrived .*\(pathfindTo\)/, /=> ended=true/]],
+  ["jungle: green warp never allowed, walks", "warp_dry.js", [mod("jungle_temple"), "999"], {}, [/walking the rest of the way/, /=> ended=true/]],
+  ["jungle: key accepted", "door_dry.js", [mod("jungle_temple"), "key"], {}, [/reached warpGreen/]],
+  ["jungle: door already open, no key", "door_dry.js", [mod("jungle_temple")], {}, [/reached warpGreen/]],
+  ["precursor: already completed", "robot_dry.js", [mod("precursor_city"), "done"], {}, [/reached toCrystal/]],
+  ["precursor: apparatus handed in", "robot_dry.js", [mod("precursor_city"), "give"], {}, [/reached toCrystal/]],
+  ["precursor: nothing to hand in stops", "robot_dry.js", [mod("precursor_city"), "none"], {}, [/did NOT reach toCrystal \(ended=false\)/]],
+  ["goblin: under the platform, stench already on, den by travel", "goblin_dry.js", [mod("goblin_holdout")], {}, [/RUN step give/, /accepted after/, /DEN arrived/, /=> ended=null at \(509\.5, 123\.0, 616\.5\)/]],
+  ["goblin: silent king retries the approach", "goblin_dry.js", [mod("goblin_holdout")], { GOBLIN_SILENT: "12" }, [/RETRY 1\/2: give failed/, /accepted after/, /=> ended=null at \(509\.5, 123\.0, 616\.5\)/]],
+  ["placer: five slots, one already placed", "placer_dry.js", [mod("crystal_placer")], {}, [/5\/5 placed/, /SUMMARY Crystal Placer: ok/]],
+  ["placer: travels to the nucleus first", "placer_dry.js", [mod("crystal_placer"), "far"], {}, [/step travel/, /SUMMARY Crystal Placer: ok/]],
+  ["bal: tag up, yog ruled out", "bal_dry.js", [mod("bal_starter")], {}, [/ruled out for this lobby/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
+  ["bal: no tag, found by size", "bal_dry.js", [mod("bal_starter")], { NOTAG: "1" }, [/by size near spawn/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
+  ["bal: only the yog loaded, never locked", "bal_dry.js", [mod("bal_starter")], { ONLYYOG: "1" }, [/ruled out for this lobby/], [/locked cube 179792/, /STEP fight/]],
+  ["locate: jungle offset learned, used next lobby", "locate_dry.js", [repo, "jungle"], {}, [/reached step toGuardian[\s\S]*reached step toGuardian/]],
+  ["locate: precursor offset learned", "locate_dry.js", [repo, "precursor"], {}, [/structureOffset=\{"x":9,"y":-4,"z":-12\}/]],
+  ["locate: goblin king offset learned, used next lobby", "locate_dry.js", [repo, "goblin"], {}, [/reached step approach[\s\S]*reached step approach/]],
+  ["locate: divan centre from the scanner", "locate_dry.js", [repo, "divan"], {}, [/reached step hunt/]],
+  ["locate: stale anchors replaced after an unseen lobby change", "locate_dry.js", [repo, "goblin"], { STALE: "1" }, [/another lobby/]],
+];
+
+let failed = 0;
+for (const [label, file, args, env, checks, forbidden = []] of CASES) {
+  const r = spawnSync(process.execPath, [dev(file), ...args], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 60000 });
+  const out = `${r.stdout || ""}${r.stderr || ""}`;
+  const missing = checks.filter((re) => !re.test(out));
+  const bad = forbidden.filter((re) => re.test(out));
+  const ok = r.status === 0 && !missing.length && !bad.length;
+  if (!ok) failed++;
+  console.log(`${ok ? "PASS" : "FAIL"}  ${label}`);
+  if (!ok) {
+    if (r.status !== 0) console.log(`      exit ${r.status}: ${(r.stderr || "").split("\n").find((l) => /Error/.test(l)) || ""}`);
+    for (const re of missing) console.log(`      expected ${re}`);
+    for (const re of bad) console.log(`      should not have ${re}`);
+  }
+}
+console.log(`\n${CASES.length - failed}/${CASES.length} passed`);
+process.exit(failed ? 1 : 0);

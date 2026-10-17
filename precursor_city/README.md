@@ -12,6 +12,7 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `run.js` | **Precursor Run**: robot → apparatus → crystal slab → look → claim |
 | `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 
 Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
@@ -68,3 +69,7 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
 Verified 16:17: hand-in line `That's not one of the compon-` with the apparatus held, then "Wait a minute. This
 will work just fine."; left click on the barrier at (647, 116, 765) claims (`✦ CRYSTAL FOUND (2/5)`, Sapphire).
 The slab is only measured when the crystal walk starts, since it reads `void_air` from the nucleus.
+
+## Retries, status line, summary
+
+Retries (up to 2 per run, `RETRY` in `latest.log`): travel or the approach goes back to travel, the robot not taking the apparatus goes back to the approach, the crystal walk or look tries the crystal walk again. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

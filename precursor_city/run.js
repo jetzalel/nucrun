@@ -1,5 +1,6 @@
 // robot -> hand in the Precursor Apparatus -> straight walk onto the crystal slab -> face the crystal -> claim
 const createTravel = require("./travel");
+const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 // polinex's structure scanner name for the city (feature list: "Precursor City")
 const STRUCTURE = /precursor/i;
@@ -52,7 +53,12 @@ const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
+// see walk() / walkFailed()
+const WALK_SETTLE_MS = 250;
+const WALK_RETRIES = 1;
+
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
+  const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
   let locating = null;
@@ -62,8 +68,61 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     tracer.log("RUN", msg);
   }
 
+  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
+  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
+  function walk(target, options) {
+    run.walk = { target, options, at: Date.now(), retries: 0 };
+    return nav.walkTo(target, options);
+  }
+
+  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
+  // nav.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+
+  function walkFailed() {
+    const w = run && run.walk;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (w.retries >= WALK_RETRIES) return true;
+    w.retries++;
+    w.at = Date.now();
+    nav.stop();
+    const ok = nav.walkTo(w.target, w.options);
+    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
+    return !ok;
+  }
+
+  // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
+  // stops the player or the game caused, and missing items, never retry
+  const RECOVER = {
+    travel: { to: "travel", reset: () => ({ approachWalk: false }) },
+    approach: { to: "travel", reset: () => ({ approachWalk: false, walk: null }) },
+    give: { to: "approach", reset: () => ({ approachWalk: false, tries: 0, clickedAt: 0, aimedAt: 0, walk: null }) },
+    toCrystal: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
+    look: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
+  };
+
+  function recover(reason) {
+    const r = RECOVER[run.step];
+    if (!r || run.noRetry || !stats.canRecover(reason)) return false;
+    const from = run.step;
+    stats.recover(from, r.to, reason);
+    say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    nav.stop();
+    etherwarp.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+    Object.assign(run, r.reset());
+    enter(r.to);
+    return true;
+  }
+
   function finish(ok, reason) {
     if (!run) return;
+    if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -72,6 +131,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     player.setKey("sprint", false);
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
     tracer.stop(reason);
+    stats.end(ok, reason);
     run = null;
     onEnd(ok);
   }
@@ -83,6 +143,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   }
 
   function enter(step) {
+    stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
     run.stepTicks = 0;
@@ -214,7 +275,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
     const t = run.stand;
     const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
-    const started = nav.walkTo({ x: t.x, y: t.y, z: t.z }, { arrivalRange: CRYSTAL_ARRIVAL, endLook });
+    const started = walk({ x: t.x, y: t.y, z: t.z }, { arrivalRange: CRYSTAL_ARRIVAL, endLook });
     tracer.log("CRYSTAL", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
     if (!started) return finish(false, "no path to the crystal slab");
     run.crystalMode = "nav";
@@ -262,11 +323,11 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       if (d > ROBOT_REACH && !run.approachWalk) {
         run.approachWalk = true;
         const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
-        const started = nav.walkTo(target, { arrivalRange: ROBOT_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
+        const started = walk(target, { arrivalRange: ROBOT_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
         tracer.log("ROBOT", `${d.toFixed(1)} blocks out after travel, walking in started=${started}`);
         if (!started) return finish(false, "no path to Professor Robot");
       }
-      if (nav.failed()) return finish(false, `path to the robot failed, ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) return finish(false, `path to the robot failed, ${d.toFixed(1)} blocks away`);
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.robot ? `never reached the robot (${d.toFixed(1)} blocks away)` : "at his logged spot but Professor Robot isn't there");
     },
 
@@ -365,8 +426,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       }
 
       if (run.crystalMode === "nav") {
-        if (nav.failed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
-        if (nav.awaitingPath()) return;
+        if (walkFailed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
+        if (nav.awaitingPath() || !walkSettled()) return;
         const released = coastRelease(target);
         if (!released && !nav.finished() && d > CRYSTAL_ARRIVAL) {
           if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) finish(false, `never reached the crystal slab (dist ${d.toFixed(2)})`);
@@ -382,6 +443,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED || !player.onGround()) return;
       const p = player.pos();
       tracer.log("CRYSTAL", `on the slab at ${fmt(p)} dist=${d.toFixed(3)} feetY-standY=${(p.y - target.y).toFixed(3)}`);
+      // a walk that "finished" somewhere else must not end in clicks at nothing
+      if (d > 1.5) return finish(false, `stopped ${d.toFixed(1)} blocks from the crystal slab, not clicking from there`);
       enter("look");
     },
 
@@ -418,6 +481,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   };
 
   const api = {
+    draw: () => stats.draw(),
     running: () => run !== null || locating !== null,
 
     start() {
@@ -449,6 +513,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
       };
+      stats.begin();
       enter("travel");
     },
 
@@ -458,6 +523,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         locating = null;
         return finishEarly(`stopped: ${reason}`);
       }
+      if (run) run.noRetry = true;
       finish(false, reason);
     },
 

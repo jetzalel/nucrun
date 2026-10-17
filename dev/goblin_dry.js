@@ -1,0 +1,63 @@
+// goblin dry run: start 3 blocks flat from the king but 8 below his platform; the planner fails once, the king answers
+// "You must hurry!" (stench already on), the den is ~125 blocks away. usage: node goblin_dry.js <goblin_holdout dir>
+const fs = require("fs"), path = require("path");
+const dir = path.resolve(process.argv[2]);
+let now = 1e6; Date.now = () => now;
+const logs = [], chat = [];
+global.on = () => {};
+global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")) };
+global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+const inv = Array(36).fill(null);
+inv[1] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
+inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
+let held = 0;
+// GOBLIN_SILENT=n: the king ignores the first n clicks (tests the give -> approach retry)
+const SILENT = Number(process.env.GOBLIN_SILENT || 0);
+let clicksSeen = 0;
+const P = { x: 388.5, y: 89, z: 604.5, px: 388.5, pz: 604.5 };
+const K = { id: 66490, name: "King Yolkar", x: 385.5, y: 97, z: 605.5 };
+const plat = (x, y, z) => y === 96 && x >= 380 && x <= 390 && z >= 600 && z <= 610;
+const solid = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return y < 89 || plat(x, y, z) || (y === 122 && Math.abs(x - 509) < 4 && Math.abs(z - 616) < 4); };
+global.world = {
+  blockAt: (x, y, z) => (Math.hypot(x - P.x, z - P.z) > 96 ? "minecraft:void_air" : solid(x, y, z) ? "minecraft:stone" : "minecraft:air"),
+  blockState: (p) => (Math.hypot(p.x - P.x, p.z - P.z) > 96 ? null : {}),
+  isSolid: (p) => solid(p.x, p.y, p.z), canWalkBetween: () => true,
+};
+const level = () => Math.abs(P.y - 97) < 2;
+global.player = { pos: () => ({ x: P.x, y: P.y, z: P.z }), x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionZ: () => 0, yaw: () => 270, pitch: () => 0,
+  itemInfo: (s) => inv[s], etherwarpSlot: () => 1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, heldItemName: () => (inv[held] || {}).name || "",
+  rightClick: () => { if (level() && ++clicksSeen > SILENT) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; },
+  resetWASD() {}, setKey() {}, health: () => 40, onGround: () => true };
+global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOver: () => (level() ? K : null), visiblePointOn: () => ({ x: K.x, y: 98.4, z: K.z }), standingPosOf: () => null, interact: () => true };
+global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
+let navT = null;
+global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
+  distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), findPathAsync: () => ({ status: () => "found", result: () => [1], error: () => null, cancel() {} }) };
+let w = null, plannerFailsLeft = 1;
+global.etherwarp = {
+  pathfindTo(x, y, z) {
+    if (!w || w.x !== x || w.z !== z) w = { x, z, n: 0 };
+    w.n++;
+    if (plannerFailsLeft > 0 && w.n === 4) { plannerFailsLeft--; w.fail = true; return false; }
+    if (w.fail) return false;
+    if (w.n < 8) return false;
+    P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; navT = null; return true;
+  },
+  failed: () => !!(w && w.fail), pathfindFailed: () => !!(w && w.fail), stop() { w = null; }, range: () => 61,
+  findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
+};
+const tracer = { start() {}, stop(r) { logs.push("STOP " + r); }, log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), chatSince: (ms, re) => chat.find((c) => c.ms >= ms && c.ms <= now && re.test(c.text)) || null };
+function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js")); return m.exports; }
+const createRunner = load("run.js");
+const den = { claim: { x: 509.7, y: 123, z: 616.15, yaw: 270, pitch: -25 }, transform: "rot 0", aim: { x: 512.5, y: 126.5, z: 616.5 } };
+let ended = null;
+const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; });
+r.start();
+for (let i = 0; i < 20 * 120 && r.running(); i++) {
+  now += 50; P.px = P.x; P.pz = P.z;
+  if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 0.25) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
+  r.tick();
+  if (logs.some((l) => /RUN step look|step claim/.test(l))) break;
+}
+console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped/.test(l)).map((l) => l.slice(0, 190)).join("\n"));
+console.log(`=> ended=${ended} at (${P.x.toFixed(1)}, ${P.y.toFixed(1)}, ${P.z.toFixed(1)})`);

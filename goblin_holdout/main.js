@@ -41,7 +41,7 @@ const KING_STRUCTURE = /yolkar|goblin king|^king\b/i;
 const QUEEN_STRUCTURE = /queen/i;
 const slog = (kind, msg) => script.log(`[GBH] ${kind} ${msg}`);
 const kingAnchor = createAnchor({ log: slog, match: KING_STRUCTURE, what: "King Yolkar", key: "kingStructureOffset" });
-const denAnchor = createAnchor({ log: slog, match: QUEEN_STRUCTURE, what: "the den's throne", key: "denStructureOffset" });
+const denAnchor = createAnchor({ log: slog, match: QUEEN_STRUCTURE, what: "the den's throne", key: "denStructureOffset", slack: 8 });
 
 module.export(module.create({
   name: "Goblin Holdout Waypoints",
@@ -257,6 +257,8 @@ on("tick", () => {
   say(`amber crystal found: seat at (${seat.x}, ${seat.y}, ${seat.z}), claim spot (${c.x.toFixed(2)}, ${c.y}, ${c.z.toFixed(2)}) look ${c.yaw.toFixed(1)}/${c.pitch} (${den.transform}), ${scanner.count()} cauldron(s) scanned`);
   stopScanner();
 });
+
+on("render2d", () => runner.draw());
 
 on("render3d", () => {
   if (king) esp.blockOutline(king.x, king.y, king.z, argb(0xFF, KING_COLOR));

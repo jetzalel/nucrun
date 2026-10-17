@@ -9,6 +9,7 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 |---|---|
 | `main.js` | Cage anchor, Bal tracking, modules and the run (travel → wait → fight → claim) |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 
 ## Modules
 
@@ -38,7 +39,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 1. **travel**: shared `travel.js` onto the roof stand spot. From the nucleus `nav.walkTo` can't path into Magma
    Fields, so the bridge hops onto scanned standable blocks until the planner takes over.
 2. **wait**: lock onto Bal (remembered cube id → cube under the "Bal" tag → magma cube on the spawn block or
-   one with 400+ max hp within 40 of it). He's up once his hp is above 1 and he's either off his spawn block
+   one with 400+ max hp within 40 of it). A magma cube over 900 hp is never Bal (his max is 784): a Yog near his
+   spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once his hp is above 1 and he's either off his spawn block
    (already fighting) or his hp hasn't changed for 2 s (done growing).
 3. **fight**: bow held, aim and right click every Shot Delay. Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
@@ -49,3 +51,7 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).
+
+## Retries, status line, summary
+
+Retries (up to 2 per run, `RETRY` in `latest.log`): travel goes again, and losing him before a shot goes back to waiting. Stops you or the game cause (toggled off, death, world change, low health) and missing items never retry. While it runs, a status line at the top of the screen shows the step and times; each run ends with one `SUMMARY` line in `latest.log`.

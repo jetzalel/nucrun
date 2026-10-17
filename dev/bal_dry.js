@@ -1,0 +1,46 @@
+// bal dry run: standing on the ledge, a yog (1024 max hp) sits near bal's spawn; bal grows on his spawn block,
+// takes arrows, then shrinks (dies). usage: node bal_dry.js <bal_starter dir>
+const fs = require("fs"), path = require("path");
+const dir = path.resolve(process.argv[2]);
+let now = 1e6; Date.now = () => now;
+Math.random = () => 0.5;
+const logs = [], handlers = {};
+global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
+const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
+global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: () => null, set() {}, remove() {} };
+global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ name: "Bal", x: 699, y: 51, z: 469, bounds: null }] };
+global.ButtonSetting = (n, d, fn) => ({ n, fn });
+global.SliderSetting = (n, d, a, b, v) => ({ n, value: v });
+// cage anchor (700, 51, 466): barriers x 695..705 z 461..471 on two layers
+const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y === 51 || y === 52);
+global.world = { blockAt: (x, y, z) => (barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
+const P = { x: 700.5, y: 64, z: 471.5 };
+let yaw = 0, pitch = 0, held = 0;
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey() {}, etherwarpSlot: () => 1,
+  heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : null),
+  yaw: () => yaw, pitch: () => pitch, rightClick: () => { shots++; return true; }, leftClick: () => { logs.push("LEFTCLICK"); setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
+const later = []; const setTimeout0 = (f) => later.push(f);
+let shots = 0;
+const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
+const bal = { id: 175855, type: "minecraft:magma_cube", x: 702, y: 51, z: 482, health: 0.1, maxHealth: 0.1, name: "" };
+const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, customName: "§c[Lv200] Bal", name: "Bal" };
+global.entity = { near: () => (process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
+global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+global.nav = { stop() {} }; global.etherwarp = { stop() {} };
+let mods = [];
+function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
+load("main.js", {});
+for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
+const starter = mods.find((m) => m.cfg.name === "Bal Starter");
+starter.toggle(true);
+for (let i = 0; i < 20 * (process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
+  now += 50;
+  const t = (now - 1e6) / 1000;
+  if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
+  if (t > 6) { bal.x = 705; }
+  if (shots >= 20 && bal.health === 576) bal.health = 529;
+  later.splice(0).forEach((f) => f());
+  emit("tick");
+}
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

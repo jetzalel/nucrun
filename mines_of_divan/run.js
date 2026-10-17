@@ -186,6 +186,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return nav.walkTo(target, options);
   }
 
+  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
+  // nav.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+
   function walkFailed() {
     const w = run && run.walk;
     if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
@@ -559,7 +563,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         return;
       }
       if (walkFailed()) return finish(false, `path to the Keeper of ${type} failed ${d.toFixed(1)} blocks away`);
-      if (nav.finished() && d > KEEPER_REACH + 1) {
+      if (walkDone() && d > KEEPER_REACH + 1) {
         if (!k) return finish(false, `at the Keeper of ${type}'s spot but he isn't there`);
         run.walkingToEntity = false;
       }
@@ -719,7 +723,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       }
       const d = flatDist(player.pos(), run.claim);
       if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
-      if ((nav.finished() || d < CLAIM_ARRIVAL) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
+      if ((walkDone() || d < CLAIM_ARRIVAL) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
         nav.stop();
         player.resetWASD();
         if (d > 1.2) return finish(false, `walk to the claim spot ended ${d.toFixed(2)} away`);

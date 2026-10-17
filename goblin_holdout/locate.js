@@ -136,8 +136,11 @@ function createLocate(opts) {
 // anchor (an npc's feet, a block) sits at the same offset from it in every lobby. the offset is measured the first
 // time both are known and kept for good in the script store; after that the scanner alone gives the anchor.
 // opts: log(kind, msg), match (regex on the structure name), what (label), key (script store key), optional
-// fallback offset used until one is measured
+// fallback offset used until one is measured, optional slack (blocks, flat) for a structure whose scanner point
+// isn't exact: the goblin queen's point alternated between two spots 6 blocks apart in one lobby, so every check
+// called the den stale, rescanned it, re-learned the offset, and did it again a second later
 function createAnchor(opts) {
+  const slack = opts.slack || 0;
   const { log, what } = opts;
   const load = () => {
     try {
@@ -171,7 +174,7 @@ function createAnchor(opts) {
       const e = estimate();
       if (e) {
         const off = Math.max(Math.abs(a.x - e.x), Math.abs(a.z - e.z));
-        if (off <= STALE_FLAT && Math.abs(a.y - e.y) <= STALE_Y) return null;
+        if (off <= STALE_FLAT + slack && Math.abs(a.y - e.y) <= STALE_Y) return null;
         return { estimate: e, why: `${off} blocks from where the scanner puts it this lobby (${e.x}, ${e.y}, ${e.z})` };
       }
       // no offset yet: only a gross mismatch is certain
@@ -188,9 +191,11 @@ function createAnchor(opts) {
       const p = point(s);
       const o = { x: anchor.x - p.x, y: anchor.y - p.y, z: anchor.z - p.z };
       if (extra !== undefined) o.extra = extra;
-      const same = offset && offset.x === o.x && offset.y === o.y && offset.z === o.z && JSON.stringify(offset.extra) === JSON.stringify(o.extra);
+      const same = offset && (slack
+        ? Math.max(Math.abs(offset.x - o.x), Math.abs(offset.z - o.z)) <= slack && Math.abs(offset.y - o.y) <= STALE_Y
+        : offset.x === o.x && offset.y === o.y && offset.z === o.z && JSON.stringify(offset.extra) === JSON.stringify(o.extra));
       log("ANCHOR", `${what} is the scanner's "${s.name}" (${p.x}, ${p.y}, ${p.z}) + (${o.x}, ${o.y}, ${o.z})`
-        + (same ? ", same as the saved offset" : offset ? `, saved offset was (${offset.x}, ${offset.y}, ${offset.z}), replacing it` : ", first measurement, saved"));
+        + (same ? `, ${slack ? "within the slack of" : "same as"} the saved offset` : offset ? `, saved offset was (${offset.x}, ${offset.y}, ${offset.z}), replacing it` : ", first measurement, saved"));
       if (!same) {
         offset = o;
         script.set(opts.key, JSON.stringify(o));

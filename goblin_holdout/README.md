@@ -25,7 +25,8 @@ queen is the den). King Yolkar's feet = king point + offset, the throne anchor a
 offset; both are measured the first time each loads (`[GBH] ANCHOR ...`) and saved for good (`kingStructureOffset`,
 `denStructureOffset`). Later lobbies place both from the scanner alone; the real king and the block scan replace the
 estimates when they load. A king or den held from another lobby (restored after a reload, or a missed lobby change)
-is checked against this lobby's scanner once a second and replaced. Before the king's first measurement, starting the run with no king logged travels
+is checked against this lobby's scanner once a second and replaced. The queen's scanner point isn't exact (it
+alternated between two spots 6 blocks apart in one lobby), so the den is only called stale beyond 8 blocks. Before the king's first measurement, starting the run with no king logged travels
 (`locate.js`) to the scanner's king until he loads.
 
 ## How the crystal is found
@@ -36,11 +37,15 @@ cauldron braziers either side, a cyan terracotta seat between them and clay behi
 
 ## The run
 
-1. **travel / approach**: shared `travel.js` to the king.
+1. **travel / approach**: shared `travel.js` to the king. In reach means within 2.8 flat **and** level with him
+   (under 2 blocks of height); landing under or over his platform travels again (twice at most).
 2. **give**: right click him with the egg, up to 12 clicks, until `/yolkar.*(well done|covering you in my foul stench)/`.
    Lines seen: click 1 "Bring me a Goblin Egg of any type!", click 2 "I'm covering you in my foul stench as we
-   speak..." (the real success). With stench already on: "You must hurry! ...before my stench escapes you!".
-3. **toDen / toSpot**: etherwarp planner to the floor under the claim spot, then a straight walk onto it.
+   speak..." (the real success). With stench already on: "You must hurry! ...before my stench escapes you!",
+   which counts as accepted too. Out of reach before a click goes back to the approach instead of clicking.
+3. **toDen / toSpot**: shared `travel.js` to the claim spot (the den is ~170 blocks out, past the planner's range),
+   then a straight walk onto it. A walk that ends more than 1.5 blocks off travels again, and the run never clicks
+   the crystal from further than that.
 4. **claim**: stand at seat centre + `(-2.8, -2, -0.354)` (rotated with the throne), look `269.8 / -26.8` with a
    small one-off jitter, jump with the real jump key and left click on the first tick the jump stops rising.
    Never rotates during the claim. Success: `CRYSTAL FOUND`; `already placed this Crystal` counts as done;

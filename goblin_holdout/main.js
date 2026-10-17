@@ -41,7 +41,7 @@ const KING_STRUCTURE = /yolkar|goblin king|^king\b/i;
 const QUEEN_STRUCTURE = /queen/i;
 const slog = (kind, msg) => script.log(`[GBH] ${kind} ${msg}`);
 const kingAnchor = createAnchor({ log: slog, match: KING_STRUCTURE, what: "King Yolkar", key: "kingStructureOffset" });
-const denAnchor = createAnchor({ log: slog, match: QUEEN_STRUCTURE, what: "the den's throne", key: "denStructureOffset" });
+const denAnchor = createAnchor({ log: slog, match: QUEEN_STRUCTURE, what: "the den's throne", key: "denStructureOffset", slack: 8 });
 
 module.export(module.create({
   name: "Goblin Holdout Waypoints",

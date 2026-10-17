@@ -74,6 +74,10 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     return nav.walkTo(target, options);
   }
 
+  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
+  // nav.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+
   function walkFailed() {
     const w = run && run.walk;
     if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
@@ -390,7 +394,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
 
       if (run.crystalMode === "nav") {
         if (walkFailed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
-        if (nav.awaitingPath()) return;
+        if (nav.awaitingPath() || !walkSettled()) return;
         const released = coastRelease(target);
         if (!released && !nav.finished() && d > CRYSTAL_ARRIVAL) {
           if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) finish(false, `never reached the crystal slab (dist ${d.toFixed(2)})`);
@@ -406,6 +410,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED || !player.onGround()) return;
       const p = player.pos();
       tracer.log("CRYSTAL", `on the slab at ${fmt(p)} dist=${d.toFixed(3)} feetY-standY=${(p.y - target.y).toFixed(3)}`);
+      // a walk that "finished" somewhere else must not end in clicks at nothing
+      if (d > 1.5) return finish(false, `stopped ${d.toFixed(1)} blocks from the crystal slab, not clicking from there`);
       enter("look");
     },
 

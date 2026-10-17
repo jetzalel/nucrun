@@ -57,7 +57,11 @@ takes over. Long whole-way routes are only checked off-thread (`nav.findPathAsyn
 It never gives up just because nothing is walkable: with no walkable hop left it tries the planner on the goal (when
 in range and loaded), then an etherwarp route to the scanned spots nav couldn't price (`etherwarp.findPathAsync`, a
 warp onto one is a stepping stone and hopping carries on from there), then rescans wider after 1.5 s. Only the 20 s
-stall timer (`stopped getting closer`) ends a trip. travel.js registers its own `chatReceive` hook for
+stall timer (`stopped getting closer`) ends a trip. Every `nav.walkTo` blocks the game ~150 ms while it plans, so
+travel avoids walks nav is likely to fail (a bare point only when nothing ahead is loaded, no repeat of a failed
+whole-way walk from the same spot) and empty rescans back off up to 6 s. A planner miss close to the goal (under 40
+blocks) retries after 2 s instead of waiting to get 20 blocks closer. `distance()` decides progress and retries,
+so give it the height too when the target is above or below (Goblin's king). travel.js registers its own `chatReceive` hook for
 `You cannot use this item here!` and walks 8 blocks closer before warping again when it sees it.
 
 ## Structure scanner anchors (`locate.js`)
@@ -84,7 +88,8 @@ after a script reload are marked `from: "restored"`: a guess the scanner or the 
 
 How each module uses it: its finder (npc, keepers, block scan) stays the source of truth. A scanner estimate is
 marked `from: "structure"` and replaced as soon as the finder logs the real thing, which also calls `learn()`.
-Offsets live in the script store (`structureOffset`; Goblin: `kingStructureOffset`, `denStructureOffset` with the
+`createAnchor({ ..., slack })` widens both checks for a scanner point that isn't exact (Goblin's queen point
+alternated between two spots 6 blocks apart; the den uses `slack: 8`). Offsets live in the script store (`structureOffset`; Goblin: `kingStructureOffset`, `denStructureOffset` with the
 throne rotation in `extra`) and are never cleared by a lobby change. A run started with nothing logged and no offset
 yet uses `createLocate` to travel to the structure until the finder logs it, then restarts its own `start()`.
 
@@ -119,6 +124,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `nav.failed()` can still hold the **previous** walk's result for a tick or two after a new `nav.walkTo`. Never stop
   a run on it right after starting a walk: each `run.js` walks through `walk(target, options)` and checks
   `walkFailed()`, which ignores the first 250 ms and asks for the same walk once more before reporting a failure.
+  `nav.finished()` has the same stale tick: use `walkDone()` (settled and finished). A Goblin walk "finished" on
+  its first tick 169 blocks from its goal and the run clicked at nothing.
 - Particles never reach scripts: `CLIENTBOUND_LEVEL_PARTICLES` is hard-dropped and there is no particle event or
   API, so anything read from particles (the Wishing Compass trail) can't be done as a script.
 - Hooks (including `worldLoad`) only fire while a script's main module is on, and a script loaded or approved after
@@ -135,6 +142,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 
 - Jungle guardian: `The door is open, go in!` means the key was already handed in this lobby; treat it as accepted.
   Chat mods can append a stack counter like ` (x3)` to repeated lines, so never anchor chat regexes at the end.
+- King Yolkar: `You must hurry! Get to the Goblin Queen before my stench escapes you!` means the stench from an
+  earlier hand-in is still on; treat it as accepted. He stands on a platform: "in reach" must check height too.
 - Professor Robot: `You've already completed the task! Go claim your crystal!` means the apparatus was already
   handed in this lobby; treat it as taken. Pattern for both: a run with nothing to hand over clicks the npc once to
   ask, and only stops if he doesn't say it's done.

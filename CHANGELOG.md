@@ -1,5 +1,36 @@
 # Changelog
 
+## 2026-10-18: fixes from the first in-game test of the travel retries (PR #8)
+
+### Fixed
+- Shared travel lagged: every `nav.walkTo` blocks the game ~150 ms while it plans, and with nothing walkable the
+  1.5 s rescans asked for a walk each time (a bare point 100 blocks out, or the whole way) that nav then failed.
+  The bare point is now only used when nothing ahead has loaded at all, a whole-way walk that failed isn't asked for
+  again from the same spot, and empty rescans back off 1.5 s, 3 s, 4.5 s, up to 6 s (reset by progress).
+- Shared travel warped onto a spot 15 blocks out from 229 away: a warp onto a spot walking can't reach now has to
+  gain at least 25 blocks.
+- Shared travel couldn't retry the planner close to the goal: a miss waited until 20 blocks closer, which never
+  comes 8 blocks out. Within twice that distance the planner gets another go after 2 s instead.
+- Goblin: the planner gave up 3.2 blocks from the king but 8 below his platform (23:28), travel called that
+  arrived (flat distance only), and the run clicked the egg into the floor 12 times. In reach now needs to be level
+  with him; travel measures the height too, and landing off his height travels again (twice at most). The give
+  step goes back to the approach instead of clicking from out of reach.
+- Goblin: "You must hurry! Get to the Goblin Queen before my stench escapes you!" (stench still on from an earlier
+  hand-in) wasn't accepted, so the run clicked 12 times and stopped (23:24).
+- Goblin: the den is ~170 blocks from the king, past the planner's range; `toDen` gave up at once and the long nav
+  walk after it never arrived (23:23). It now uses shared travel.
+- Goblin: a claim-spot walk "finished" on its first tick (nav's stale result) 169 blocks away, and the run went on
+  to click the crystal from there (23:26). `nav.finished()` after a walk now only counts once the walk has settled
+  (all modules, `walkDone()`); a walk that ends far off travels again, and no module clicks from far away.
+- Goblin: the queen's scanner point alternated between two spots 6 blocks apart, so the den was called stale every
+  second, re-scanned (cauldron scan) and its offset re-learned, over and over. `createAnchor` takes a `slack`; the
+  den uses 8 blocks.
+
+### Not yet tested in game
+- All of the above (dry runs against fake Polinex globals only).
+- Bal: in one lobby it locked onto a magma cube that wasn't Bal (stationary ~34 blocks from his spawn, hp not
+  size²). Not changed here; Bal's own logic is the friend's.
+
 ## 2026-10-17: travel and warps keep trying instead of stopping (PR #8)
 
 ### Fixed

@@ -56,6 +56,10 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     return nav.walkTo(target, options);
   }
 
+  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
+  // nav.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+
   function walkFailed() {
     const w = run && run.walk;
     if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
@@ -181,13 +185,13 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
         if (!started) return finish(false, "no path to the door guardian");
         return;
       }
-      if (d <= GUARDIAN_REACH && (nav.finished() || run.stepTicks > 2)) {
+      if (d <= GUARDIAN_REACH && (walkDone() || run.stepTicks > 2)) {
         nav.stop();
         player.resetWASD();
         return enter("giveKey");
       }
       if (walkFailed()) return finish(false, `path to the guardian failed, ${d.toFixed(1)} blocks away`);
-      if (nav.finished() && d > GUARDIAN_REACH) return finish(false, `nav stopped ${d.toFixed(1)} blocks from the guardian`);
+      if (walkDone() && d > GUARDIAN_REACH) return finish(false, `nav stopped ${d.toFixed(1)} blocks from the guardian`);
       if (elapsed() > GUARDIAN_WALK_TIMEOUT_MS) finish(false, `never reached the guardian (${d.toFixed(1)} blocks away)`);
     },
 

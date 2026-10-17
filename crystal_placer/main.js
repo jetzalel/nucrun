@@ -2,11 +2,10 @@
 // collected; for now it's a module of its own
 const createTracer = require("./trace");
 const createRunner = require("./run");
-const { findSlots, logEntities } = require("./run");
+const { findSlots, logEntities, textOf } = require("./run");
 
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
-const COLORS = { Amber: 0xFFAA00, Amethyst: 0xAA00AA, Jade: 0x55FF55, Sapphire: 0x5555FF, Topaz: 0xFFFF55 };
-const DONE_COLOR = 0xFFFFFF;
+const RECORD_LIMIT_MS = 120000;
 
 module.export(module.create({
   name: "Crystal Placer",
@@ -21,22 +20,52 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => runModule.toggle(false));
+const clickUncollected = BooleanSetting("Click Uncollected", "Test switch: click slots whose crystal isn't collected yet too (the game answers 'You have not found this Crystal yet!')", false);
+const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncollected: () => clickUncollected.value });
+
+// manual mode: place a crystal by hand with this on and it logs exactly what you clicked (the block and entity under
+// your crosshair, where you stood, what you held) and the chat that came back, so the run can click the same thing
+let recordUntil = 0;
+const clicks = [];
+const recordModule = module.create({
+  name: "Crystal Placer Recorder",
+  description: "Logs what you right click at the nucleus ([NUC] REC lines in latest.log). Toggle on, place a crystal by hand, toggle off. Stops after 2 min",
+  category: "QOL",
+  onEnable: () => {
+    tracer.start("manual placing recording");
+    recordUntil = Date.now() + RECORD_LIMIT_MS;
+    for (const s of findSlots()) script.log(`[NUC] REC slot ${s.key} ${s.name || "?"} stands ${s.ids.join(",")} "${s.text}"`);
+    script.chat("§dCrystal Placer: §frecording, place a crystal by hand, then toggle the recorder off");
+  },
+  onDisable: () => {
+    if (!tracer.active() || runner.running()) return;
+    tracer.stop("recorder toggled off");
+    script.chat("§dCrystal Placer: §frecording saved to latest.log ([NUC] REC lines)");
+  },
+});
+
+function logClick(c) {
+  const p = player.pos();
+  const block = player.mouseOverBlock();
+  const e = entity.mouseOver();
+  const near = findSlots().sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
+  script.log(`[NUC] REC ${c.name} at ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} look ${player.yaw().toFixed(1)}/${player.pitch().toFixed(1)} held "${util.stripColor(player.heldItemName() || "")}"`
+    + ` | block ${block ? `${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "none"}`
+    + ` | entity ${e ? `${e.id} ${e.type} at ${e.x.toFixed(2)} ${e.y.toFixed(2)} ${e.z.toFixed(2)} "${textOf(e)}"` : "none"}`
+    + ` | nearest slot ${near ? `${near.key} ${near.name || "?"} "${near.text}" ${Math.hypot(near.x - p.x, near.z - p.z).toFixed(1)} out` : "none"}`);
+}
 
 const runModule = module.create({
   name: "Crystal Placer Run",
   description: "Walks to each crystal slot at the Crystal Nucleus and places all five crystals",
   category: "QOL",
+  settings: [clickUncollected],
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 
-// outside a run the slots are re-read now and then, just for the outlines
-let seen = [];
-let tickCount = 0;
 
 on("worldLoad", () => {
-  seen = [];
   if (runner.running()) runner.abort("world changed");
 });
 
@@ -47,21 +76,33 @@ on("death", (message) => {
 
 on("chatReceive", (message) => tracer.onChat(message));
 
+// clicks are only stamped here and logged from the tick (crosshair reads belong on the client thread)
+const CLICK_PACKETS = [packet.SERVERBOUND_USE_ITEM_ON, packet.SERVERBOUND_INTERACT, packet.SERVERBOUND_USE_ITEM];
+on("packetSend", (ev) => {
+  if (recordModule.enabled() && CLICK_PACKETS.includes(ev.name)) clicks.push({ name: ev.name, ms: Date.now() });
+});
+
 on("tick", () => {
   tracer.onTick();
   runner.tick();
-  if (tickCount++ % 20 !== 0 || runner.running()) return;
-  seen = skyblock.location() === "CRYSTAL_HOLLOWS" ? Object.values(findSlots()) : [];
+  if (clicks.length) {
+    // one line per tick is enough: a right click often sends two of these at once
+    const c = clicks.splice(0);
+    logClick({ name: [...new Set(c.map((x) => x.name))].join("+") });
+  }
+  if (recordModule.enabled() && Date.now() > recordUntil) {
+    recordModule.toggle(false);
+    script.chat("§dCrystal Placer: §frecording stopped after 2 min, saved to latest.log");
+  }
 });
 
 on("render2d", () => runner.draw());
 
+// only the barrier block the run is about to click is drawn (outlining the slots' label columns read as a target)
 on("render3d", () => {
-  const list = runner.running() ? runner.slots() : seen;
-  for (const s of list) {
-    const x = Math.floor(s.x), y = Math.floor(s.y), z = Math.floor(s.z);
-    const color = s.done ? DONE_COLOR : COLORS[s.name];
-    esp.blockOutline(x, y, z, argb(0xFF, color));
-    if (s.current) esp.blockFill(x, y, z, argb(0x60, color));
+  const t = runner.target();
+  if (t) {
+    esp.blockFill(t.x, t.y, t.z, argb(0x60, 0xFFFFFF));
+    esp.blockOutline(t.x, t.y, t.z, argb(0xFF, 0xFFFFFF));
   }
 });

@@ -1,5 +1,87 @@
 # Changelog
 
+## 2026-10-18: Divan clicks chests under the estimated floor (PR #10)
+
+### Fixed
+- Arriving at y 91 (above the mines) before the sidebar switched to "Mines of Divan" counted as having fallen below
+  the floor: y 91 was marked as outside, which blocked learning the real floor, so the floor stayed at the centre's
+  estimate (68). The first chest (624, 67, 516) was found right, but with feet at 67 the run never clicked it,
+  gave up on it after two waits and went re-solving from bad readings (02:14). "Out of the area" now only counts as
+  falling below at or under the estimated floor, and a fresh detector reading where you stand (it only reads inside
+  the mines) lets a chest below the estimate be clicked.
+
+### Not yet tested in game
+- The run after this fix. The 02:15 run (no bad arrival) found 9 chests in 57 s, one click each.
+
+## 2026-10-18: Jungle green warp steps out first (PR #10)
+
+### Changed
+- The warp to green walks 4 blocks toward it before the first etherwarp, not only after a failed one (user): the
+  guardian stands inside the temple's no-teleport zone, so the first warp from there was always refused. The
+  retries after a failure are unchanged. Orange still warps first: it starts from green, a ledge above it.
+
+## 2026-10-18: crystal placer left clicks, Click Uncollected test switch (PR #10)
+
+### Changed
+- It places with a plain left click on the barrier (the user's call) instead of a right click.
+- The hand: an empty hotbar slot, or else anything but a teleport item (Aspect of the Void / End). The 01:54 run
+  had no empty slot and took a Precise Terminator, which the user says is fine.
+
+### Added
+- **Click Uncollected** setting: a test switch that clicks slots whose crystal isn't collected yet, so the clicking
+  can be checked in a lobby with nothing to place (the 01:54 run hovered every slot and clicked none, correctly:
+  all five labels said "Find this Crystal in...").
+
+## 2026-10-18: crystal placer aims like a player (PR #10)
+
+### Changed
+- It aims at the slot's label column, just above the floating text, like the user does (screenshot 01:45), so the
+  crosshair meets the same barrier Minecraft outlines for a manual click. The nearest barrier is only a fallback.
+  `AIM` lines in `latest.log` say which it used. The slot outlines are gone; only the barrier about to be clicked
+  is filled.
+
+## 2026-10-18: crystal placer hand and highlight (PR #10)
+
+### Fixed
+- The Aspect of the Void stayed in hand while walking up to the slots: the switch to an empty slot only happened
+  right before a click, and with every crystal uncollected it never got that far. It now switches before walking
+  to the first slot.
+- It looked like it was clicking empty air: the orange fill sat on the column where a slot's labels float, and the
+  walk ended looking at it. Slots now get a thin outline, the barrier about to be clicked gets the fill, and the
+  walk ends looking at the barrier wall. (It made no clicks in those runs: all five crystals were uncollected.)
+
+## 2026-10-18: crystal placer clicks the barriers, from a recorded manual placement (PR #10)
+
+### Fixed
+- The placer clicked the slot's floating stands, which ignore clicks: a collected Topaz ("CLICK TO PLACE") took 6
+  clicks with no reply. The recorder showed every manual click lands on a barrier block (y 111-112, ~4-5 blocks in
+  from the slot). It now faces the slot's nearest barrier, checks the crosshair is on it, and right clicks.
+- It clicks with an empty hotbar slot (or a harmless item), switched back at the end; the Aspect of the Void in
+  hand tried to warp on every manual click ("There are blocks in the way!").
+- It walked to the floor under the stands (y 103, down in the pit under the slot) and the walk failed for 4 of 5
+  slots. It now stands where a player does: 6.5 blocks in from the slot toward the middle, around y 109, and goes
+  2 blocks closer if no barrier is in reach.
+- "You have not found this Crystal yet!" counts as not collected (skipped, no second pass).
+
+
+
+### Fixed
+- The placer found only one slot: it matched slots by the crystal name on their holograms, but that text only
+  loads within ~15 blocks, so four of the five were blank "Armor Stand"s. It waited 5 s for the rest, then walked to
+  the Sapphire slot and clicked its hologram 6 times, though the label said "Find this Crystal in the Precursor
+  Remnants and place it here!" (not collected). Slots are now found by their shape (five columns of 3 stands
+  around y 110, 35-38 blocks out), named once their text loads up close, and skipped without clicking when the
+  label says the crystal isn't collected. The walk goes to the floor under the stands, not the air they float in.
+  A placed line for any crystal counts, and names the slot.
+
+### Added
+- Crystal Placer Recorder: logs what you right click while placing a crystal by hand (`[NUC] REC`: crosshair
+  block and entity, position, held item, nearest slot, then the chat), to pin down what the run should click.
+  Log Nucleus Entities also logs the blocks under each slot.
+
+### Not yet tested in game
+- Placing a collected crystal (what to click is still unverified; the recorder will show it).
+
 ## 2026-10-18: retries, status line, run summaries, dev harnesses, Bal's Yog check (PR #10)
 
 ### Added

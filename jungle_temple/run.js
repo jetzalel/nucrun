@@ -272,7 +272,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
 
     // 3/4. polinex etherwarp pathfinder to green, then orange; pathfindTo is called every tick until it reports arrival
     warpGreen() {
-      warpStep(run.green, "green", "warpOrange");
+      // the guardian stands inside the temple's no-teleport zone, so green always starts with a 4-block step out
+      warpStep(run.green, "green", "warpOrange", true);
     },
     warpOrange() {
       warpStep(run.orange, "orange", "skip");
@@ -290,10 +291,23 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     },
   };
 
-  function warpStep(block, name, next) {
-    const w = run.warp && run.warp.name === name ? run.warp : (run.warp = { name, tries: 0, phase: "warp", at: Date.now(), ticks: 0 });
+  // a few blocks toward the waypoint, at our height (nav finds the floor), then warp
+  function stepToward(w, p, block, why) {
+    const d = Math.max(flatDist(p, { x: block.x + 0.5, z: block.z + 0.5 }), 0.001);
+    // aimed a little past the step so nav's arrival range doesn't stop it short
+    const k = Math.min(WARP_STEP + 0.5, d) / d;
+    const target = { x: p.x + (block.x + 0.5 - p.x) * k, y: p.y, z: p.z + (block.z + 0.5 - p.z) * k };
+    const started = nav.walkTo(target, { arrivalRange: 0.5 });
+    tracer.log("WARP", `${w.name}: ${why}, walking ${WARP_STEP} blocks toward it to ${fmt(target)} started=${started}`);
+    Object.assign(w, { phase: "step", at: Date.now(), ticks: 0, from: { x: p.x, z: p.z } });
+  }
+
+  // stepFirst: walk WARP_STEP blocks toward the waypoint before the first warp, not only after a failed one (user)
+  function warpStep(block, name, next, stepFirst) {
+    const w = run.warp && run.warp.name === name ? run.warp : (run.warp = { name, tries: 0, phase: stepFirst ? "first" : "warp", at: Date.now(), ticks: 0 });
     w.ticks++;
     const p = player.pos();
+    if (w.phase === "first") return stepToward(w, p, block, `stepping out first (from ${fmt(p)}, ${flatDist(p, block).toFixed(1)} out)`);
     const onTarget = flatDist(p, { x: block.x + 0.5, z: block.z + 0.5 }) < WARP_ARRIVAL && Math.abs(p.y - (block.y + 1)) < 1.2;
     const arrive = (how) => {
       etherwarp.stop();
@@ -321,17 +335,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
       rotation.pathFindStopRotation();
       player.resetWASD();
       w.tries++;
-      if (w.tries <= WARP_STEPS) {
-        // a few blocks toward the waypoint, at our height (nav finds the floor), then warp again
-        const d = Math.max(flatDist(p, { x: block.x + 0.5, z: block.z + 0.5 }), 0.001);
-        // aimed a little past the step so nav's arrival range doesn't stop it short
-        const k = Math.min(WARP_STEP + 0.5, d) / d;
-        const target = { x: p.x + (block.x + 0.5 - p.x) * k, y: p.y, z: p.z + (block.z + 0.5 - p.z) * k };
-        const started = nav.walkTo(target, { arrivalRange: 0.5 });
-        tracer.log("WARP", `${name}: warp ${w.tries} failed at ${fmt(p)} (${why}), walking ${WARP_STEP} blocks toward it to ${fmt(target)} started=${started}`);
-        Object.assign(w, { phase: "step", at: Date.now(), ticks: 0, from: { x: p.x, z: p.z } });
-        return;
-      }
+      if (w.tries <= WARP_STEPS) return stepToward(w, p, block, `warp ${w.tries} failed at ${fmt(p)} (${why})`);
       tracer.log("WARP", `${name}: warp ${w.tries} failed at ${fmt(p)} (${why}), walking the rest of the way`);
       const stand = { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5 };
       run.trip = createTravel({

@@ -123,6 +123,10 @@ const CLICK_REPEAT_FROM = 3;
 const KEY_TAP_TICKS = 2;
 // a treasure chest is 0.875 tall, so standing on one puts the feet at floor - 0.125
 const FLOOR_SLACK = 0.2;
+// "out of the area" only counts as having fallen below the floor this close to (or under) the estimated floor
+const BELOW_FLOOR_SLACK = 2;
+// a detector reading this fresh, taken where you stand, proves you're inside (it only reads in the mines)
+const INSIDE_READ_MS = 1500;
 // a chest that vanishes before answering may come back: step this far off and read again instead of dropping the spot
 const VANISH_STEP_BACK = 4;
 const CHEST_CLICKS = 3;
@@ -352,6 +356,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return side.some((l) => DIVAN_AREA.test(l)) || DIVAN_AREA.test(skyblock.area() || "");
   }
   const minFeetY = () => Math.min(run.center.y + MIN_FEET_DY, run.readFloorY);
+  // the detector is reading right here, on the ground: this height is inside the mines whatever the floor estimate says
+  // (the estimate was 68 and the chest at 67 went unclicked)
+  function readsHere() {
+    const r = tracer.reading();
+    return !!r && player.onGround() && Date.now() - r.ms <= INSIDE_READ_MS && (!r.pos || Math.abs(r.pos.y - player.y()) < 0.5);
+  }
 
   // the detector only reads inside the area, so a fresh reading on the ground proves that floor is in.
   // the fixed centre offset was 2 too high once (feet 66 read fine, the chest was clickable from under it)
@@ -703,8 +713,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         return resetHunt(`${have.length}/${owed.length} owed items carried (${have.join(",") || "none"})`);
       }
       if (Date.now() - h.startedAt > TREASURE_TIMEOUT_MS) return finish(false, `no treasure after ${TREASURE_TIMEOUT_MS / 1000}s (${h.reads} readings, ${h.candidates.length} candidates)`);
-      // fell below the floor into the next area: climb back before anything else
-      if (h.phase !== "go" && !inDivanArea() && player.onGround()) {
+      // fell below the floor into the next area: climb back before anything else. only at or below the floor: arriving
+      // at y 91 (02:14), above the mines, the sidebar hadn't switched yet, and taking that for "fell below" marked 91 as
+      // outside, which blocked learning the real floor (67), so the chest there was never clicked
+      if (h.phase !== "go" && !inDivanArea() && player.onGround() && player.y() < minFeetY() + BELOW_FLOOR_SLACK) {
         const p = player.pos();
         h.climbs = (h.climbs || 0) + 1;
         if (h.climbs > CLIMB_TRIES) return finish(false, `stuck outside the Mines of Divan ("${areaLine()}") at ${fmt(p)}`);
@@ -1016,7 +1028,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
         h.phase = "settle";
         return;
       }
-      if (chest && inDivanArea() && player.y() >= minFeetY() - FLOOR_SLACK && Date.now() >= h.nextClick && h.clicks < CHEST_CLICKS && (h.totalClicks || 0) < CHEST_MAX_CLICKS) {
+      if (chest && inDivanArea() && (player.y() >= minFeetY() - FLOOR_SLACK || readsHere()) && Date.now() >= h.nextClick && h.clicks < CHEST_CLICKS && (h.totalClicks || 0) < CHEST_MAX_CLICKS) {
         if (!h.chestAimedAt) {
           rotation.generalRotateToVec(chest.aim.x, chest.aim.y, chest.aim.z);
           h.chestAimedAt = Date.now();

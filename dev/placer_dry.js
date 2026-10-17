@@ -11,31 +11,61 @@ global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS" };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
+// CLICK_UNCOLLECTED=1 turns on the run's test switch
+global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && process.env.CLICK_UNCOLLECTED ? true : v });
 global.esp = { blockOutline() {}, blockFill() {} };
-const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 513.5, y: 106, z: 526.5 };
-const SLOTS = [["Amber", 503, 518], ["Amethyst", 523, 518], ["Jade", 526, 507], ["Sapphire", 513, 500], ["Topaz", 500, 507]];
+global.packet = new Proxy({}, { get: (t, k) => String(k) });
+const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };
+// the real layout (00:55 in game): five columns of 3 stands at y 110.15/110.52/110.89; the text only loads within
+// 15 blocks. Sapphire isn't collected (its label says so), Jade is already placed, which slot is which is made up
+const SLOTS = [["Sapphire", 547, 529], ["Amber", 547, 497], ["Jade", 513, 478], ["Topaz", 479, 497], ["Amethyst", 479, 529]];
 let id = 100;
 const ents = [];
 for (const [n, x, z] of SLOTS) {
-  ents.push({ id: id++, name: `§6${n} Crystal`, type: "armor_stand", x: x + 0.5, y: 107.5, z: z + 0.5, nametagLines: [] });
-  ents.push({ id: id++, name: n === "Jade" ? "§a✔ Placed" : "§c✖ Not Placed", type: "armor_stand", x: x + 0.5, y: 107.2, z: z + 0.5, nametagLines: [] });
-  ents.push({ id: id++, name: "", type: "armor_stand", x: x + 0.5, y: 106, z: z + 0.5, nametagLines: [], customName: `${n} Crystal` });
+  const lines = n === "Sapphire" ? ["and place it here!", "Find this Crystal in the Precursor Remnants", "Sapphire Crystal"]
+    : n === "Jade" ? ["", "", "Jade Crystal"] : ["", "CLICK TO PLACE", `${n} Crystal`];
+  [110.15, 110.52, 110.89].forEach((y, i) => ents.push({ id: id++, slot: n, label: lines[i], type: "minecraft:armor_stand", x: x + 0.5, y, z: z + 0.5, nametagLines: [] }));
 }
-ents.push({ id: 999, name: "Nucleus Vault", type: "armor_stand", x: 513.5, y: 107, z: 513.5, nametagLines: [] });
+// the vault-ish column at y ~106 that isn't a slot
+[106.25, 106, 105.75].forEach((y) => ents.push({ id: id++, label: "", type: "minecraft:armor_stand", x: 475.5, y, z: 513.5, nametagLines: [] }));
 const chatLater = [];
-function clickStand(eid) {
-  const e = ents.find((q) => q.id === eid);
-  if (!e || Math.hypot(e.x - P.x, e.z - P.z) > 4.5) return true;
-  const n = SLOTS.find(([nm, x, z]) => Math.abs(x + 0.5 - e.x) < 0.1 && Math.abs(z + 0.5 - e.z) < 0.1)[0];
-  chatLater.push({ at: now + 250, text: n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
+const clicked = [];
+// the stands ignore clicks (as in game); each slot is a box of barriers at y 111-112 reaching ~4.5 blocks out
+const slotOfBarrier = (x, y, z) => (y === 111 || y === 112) && SLOTS.find(([, sx, sz]) => Math.abs(x + 0.5 - (sx + 0.5)) <= 4.5 && Math.abs(z + 0.5 - (sz + 0.5)) <= 4.5);
+const clickStand = () => true;
+let yaw = 0, pitch = 0;
+function crosshairBlock() {
+  const eye = { x: P.x, y: P.y + 1.62, z: P.z };
+  const yr = yaw * Math.PI / 180, pr = pitch * Math.PI / 180;
+  const d = { x: -Math.sin(yr) * Math.cos(pr), y: -Math.sin(pr), z: Math.cos(yr) * Math.cos(pr) };
+  for (let t = 0; t <= 4.5; t += 0.05) {
+    const x = Math.floor(eye.x + d.x * t), y = Math.floor(eye.y + d.y * t), z = Math.floor(eye.z + d.z * t);
+    if (world.isSolid({ x, y, z })) return { x, y, z };
+  }
+  return null;
+}
+let heldSlot = 0;
+function click() {
+  const b = crosshairBlock();
+  const slot = b && slotOfBarrier(b.x, b.y, b.z);
+  if (heldSlot === 0) chatLater.push({ at: now + 100, text: "There are blocks in the way!" });
+  if (!slot) return true;
+  const n = slot[0];
+  clicked.push(n);
+  chatLater.push({ at: now + 250, text: n === "Sapphire" ? "You have not found this Crystal yet! Place it here when you have found it!" : n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
   return true;
 }
-global.world = { blockAt: (x, y, z) => (y < 106 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 106 };
+const FLOOR = far ? 106 : 109;
+// floor everywhere except the pits under the slots (within 3 of a slot's middle)
+const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.hypot(x + 0.5 - (sx + 0.5), z + 0.5 - (sz + 0.5)) < 3);
+const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
+global.world = { blockAt, blockState: () => ({}), isSolid: (p) => blockAt(p.x, p.y, p.z) !== "minecraft:air", eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => -1,
-  rightClick: () => true, yaw: () => 0, pitch: () => 0, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false, heldItemSlot: () => 0 };
-const near = () => ents.map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
+  rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
+  itemInfo: (i) => (i === 0 ? { name: "Heroic Aspect of the Void", id: "ASPECT_OF_THE_VOID" } : null), yaw: () => yaw, pitch: () => pitch, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false };
+const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
 global.entity = { near, byId: (i) => near().find((e) => e.id === i) || null, mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: clickStand };
-global.rotation = { generalRotateToVec() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = Math.atan2(-dx, dz) * 180 / Math.PI; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
   distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), findPathAsync: () => ({ status: () => "found", result: () => [1], error: () => null, cancel() {} }) };
@@ -53,4 +83,4 @@ for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 1) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   emit("tick");
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));

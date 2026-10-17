@@ -29,6 +29,6 @@
   | --- | --- |
   | Jungle | ✅  Completed |
   | Precursor | ✅  Completed |
-  | Mines of Divan | |
+  | Mines of Divan | ✅  Completed |
   | Goblin | ✅  Completed |
-  | Bal | |
+  | Bal | ✅  Completed |

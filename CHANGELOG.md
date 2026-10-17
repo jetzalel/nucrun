@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-17: Jungle door already open (PR #6)
+
+### Changed
+- Jungle run: `The door is open, go in!` from the Door Guardian counts as the key being accepted, so a lobby where the
+  key was already handed in carries on to the warps instead of retrying the hand-in.
+- Jungle run: no Jungle Key in the inventory no longer stops the run before it starts; it clicks the guardian once
+  to check whether the door is open, and only stops if it isn't. A key outside the hotbar still asks to move it.
+
+### Not yet tested in game
+- The door-open path end to end (the chat line itself is from the game).
+
 ## 2026-10-17: structure scanner anchors (PR #5)
 
 ### Added

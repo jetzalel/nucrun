@@ -76,10 +76,12 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 
 ## The run (run.js)
 
-Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use).
+Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use). No key at all is
+fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
 Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
+Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).
 Etherwarp: `etherwarp.pathfindTo(block)` every tick until it returns true (~0.6 s per hop), then `skip.start()`.
 
 ## Polinex API gotchas found here

@@ -10,6 +10,9 @@ const GUARDIAN_SEARCH = 96;
 const SAME_GUARDIAN_DIST_SQ = 16;
 const KEY_MATCH = /jungle[ _]key/i;
 const KEY_ACCEPTED = /jungle key!? ?i will open the door|i will open the door/i;
+// the key was already handed in this lobby: "[NPC] Kalhuiki Door Guardian: The door is open, go in!" (chat mods
+// may append "(x3)"); counts as accepted, and is the only way through without a key in the hotbar
+const DOOR_OPEN = /the door is open,? go in/i;
 const GUARDIAN_REACH = 2.8;
 const GUARDIAN_WALK_TIMEOUT_MS = 20000;
 const KEY_TRIES = 3;
@@ -161,9 +164,16 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
         tracer.log("KEY", `accepted: "${tracer.chatSince(run.keyClickedAt, KEY_ACCEPTED).text}"`);
         return enter("warpGreen");
       }
+      const open = run.keyClickedAt && tracer.chatSince(run.keyClickedAt, DOOR_OPEN);
+      if (open) {
+        tracer.log("KEY", `door already open, skipping the key: "${open.text}"`);
+        return enter("warpGreen");
+      }
       if (run.keyClickedAt && Date.now() - run.keyClickedAt < KEY_CONFIRM_MS) return;
+      // no key: one click to see whether the door is already open, nothing to hand over after that
+      if (run.keySlot < 0 && run.keyTries >= 1) return finish(false, "no Jungle Key in the hotbar and the guardian didn't say the door is open");
       if (run.keyTries >= KEY_TRIES) return finish(false, `guardian never took the key after ${run.keyTries} tries`);
-      if (player.heldItemSlot() !== run.keySlot) {
+      if (run.keySlot >= 0 && player.heldItemSlot() !== run.keySlot) {
         player.setHeldItemSlot(run.keySlot);
         return;
       }
@@ -235,8 +245,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
       tracer.start("jungle run", wp ? wp.red : null);
       if (!wp) {
         // check what the run will need before a trip across the lobby
-        const k = findKey();
-        if (k.hotbar < 0) return finishEarly(k.anywhere > 0 ? "move the Jungle Key into your hotbar" : "no Jungle Key found");
         if (player.etherwarpSlot() < 0) return finishEarly("no etherwarp item in your hotbar");
         const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "the Door Guardians", ready: () => getWaypoints() !== null, noEtherwarp: true });
         if (!l.begin()) return finishEarly("no waypoints placed yet and Polinex's structure scanner hasn't found the Jungle Temple (turn its scanner on, or get near the guardians)");
@@ -249,9 +257,11 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
       const etherSlot = player.etherwarpSlot();
       const guardian = findGuardian(wp.origin);
       tracer.log("SETUP", `origin=${JSON.stringify(wp.origin)} green=${JSON.stringify(wp.green)} orange=${JSON.stringify(wp.orange)} keySlot=${keySlot} keysAnywhere=${key.anywhere} etherwarpSlot=${etherSlot} guardian=${guardian ? `${guardian.id}@${fmt(guardian)}` : "not in sight"} from ${fmt(player.pos())}`);
+      // the door may already be open (key handed in earlier this lobby), so no key isn't a reason to stop yet
       if (keySlot < 0) {
         tracer.log("SETUP", `hotbar: ${hotbarNames()}`);
-        return finishEarly(key.anywhere > 0 ? "move the Jungle Key into your hotbar" : "no Jungle Key found (hotbar logged)");
+        if (key.anywhere > 0) return finishEarly("move the Jungle Key into your hotbar");
+        say("no Jungle Key in the hotbar, checking whether the door is already open");
       }
       if (etherSlot < 0) return finishEarly("no etherwarp item in your hotbar");
       run = {

@@ -168,9 +168,13 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   ask, and only stops if he doesn't say it's done.
 - Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
 - Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`; all five placed gives `CRYSTAL NUCLEUS LOOT
-  BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus` lands at (513.5, 106, 526.5). The crystal placer
-  finds the five slots from hologram stands naming each crystal (unverified in game; its Log Nucleus Entities button
-  dumps what's there).
+  BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus` lands at (513.5, 106, 526.5).
+- Nucleus slots: five columns of 3 hologram stands at y 110.15 / 110.52 / 110.89, at (547.5, 529.5), (547.5, 497.5),
+  (513.5, 478.5), (479.5, 497.5), (479.5, 529.5) (another 3-stand column at (475.5, ~106, 513.5) isn't a slot).
+  Their text only loads within ~15 blocks; further out they're blank "Armor Stand"s, so find slots by shape and read
+  the text up close. An uncollected crystal's slot reads `Sapphire Crystal / Find this Crystal in the Precursor
+  Remnants / and place it here!`. What to click to place one is unverified: the Crystal Placer Recorder logs what a
+  manual placement clicks.
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where
   detector readings arrive.

@@ -1,5 +1,24 @@
 # Changelog
 
+## 2026-10-18: crystal placer fixed from its first in-game run (PR #10)
+
+### Fixed
+- The placer found only one slot: it matched slots by the crystal name on their holograms, but that text only
+  loads within ~15 blocks, so four of the five were blank "Armor Stand"s. It waited 5 s for the rest, then walked to
+  the Sapphire slot and clicked its hologram 6 times, though the label said "Find this Crystal in the Precursor
+  Remnants and place it here!" (not collected). Slots are now found by their shape (five columns of 3 stands
+  around y 110, 35-38 blocks out), named once their text loads up close, and skipped without clicking when the
+  label says the crystal isn't collected. The walk goes to the floor under the stands, not the air they float in.
+  A placed line for any crystal counts, and names the slot.
+
+### Added
+- Crystal Placer Recorder: logs what you right click while placing a crystal by hand (`[NUC] REC`: crosshair
+  block and entity, position, held item, nearest slot, then the chat), to pin down what the run should click.
+  Log Nucleus Entities also logs the blocks under each slot.
+
+### Not yet tested in game
+- Placing a collected crystal (what to click is still unverified; the recorder will show it).
+
 ## 2026-10-18: retries, status line, run summaries, dev harnesses, Bal's Yog check (PR #10)
 
 ### Added

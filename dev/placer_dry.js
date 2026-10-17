@@ -12,28 +12,36 @@ global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS" };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 global.esp = { blockOutline() {}, blockFill() {} };
-const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 513.5, y: 106, z: 526.5 };
-const SLOTS = [["Amber", 503, 518], ["Amethyst", 523, 518], ["Jade", 526, 507], ["Sapphire", 513, 500], ["Topaz", 500, 507]];
+global.packet = new Proxy({}, { get: (t, k) => String(k) });
+const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };
+// the real layout (00:55 in game): five columns of 3 stands at y 110.15/110.52/110.89; the text only loads within
+// 15 blocks. Sapphire isn't collected (its label says so), Jade is already placed, which slot is which is made up
+const SLOTS = [["Sapphire", 547, 529], ["Amber", 547, 497], ["Jade", 513, 478], ["Topaz", 479, 497], ["Amethyst", 479, 529]];
 let id = 100;
 const ents = [];
 for (const [n, x, z] of SLOTS) {
-  ents.push({ id: id++, name: `§6${n} Crystal`, type: "armor_stand", x: x + 0.5, y: 107.5, z: z + 0.5, nametagLines: [] });
-  ents.push({ id: id++, name: n === "Jade" ? "§a✔ Placed" : "§c✖ Not Placed", type: "armor_stand", x: x + 0.5, y: 107.2, z: z + 0.5, nametagLines: [] });
-  ents.push({ id: id++, name: "", type: "armor_stand", x: x + 0.5, y: 106, z: z + 0.5, nametagLines: [], customName: `${n} Crystal` });
+  const lines = n === "Sapphire" ? ["and place it here!", "Find this Crystal in the Precursor Remnants", "Sapphire Crystal"]
+    : n === "Jade" ? ["", "", "Jade Crystal"] : ["Click to place!", "", `${n} Crystal`];
+  [110.15, 110.52, 110.89].forEach((y, i) => ents.push({ id: id++, slot: n, label: lines[i], type: "minecraft:armor_stand", x: x + 0.5, y, z: z + 0.5, nametagLines: [] }));
 }
-ents.push({ id: 999, name: "Nucleus Vault", type: "armor_stand", x: 513.5, y: 107, z: 513.5, nametagLines: [] });
+// the vault-ish column at y ~106 that isn't a slot
+[106.25, 106, 105.75].forEach((y) => ents.push({ id: id++, label: "", type: "minecraft:armor_stand", x: 475.5, y, z: 513.5, nametagLines: [] }));
 const chatLater = [];
+const clicked = [];
 function clickStand(eid) {
   const e = ents.find((q) => q.id === eid);
   if (!e || Math.hypot(e.x - P.x, e.z - P.z) > 4.5) return true;
-  const n = SLOTS.find(([nm, x, z]) => Math.abs(x + 0.5 - e.x) < 0.1 && Math.abs(z + 0.5 - e.z) < 0.1)[0];
+  const n = e.slot;
+  if (!n || n === "Sapphire") return true;
+  clicked.push(eid);
   chatLater.push({ at: now + 250, text: n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
   return true;
 }
-global.world = { blockAt: (x, y, z) => (y < 106 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 106 };
+const FLOOR = far ? 106 : 109;
+global.world = { blockAt: (x, y, z) => (y < FLOOR ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < FLOOR };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => -1,
-  rightClick: () => true, yaw: () => 0, pitch: () => 0, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false, heldItemSlot: () => 0 };
-const near = () => ents.map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
+  rightClick: () => true, heldItemName: () => "", mouseOverBlock: () => null, yaw: () => 0, pitch: () => 0, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false, heldItemSlot: () => 0 };
+const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
 global.entity = { near, byId: (i) => near().find((e) => e.id === i) || null, mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: clickStand };
 global.rotation = { generalRotateToVec() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 let navT = null;

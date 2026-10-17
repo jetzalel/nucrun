@@ -7,12 +7,21 @@ const createRunStats = require("./runstat");
 const CRYSTALS = ["Amber", "Amethyst", "Jade", "Sapphire", "Topaz"];
 const CRYSTAL_NAME = /\b(amber|amethyst|jade|sapphire|topaz)\b/i;
 // "/warp nucleus" lands here; the nucleus itself is the middle of the hollows
-const NUCLEUS = { x: 513, y: 106, z: 513 };
+const NUCLEUS = { x: 513.5, y: 106, z: 513.5 };
 const WARP_SPOT = { x: 513.5, y: 106, z: 526.5 };
-// the user placed all five within 10s of landing, so the slots are close around the nucleus
 const NEAR_NUCLEUS = 30;
-const SLOT_RADIUS = 40;
-const FIND_WAIT_MS = 5000;
+// the five slots (seen 00:55 in game): a column of 3 hologram stands each, ~110-111 high, 35-38 blocks out from the
+// middle, at (547.5, 529.5), (547.5, 497.5), (513.5, 478.5), (479.5, 497.5), (479.5, 529.5). their text only loads
+// up close (from 14 blocks one read "Sapphire Crystal / Find this Crystal in the Precursor Remnants / and place it
+// here!", the rest were blank "Armor Stand"), so slots are found by that shape and named once their text shows
+const RING_MIN = 25;
+const RING_MAX = 45;
+const SLOT_MIN_DY = 2;
+const SLOT_MAX_DY = 10;
+const SLOT_MIN_STANDS = 2;
+const SAME_COLUMN = 0.6;
+const FIND_WAIT_MS = 1500;
+const LABEL_WAIT_MS = 1200;
 const REACH = 3;
 const WALK_TIMEOUT_MS = 12000;
 const CLICK_TRIES = 3;
@@ -24,39 +33,62 @@ const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
 // "✦ You placed the Sapphire Crystal!" (seen 23:48 in game); the others are guesses at the refusals, only logged
-const placedLine = (name) => new RegExp(`you placed the ${name} crystal`, "i");
+const PLACED = /you placed the (amber|amethyst|jade|sapphire|topaz) crystal/i;
 const ALREADY = /already placed/i;
 const NOT_FOUND = /haven'?t (found|obtained)|don'?t have|need to find/i;
+// the slot's own label for a crystal you haven't got yet
+const UNCOLLECTED = /find this crystal/i;
 const BUNDLE = /crystal nucleus loot bundle/i;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
-const textOf = (e) => util.stripColor([e.name || "", e.customName || "", ...(e.nametagLines || [])].join(" | "));
+const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+// a stand's own text, without the default "Armor Stand" name the blank ones report
+function textOf(e) {
+  const parts = [e.customName || "", ...(e.nametagLines || []), e.name || ""].map((t) => util.stripColor(t).trim());
+  return [...new Set(parts.filter((t) => t && t !== "Armor Stand"))].join(" / ");
+}
 
-// every hologram stand near the nucleus that names a crystal, grouped by crystal; the lowest stand of each group is
-// the one nearest its pedestal, which is the one clicked
+// every column of hologram stands in the slot ring, nearest the middle first; name/state filled from their text
 function findSlots() {
-  const slots = {};
-  for (const e of entity.near(SLOT_RADIUS + NEAR_NUCLEUS)) {
-    if (e.player || flatDist(e, NUCLEUS) > SLOT_RADIUS) continue;
-    const m = CRYSTAL_NAME.exec(textOf(e));
-    if (!m) continue;
-    const name = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
-    const s = slots[name];
-    if (!s || e.y < s.y) slots[name] = { name, id: e.id, x: e.x, y: e.y, z: e.z, text: textOf(e) };
+  const cols = [];
+  for (const e of entity.near(RING_MAX + NEAR_NUCLEUS + 10)) {
+    if (e.player || !/armor_stand/.test(e.type || "")) continue;
+    const r = flatDist(e, NUCLEUS);
+    if (r < RING_MIN || r > RING_MAX || e.y < NUCLEUS.y + SLOT_MIN_DY || e.y > NUCLEUS.y + SLOT_MAX_DY) continue;
+    let c = cols.find((q) => flatDist(q, e) < SAME_COLUMN);
+    if (!c) cols.push(c = { x: e.x, z: e.z, stands: [] });
+    c.stands.push({ id: e.id, y: e.y, text: textOf(e) });
   }
-  return slots;
+  return cols.filter((c) => c.stands.length >= SLOT_MIN_STANDS).map((c) => {
+    c.stands.sort((a, b) => a.y - b.y);
+    const text = c.stands.slice().reverse().map((s) => s.text).filter(Boolean).join(" / ");
+    const m = CRYSTAL_NAME.exec(text);
+    return {
+      key: `${c.x.toFixed(1)},${c.z.toFixed(1)}`, x: c.x, z: c.z, y: c.stands[0].y, topY: c.stands[c.stands.length - 1].y,
+      id: c.stands[0].id, ids: c.stands.map((s) => s.id), text, name: m ? cap(m[1]) : null, uncollected: UNCOLLECTED.test(text),
+    };
+  });
+}
+
+// block ids under a slot's column, for working out what the clickable part is
+function columnBlocks(s) {
+  const x = Math.floor(s.x), z = Math.floor(s.z);
+  const out = [];
+  for (let y = Math.floor(s.topY) + 1; y >= Math.floor(s.y) - 5; y--) out.push(`${y}:${world.blockAt(x, y, z).replace("minecraft:", "")}`);
+  return out.join(" ");
 }
 
 // for the button: everything around the nucleus, so the slot matching can be checked against what's really there
 function logEntities(log) {
-  const list = entity.near(SLOT_RADIUS + NEAR_NUCLEUS).filter((e) => !e.player && flatDist(e, NUCLEUS) <= SLOT_RADIUS);
-  log("ENTITIES", `${list.length} non-player entities within ${SLOT_RADIUS} of the nucleus (${NUCLEUS.x}, ${NUCLEUS.z}), you at ${fmt(player.pos())}`);
+  const list = entity.near(RING_MAX + NEAR_NUCLEUS + 10).filter((e) => !e.player && flatDist(e, NUCLEUS) <= RING_MAX + 5);
+  log("ENTITIES", `${list.length} non-player entities within ${RING_MAX + 5} of the nucleus (${NUCLEUS.x}, ${NUCLEUS.z}), you at ${fmt(player.pos())}`);
   for (const e of list) {
     const head = (e.equipment || []).find((q) => q.slot === "head");
     log("ENTITY", `${e.id} ${e.type} at ${fmt(e)} text="${textOf(e)}"${head ? ` head="${util.stripColor(head.name || "")}" ${head.id || ""}` : ""}`);
   }
+  for (const s of findSlots()) log("COLUMN", `slot ${s.key} ${s.name || "?"}: ${columnBlocks(s)}`);
   return list.length;
 }
 
@@ -125,8 +157,14 @@ module.exports = function createRunner(tracer, onEnd) {
   }
 
   const slot = () => run.slots[run.current];
-  const live = (s) => entity.byId(s.id) || s;
   const reachOf = (s) => Math.hypot(player.x() - s.x, player.z() - s.z);
+  const label = (s) => s.name || `the slot at (${s.x.toFixed(1)}, ${s.z.toFixed(1)})`;
+  // re-read a slot's text (it only loads up close)
+  function refresh(key) {
+    const now = findSlots().find((q) => q.key === key);
+    if (now && now.text) Object.assign(run.slots[key], { text: now.text, name: now.name, uncollected: now.uncollected, ids: now.ids, id: now.id });
+    return run.slots[key];
+  }
 
   const STEPS = {
     // shared travel to where /warp nucleus lands
@@ -153,20 +191,21 @@ module.exports = function createRunner(tracer, onEnd) {
     // the stands load with the chunks; give them a moment, then go with whatever was found
     find() {
       const found = findSlots();
-      const names = Object.keys(found);
-      if (names.length < CRYSTALS.length && elapsed() < FIND_WAIT_MS) return;
-      if (!names.length) {
+      if (found.length < CRYSTALS.length && elapsed() < FIND_WAIT_MS) return;
+      if (!found.length) {
         logEntities(tracer.log);
         return finish(false, "no crystal slots found around the nucleus (the entity list is in latest.log, [NUC] ENTITY lines)");
       }
-      run.slots = found;
-      for (const n of names) tracer.log("SLOT", `${n} stand ${found[n].id} at ${fmt(found[n])} "${found[n].text}"`);
-      const missing = CRYSTALS.filter((n) => !found[n]);
-      if (missing.length) {
-        tracer.log("WARN", `no slot found for ${missing.join(", ")}`);
+      run.slots = {};
+      for (const f of found) {
+        run.slots[f.key] = f;
+        tracer.log("SLOT", `${f.key} ${f.name || "?"} stands ${f.ids.join(",")} y ${f.y.toFixed(2)}-${f.topY.toFixed(2)} "${f.text}" column ${columnBlocks(f)}`);
+      }
+      if (found.length < CRYSTALS.length) {
+        tracer.log("WARN", `only ${found.length} of ${CRYSTALS.length} slots found`);
         logEntities(tracer.log);
       }
-      run.todo = names;
+      run.todo = found.map((f) => f.key);
       enter("next");
     },
 
@@ -181,18 +220,23 @@ module.exports = function createRunner(tracer, onEnd) {
       run.clickedAt = 0;
       run.aimedAt = 0;
       run.walk = null;
-      tracer.log("SLOT", `${run.current}: ${reachOf(slot()).toFixed(1)} blocks away`);
-      enter(reachOf(slot()) <= REACH ? "click" : "walkTo");
+      run.labelWaitAt = 0;
+      const s = refresh(run.current);
+      if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
+      tracer.log("SLOT", `${label(s)}: ${reachOf(s).toFixed(1)} blocks away`);
+      enter(reachOf(s) <= REACH ? "click" : "walkTo");
     },
 
     walkTo() {
-      const s = live(slot());
+      const s = slot();
       const d = reachOf(s);
       if (run.stepTicks === 1) {
-        const stand = entity.standingPosOf(s.id);
-        const target = stand ? { x: stand.x + 0.5, y: stand.y + 1, z: stand.z + 0.5 } : { x: s.x, y: s.y, z: s.z };
-        const started = walk(target, { arrivalRange: REACH - 0.6, endLook: { x: s.x, y: s.y + 1, z: s.z } });
-        tracer.log("WALK", `to the ${run.current} slot at ${fmt(s)} from ${d.toFixed(1)} blocks, started=${started}`);
+        // the stands float over the slot: walk to the floor under them, not to the air they're in
+        let floorY = Math.floor(s.y);
+        while (floorY > s.y - 8 && !world.isSolid({ x: Math.floor(s.x), y: floorY, z: Math.floor(s.z) })) floorY--;
+        const target = { x: s.x, y: floorY + 1, z: s.z };
+        const started = walk(target, { arrivalRange: REACH - 0.6, endLook: { x: s.x, y: s.y, z: s.z } });
+        tracer.log("WALK", `to ${label(s)} at ${fmt(target)} (stands from y ${s.y.toFixed(2)}) from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return skip("no path to it");
         return;
       }
@@ -206,44 +250,54 @@ module.exports = function createRunner(tracer, onEnd) {
       if (elapsed() > WALK_TIMEOUT_MS) skip(`never got there (${d.toFixed(1)} blocks away)`);
     },
 
-    // face the stand and right click it; entity.interact when the crosshair won't land on it
+    // up close: read the slot's label (skip a crystal you haven't got), then face its lowest stand and click it
     click() {
-      const name = run.current;
+      const s = run.slots[run.current];
+      if (!run.clickedAt && !run.tries) {
+        refresh(run.current);
+        if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
+        if (!s.text && !run.labelWaitAt) run.labelWaitAt = Date.now();
+        if (!s.text && Date.now() - run.labelWaitAt < LABEL_WAIT_MS) return;
+      }
       if (run.clickedAt) {
-        const placed = tracer.chatSince(run.clickedAt, placedLine(name));
+        const placed = tracer.chatSince(run.clickedAt, PLACED);
         if (placed) {
+          const name = cap(PLACED.exec(placed.text)[1]);
+          s.name = name;
           run.placed.push(name);
-          tracer.log("PLACE", `${name} placed after ${run.tries} click(s): "${placed.text}"`);
+          tracer.log("PLACE", `${name} placed at ${s.key} after ${run.tries} click(s): "${placed.text}"`);
           run.nextAt = Date.now() + rand(AFTER_PLACE_MS[0], AFTER_PLACE_MS[1]);
           return enter("pause");
         }
         const already = tracer.chatSince(run.clickedAt, ALREADY);
         if (already) {
-          run.already.push(name);
-          tracer.log("PLACE", `${name} was already placed: "${already.text}"`);
+          run.already.push(label(s));
+          tracer.log("PLACE", `${label(s)} was already placed: "${already.text}"`);
           return enter("next");
         }
         const notFound = tracer.chatSince(run.clickedAt, NOT_FOUND);
-        if (notFound) return skip(`not collected yet ("${notFound.text}")`);
+        if (notFound) return skip(`not collected yet ("${notFound.text}")`, true);
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
-      if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks`);
-      const s = live(slot());
+      if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
+      const e = entity.byId(s.id) || s;
       if (!run.aimedAt) {
-        const pt = entity.visiblePointOn(s.id) || { x: s.x, y: s.y + 1, z: s.z };
+        const pt = entity.visiblePointOn(s.id) || { x: e.x, y: e.y + 0.5, z: e.z };
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
         return;
       }
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
       const over = entity.mouseOver();
-      const onIt = over && (over.id === s.id || flatDist(over, s) < 1);
+      const onIt = over && s.ids.includes(over.id);
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
       run.tries++;
       run.clickedAt = Date.now();
       run.aimedAt = 0;
+      const block = player.mouseOverBlock();
       const ok = onIt ? player.rightClick() : entity.interact(s.id);
-      tracer.log("CLICK", `${name} #${run.tries} ${onIt ? "right click" : "entity.interact"} ok=${ok} from ${reachOf(s).toFixed(1)} blocks`);
+      tracer.log("CLICK", `${label(s)} #${run.tries} ${onIt ? "right click" : "entity.interact"} on stand ${s.id} ok=${ok} from ${reachOf(s).toFixed(1)} blocks, `
+        + `crosshair ${over ? `entity ${over.id} ${over.type}` : "no entity"} / ${block ? `block (${block.x}, ${block.y}, ${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "no block"}, label "${s.text || "none"}"`);
     },
 
     pause() {
@@ -251,10 +305,15 @@ module.exports = function createRunner(tracer, onEnd) {
     },
   };
 
-  function skip(why) {
-    run.skipped.push(`${run.current} (${why})`);
-    run.skippedNames.push(run.current);
-    tracer.log("WARN", `skipping ${run.current}: ${why}`);
+  // final: a crystal you haven't got, which a second pass can't fix
+  function skip(why, final) {
+    const s = run.slots[run.current];
+    if (final) run.uncollected.push(label(s));
+    else {
+      run.skipped.push(`${label(s)} (${why})`);
+      run.skippedNames.push(run.current);
+    }
+    tracer.log("WARN", `skipping ${label(s)}: ${why}`);
     nav.stop();
     player.resetWASD();
     enter("next");
@@ -264,10 +323,11 @@ module.exports = function createRunner(tracer, onEnd) {
     // slots skipped on the first pass get one more (a walk that went wrong, a click that didn't land)
     if (run.skipped.length && !run.secondPass && stats.canRecover("skipped slots")) {
       run.secondPass = true;
-      const again = run.skippedNames.filter((n) => !run.placed.includes(n) && !run.already.includes(n));
+      const again = run.skippedNames.slice();
       if (again.length) {
-        stats.recover("next", "next", `skipped ${again.join(", ")}`);
-        say(`§eone more go at ${again.join(", ")}`);
+        const names = again.map((k) => label(run.slots[k])).join(", ");
+        stats.recover("next", "next", `skipped ${names}`);
+        say(`§eone more go at ${names}`);
         run.todo = again;
         run.skipped = [];
         run.skippedNames = [];
@@ -279,6 +339,7 @@ module.exports = function createRunner(tracer, onEnd) {
     const parts = [`${done}/${CRYSTALS.length} placed`];
     if (run.placed.length) parts.push(`now: ${run.placed.join(", ")}`);
     if (run.already.length) parts.push(`already: ${run.already.join(", ")}`);
+    if (run.uncollected.length) parts.push(`not collected yet: ${run.uncollected.join(", ")}`);
     if (run.skipped.length) parts.push(`skipped: ${run.skipped.join(", ")}`);
     if (bundle) parts.push("loot bundle is at the Nucleus Vault");
     finish(done === CRYSTALS.length, `${parts.join("; ")} in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
@@ -298,7 +359,7 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       const d = flatDist(player.pos(), NUCLEUS);
       run = { step: null, stepAt: 0, stepTicks: 0, trip: null, slots: {}, todo: [], current: null, tries: 0, clickedAt: 0, aimedAt: 0, nextAt: 0, walk: null,
-        placed: [], already: [], skipped: [], skippedNames: [], secondPass: false, startedAt: Date.now() };
+        placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, labelWaitAt: 0, startedAt: Date.now() };
       stats.begin();
       tracer.log("SETUP", `${d.toFixed(1)} blocks from the nucleus at ${fmt(player.pos())}`);
       enter(d <= NEAR_NUCLEUS ? "find" : "travel");
@@ -317,10 +378,12 @@ module.exports = function createRunner(tracer, onEnd) {
     },
 
     // for the waypoints: the slots this run found and which are done
-    slots: () => (run ? Object.values(run.slots).map((s) => ({ ...s, done: run.placed.includes(s.name) || run.already.includes(s.name), current: s.name === run.current })) : []),
+    slots: () => (run ? Object.values(run.slots).map((s) => ({ ...s, done: !!s.name && (run.placed.includes(s.name) || run.already.includes(s.name)), current: s.key === run.current })) : []),
   };
 };
 
 module.exports.findSlots = findSlots;
 module.exports.logEntities = logEntities;
 module.exports.CRYSTALS = CRYSTALS;
+module.exports.textOf = textOf;
+module.exports.NUCLEUS = NUCLEUS;

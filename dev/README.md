@@ -24,7 +24,7 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 | `door_dry.js` | Jungle run: the guardian accepts the key, or says the door is already open |
 | `robot_dry.js` | Precursor run: Professor Robot takes the apparatus, says it's already done, or neither |
 | `goblin_dry.js` | Goblin run: starts under the king's platform, the planner fails once, "You must hurry!", den ~125 out. `GOBLIN_SILENT=12` makes the king ignore the first 12 clicks |
-| `placer_dry.js` | Crystal placer: five slot stands around the nucleus, Jade already placed. `far` starts 127 blocks out |
+| `placer_dry.js` | Crystal placer on the real slot layout (five columns of 3 stands, text only within 15 blocks): Sapphire not collected, Jade already placed. `far` starts 127 blocks out |
 | `bal_dry.js` | Bal: a Yog (1024 hp) near his spawn. `NOTAG=1` without his nametag, `ONLYYOG=1` with Bal not loaded |
 | `locate_dry.js` | Structure scanner anchors for Jungle, Precursor, Goblin, Divan: learn the offset in one lobby, reuse it in the next. `STALE=1` reloads after an unseen lobby change |
 

@@ -20,20 +20,30 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
 
 ## How it works
 
-- **Slots** are found from the hologram stands around the nucleus (within 40 blocks of 513, 513) whose name or
-  nametag names a crystal; the lowest stand of each crystal is the one clicked. No fixed coordinates, so a layout
-  change doesn't break it.
-- **Order**: nearest slot first, walking within 3 blocks of it (`nav.walkTo`).
-- **Placing**: face the stand and right click it, or `entity.interact` when the crosshair won't land, until
-  `✦ You placed the <name> Crystal!` (from the game, 2026-10-17). Up to 3 clicks per slot.
-- An `already placed` reply counts as done; a "haven't found it" style reply or no reply skips that slot.
-- **End**: `n/5 placed` with what was placed now, already, or skipped. Success only with all five.
+- **Slots** (seen in game 2026-10-18): five columns of 3 hologram stands, around y 110-111, 35-38 blocks out from
+  the middle of the nucleus, at (547.5, 529.5), (547.5, 497.5), (513.5, 478.5), (479.5, 497.5), (479.5, 529.5).
+  They're found by that shape, not by name, because a slot's text only loads within ~15 blocks: from further away
+  they all read as a blank "Armor Stand".
+- **Labels**: up close, a crystal you haven't got reads `<name> Crystal / Find this Crystal in the <area> / and place
+  it here!`. Those slots are skipped without clicking.
+- **Order**: nearest slot first, walking to the floor under its stands, within 3 blocks.
+- **Placing**: face the slot's lowest stand and right click it, or `entity.interact` when the crosshair won't land,
+  until `✦ You placed the <name> Crystal!` (any crystal name; the chat line names which slot it was). Up to 3
+  clicks per slot; an `already placed` reply counts as done.
+- **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
+
+## Crystal Placer Recorder
+
+What to click to place a crystal isn't verified yet: the first in-game run only met an uncollected Sapphire. Turn
+on **Crystal Placer Recorder**, place one crystal by hand, and turn it off. Each right click logs a
+`[NUC] REC` line with the block and entity under your crosshair, where you stood and what you held, and the chat
+that came back. That shows exactly what the run should click.
 
 ## Not verified in game yet
 
-The slot stands' names (it assumes the crystal name is on a stand at each slot) and the refusal lines. If a run
-says no slots were found, or some are missing, press **Log Nucleus Entities** at the nucleus and look for the
-`[NUC] ENTITY` lines in `latest.log`: they show every entity's name, nametag and position there.
+- What a placeable slot's label says, and whether clicking its lowest stand places the crystal (the recorder will
+  show it).
+- The "already placed" and refusal lines.
 
 ## Retries, status line, summary
 

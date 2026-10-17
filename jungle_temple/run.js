@@ -1,5 +1,6 @@
 // full jungle phase: from anywhere in the temple, hand the Jungle Key to the door guardian the waypoints were
 // placed from, etherwarp to green then orange, then hand over to the skip (which ends with the crystal)
+const createTravel = require("./travel");
 const GUARDIAN_NAME = /door guardian/i;
 const GUARDIAN_SEARCH = 96;
 // guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
@@ -28,6 +29,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
 
   function finish(ok, reason) {
     if (!run) return;
+    if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
     rotation.generalStopRotation();
@@ -90,26 +92,41 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
 
   const STEPS = {
     // 1. walk next to the guardian
-    // 0. guardian out of sight (entities only load nearby): pathfind toward where it stands until it shows up
+    // 0. guardian out of sight (entities only load nearby): shared nuc run travel (travel.js) toward where it stands
+    // until it shows up, which also covers starting from the nucleus
     findGuardian() {
       if (run.stepTicks % 5 === 1) {
         const g = findGuardian(run.origin);
         if (g) {
+          if (run.trip) run.trip.stop();
+          run.trip = null;
           nav.stop();
           run.guardian = g;
           tracer.log("GUARDIAN", `spotted ${g.id} at ${fmt(g)} from ${fmt(player.pos())}`);
           return enter("toGuardian");
         }
       }
-      if (run.stepTicks === 1) {
-        const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
-        const started = nav.walkTo(target, { arrivalRange: 2 });
-        tracer.log("GUARDIAN", `not in sight, pathing toward its spot ${fmt(target)} started=${started}`);
-        if (!started) return finish(false, "can't see the door guardian and can't path to where it stands");
+      if (!run.trip) {
+        const o = run.origin;
+        const target = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };
+        tracer.log("GUARDIAN", `not in sight, travelling toward its spot ${fmt(target)}`);
+        run.trip = createTravel({
+          log: tracer.log,
+          walk: target,
+          walkRange: 2,
+          landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
+          distance: () => flatDist(player.pos(), target),
+          arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
+          // walk only on the way to the guardian (user); the green/orange warps after the key are unaffected
+          noEtherwarp: true,
+        });
+        run.trip.begin();
       }
-      if (nav.failed()) return finish(false, "path toward the guardian's spot failed");
-      if (nav.finished()) return finish(false, "reached the guardian's spot but no guardian there");
-      if (elapsed() > GUARDIAN_WALK_TIMEOUT_MS) finish(false, "never spotted the door guardian");
+      const res = run.trip.tick();
+      if (res === "moving") return;
+      run.trip.stop();
+      run.trip = null;
+      finish(false, res === "arrived" ? "reached the guardian's spot but no guardian there" : `couldn't get to the guardian's spot: ${res}`);
     },
 
     toGuardian() {
@@ -223,7 +240,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
       }
       if (etherSlot < 0) return finishEarly("no etherwarp item in your hotbar");
       run = {
-        step: null, keySlot, guardian, origin: wp.origin, keyTries: 0, keyClickedAt: 0, aimedAt: 0, skipAt: 0, startedAt: Date.now(),
+        step: null, keySlot, guardian, origin: wp.origin, trip: null, keyTries: 0, keyClickedAt: 0, aimedAt: 0, skipAt: 0, startedAt: Date.now(),
         green: landingBlock(wp.green), orange: landingBlock(wp.orange),
       };
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);

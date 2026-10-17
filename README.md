@@ -1,5 +1,7 @@
 # Nuc Run Macro
 
+  Working on this repo (people or AI tools): read `AGENTS.md` first. Changes are logged in `CHANGELOG.md`.
+
   Automates a full Crystal Hollows Nucleus run. Each crystal area is its own module, and all of them run under one **Governor** module that decides what runs next.
 
   ## Governor

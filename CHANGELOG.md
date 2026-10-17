@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-18: crystal placer hand and highlight (PR #10)
+
+### Fixed
+- The Aspect of the Void stayed in hand while walking up to the slots: the switch to an empty slot only happened
+  right before a click, and with every crystal uncollected it never got that far. It now switches before walking
+  to the first slot.
+- It looked like it was clicking empty air: the orange fill sat on the column where a slot's labels float, and the
+  walk ended looking at it. Slots now get a thin outline, the barrier about to be clicked gets the fill, and the
+  walk ends looking at the barrier wall. (It made no clicks in those runs: all five crystals were uncollected.)
+
 ## 2026-10-18: crystal placer clicks the barriers, from a recorded manual placement (PR #10)
 
 ### Fixed

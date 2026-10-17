@@ -118,6 +118,13 @@ function nearestBarrier(s) {
   return best;
 }
 
+// roughly where the slot's barrier wall faces the middle (the user's clicks hit it 4.5-5.5 blocks in, y 111-112):
+// something to look at while walking up, instead of the empty air the stands float in
+function wallPoint(s) {
+  const dx = NUCLEUS.x - s.x, dz = NUCLEUS.z - s.z, d = Math.hypot(dx, dz) || 1;
+  return { x: s.x + dx / d * 4.5, y: 111.5, z: s.z + dz / d * 4.5 };
+}
+
 const inSlotBox = (b, s) => !!b && Math.abs(b.x + 0.5 - s.x) <= BARRIER_BOX + 0.5 && Math.abs(b.z + 0.5 - s.z) <= BARRIER_BOX + 0.5;
 
 // a hotbar slot whose right click does nothing: empty first, else anything that isn't a teleport, rod or bow
@@ -209,6 +216,29 @@ module.exports = function createRunner(tracer, onEnd) {
     return !ok;
   }
 
+  // true once an empty (or harmless) hotbar slot is in hand; switches to it otherwise. the aspect of the void tried to
+  // warp on every manual click ("There are blocks in the way!")
+  function holdHarmless() {
+    if (run.handSlot === undefined) {
+      run.handSlot = harmlessSlot();
+      if (run.handSlot < 0) {
+        finish(false, "no empty or harmless hotbar slot to click with (free one up)");
+        return false;
+      }
+      tracer.log("HAND", `clicking with hotbar slot ${run.handSlot + 1} (${player.itemInfo(run.handSlot) ? `"${util.stripColor(player.itemInfo(run.handSlot).name || "")}"` : "empty"}), was slot ${player.heldItemSlot() + 1}`);
+    }
+    if (player.heldItemSlot() === run.handSlot) {
+      run.swapTicks = 0;
+      return true;
+    }
+    if (++run.swapTicks > 20) {
+      finish(false, `couldn't switch to hotbar slot ${run.handSlot + 1}`);
+      return false;
+    }
+    player.setHeldItemSlot(run.handSlot);
+    return false;
+  }
+
   const slot = () => run.slots[run.current];
   const reachOf = (s) => Math.hypot(player.x() - s.x, player.z() - s.z);
   const label = (s) => s.name || `the slot at (${s.x.toFixed(1)}, ${s.z.toFixed(1)})`;
@@ -265,6 +295,9 @@ module.exports = function createRunner(tracer, onEnd) {
     // nearest slot not done yet
     next() {
       if (!run.todo.length) return wrapUp();
+      // never walk up to a slot with the aspect of the void (or a rod/bow) in hand: a right click there tries to warp.
+      // switched before a slot is picked, so the tick spent switching doesn't skip one
+      if (!holdHarmless()) return;
       stats.note(`${run.placed.length + run.already.length}/${CRYSTALS.length} placed`);
       const p = player.pos();
       run.todo.sort((a, b) => flatDist(p, run.slots[a]) - flatDist(p, run.slots[b]));
@@ -291,7 +324,7 @@ module.exports = function createRunner(tracer, onEnd) {
       if (run.stepTicks === 1) {
         // the stands float over a pit in the slot: stand where a player does, a few blocks in toward the middle
         run.spot = standSpot(s, run.reapproached ? STAND_IN_CLOSER : STAND_IN);
-        const started = walk(run.spot, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: { x: s.x, y: s.y, z: s.z } });
+        const started = walk(run.spot, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: wallPoint(s) });
         tracer.log("WALK", `to ${label(s)}: standing spot ${fmt(run.spot)} from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return skip("no path to it");
         return;
@@ -337,16 +370,7 @@ module.exports = function createRunner(tracer, onEnd) {
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
-      // an empty (or harmless) hand: the aspect of the void tried to warp on the user's own clicks
-      if (run.handSlot === undefined) {
-        run.handSlot = harmlessSlot();
-        if (run.handSlot < 0) return finish(false, "no empty or harmless hotbar slot to click with (free one up)");
-      }
-      if (player.heldItemSlot() !== run.handSlot) {
-        if (++run.swapTicks > 20) return finish(false, `couldn't switch to hotbar slot ${run.handSlot + 1}`);
-        player.setHeldItemSlot(run.handSlot);
-        return;
-      }
+      if (!holdHarmless()) return;
       if (!run.aimedAt) {
         run.target = nearestBarrier(s);
         if (!run.target) {
@@ -455,6 +479,7 @@ module.exports = function createRunner(tracer, onEnd) {
     },
 
     // for the waypoints: the slots this run found and which are done
+    target: () => (run && run.step === "click" && run.target ? run.target : null),
     slots: () => (run ? Object.values(run.slots).map((s) => ({ ...s, done: !!s.name && (run.placed.includes(s.name) || run.already.includes(s.name)), current: s.key === run.current })) : []),
   };
 };

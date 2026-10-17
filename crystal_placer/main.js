@@ -106,12 +106,17 @@ on("tick", () => {
 
 on("render2d", () => runner.draw());
 
+// each slot gets a thin outline where its labels float (nothing to click there); the barrier block the run is about
+// to click gets the fill
 on("render3d", () => {
   const list = runner.running() ? runner.slots() : seen;
   for (const s of list) {
-    const x = Math.floor(s.x), y = Math.floor(s.y), z = Math.floor(s.z);
     const color = s.done ? DONE_COLOR : COLORS[s.name] || UNKNOWN_COLOR;
-    esp.blockOutline(x, y, z, argb(0xFF, color));
-    if (s.current) esp.blockFill(x, y, z, argb(0x60, color));
+    esp.blockOutline(Math.floor(s.x), Math.floor(s.y), Math.floor(s.z), argb(0x80, color));
+  }
+  const t = runner.target();
+  if (t) {
+    esp.blockFill(t.x, t.y, t.z, argb(0x60, 0xFFFFFF));
+    esp.blockOutline(t.x, t.y, t.z, argb(0xFF, 0xFFFFFF));
   }
 });

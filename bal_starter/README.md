@@ -1,0 +1,51 @@
+# Bal module (Nucleus run)
+
+Magma Fields: get onto Bal's barrier cage, wait for him to spawn, shoot him with a bow until he dies, then
+claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `main.js` | Cage anchor, Bal tracking, modules and the run (travel → wait → fight → claim) |
+| `travel.js` | Shared nuc run travel (identical copy in every module) |
+
+## Modules
+
+- **Bal Waypoints**: finds the cage. Button **Mark Spot** logs where you stand and look relative to the cage
+  anchor (used to measure the stand and claim spots).
+- **Bal Starter**: the run. Settings: **Weapon Slot** (hotbar slot of your bow; if it holds no bow the first
+  bow in the hotbar is used) and **Shot Delay** (ms between right clicks).
+
+## Geometry (verified in game 2026-10-17)
+
+- Polinex's Bal detection drifts and tracks a barrier in the cage, **not Bal**. The run anchors on the
+  barrier cage itself: a solid barrier box 11 x 11 x 13 (e.g. x687-697 y41-53 z668-678, anchor 692 41 673).
+- Stand: cage roof, +z edge row, anchor + `(random -5..5, 13, 5)`, block centre. Reached by shared travel.
+- Bal's spawn block = anchor + `(2, 0, 16)` (same in both lobbies measured).
+- Claim: left click the roof block 2 back (-z) and up to 2 toward the centre x from the stand block.
+
+## Bal's lifecycle (from logs)
+
+- One persistent `magma_cube` per lobby, tagged `[Lv263] Bal ???❤` (the tag only loads close up; small magma
+  cubes near him are Yogs). Vanilla hp = size²: 0.1 while dormant on his spawn block.
+- "The ground starts to shake and the lava bubbles..." → he grows to 676-784 hp and keeps full hp all fight.
+- On death he walks back to his spawn block and shrinks (676 → 576 → ... → 0.1). There is no death message to
+  rely on, and the kill chat only shows to whoever lands the kill.
+
+## The run
+
+1. **travel**: shared `travel.js` onto the roof stand spot. From the nucleus `nav.walkTo` can't path into Magma
+   Fields, so the bridge hops onto scanned standable blocks until the planner takes over.
+2. **wait**: lock onto Bal (remembered cube id → cube under the "Bal" tag → magma cube on the spawn block or
+   one with 400+ max hp within 40 of it). He's up once his hp is above 1 and he's either off his spawn block
+   (already fighting) or his hp hasn't changed for 2 s (done growing).
+3. **fight**: bow held, aim and right click every Shot Delay. Ends when his hp drops to a whole size² below
+   the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
+   A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
+4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done).
+
+## Untested in game
+
+- The full travel from the nucleus to the roof.
+- The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).

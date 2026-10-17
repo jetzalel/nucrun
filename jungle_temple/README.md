@@ -1,7 +1,7 @@
 # Jungle module (Nucleus run)
 
 Crystal Hollows Jungle Temple, fully automated: hand the Jungle Key to the door guardian,
-etherwarp to the skip start, armadillo clip through the temple wall, claim the Jade crystal.
+etherwarp to the skip start, armadillo clip through the temple wall, claim the Amethyst crystal.
 First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦ CRYSTAL FOUND".
 
 ## Files
@@ -10,6 +10,9 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 |---|---|
 | `main.js` | Temple waypoints (from Mado's Nucleus Utilities), module toggles, event hooks |
 | `run.js` | **Jungle Temple Run**: guardian → key → etherwarp green → orange → hands off to the skip |
+| `skip.js` | Armadillo wall clip and the crystal claim |
+| `trace.js` | `[JTS]` debug trace in `latest.log` (also the manual-run recorder) |
+| `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
@@ -63,7 +66,7 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 ## The run (run.js)
 
 Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use).
-Guardian often isn't loaded (entity render limit) — it paths toward the origin until it appears.
+Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
 Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
 Etherwarp: `etherwarp.pathfindTo(block)` every tick until it returns true (~0.6 s per hop), then `skip.start()`.

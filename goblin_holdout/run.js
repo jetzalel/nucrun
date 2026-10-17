@@ -1,4 +1,5 @@
 // king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal -> aim -> claim
+const createTravel = require("./travel");
 const KING_NAME = /king yolkar/i;
 const KING_SEARCH = 96;
 const SAME_KING_DIST_SQ = 16;
@@ -8,12 +9,9 @@ const EGG_ID = /^goblin_egg$/i;
 // the hand-in line; the first click usually only gets "You need my foul stench again? Bring me a Goblin Egg"
 const STENCH = /yolkar.*(well done|covering you in my foul stench)/i;
 const KING_REACH = 2.8;
-const TRAVEL_TIMEOUT_MS = 45000;
 const APPROACH_TIMEOUT_MS = 8000;
 const STAND_SEARCH = 2;
 const NEAR_MISS = 6;
-const PLANNER_TRIES = 2;
-const PLANNER_RETRY_MS = 2000;
 // keeps clicking until the stench line; the cap only stops a run that's going nowhere
 const GIVE_CLICKS = 12;
 const GIVE_GAP_MS = [550, 800];
@@ -69,6 +67,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
 
   function finish(ok, reason) {
     if (!run) return;
+    if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
     rotation.generalStopRotation();
@@ -135,13 +134,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
 
   function distToKing() {
     return Math.hypot(player.x() - (run.origin.x + 0.5), player.z() - (run.origin.z + 0.5));
-  }
-
-  function startWalk(why) {
-    const t = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
-    const started = nav.walkTo(t, { arrivalRange: KING_REACH - 0.5, endLook: { x: t.x, y: run.origin.y + 1.5, z: t.z } });
-    tracer.log("TRAVEL", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
-    if (!started) finish(false, `no way to the king (${why}, no walking path either)`);
   }
 
   // a floor block next to him with room to stand, on the side you're coming from; his own block if none is loaded
@@ -224,57 +216,32 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   }
 
   const STEPS = {
-    // same travel as the precursor robot: polinex's full planner every tick, nav bridging while his area is unloaded
+    // shared nuc run travel (travel.js) to a floor block beside him; the landing gets re-picked while his area loads
     travel() {
       if (run.stepTicks % 5 === 1) spotKing();
-      const d = distToKing();
-      if (run.stepTicks === 1) {
-        tracer.log("TRAVEL", `${run.travelMode} toward ${fmt(run.travelTarget)} from ${fmt(player.pos())}, ${d.toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}`);
-        if (run.travelMode !== "planner") startWalk(run.travelMode === "bridge" ? "his area isn't loaded yet" : "no etherwarp item");
+      if (!run.trip) {
+        const o = run.origin;
+        const feet = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };
+        run.trip = createTravel({
+          log: tracer.log,
+          walk: feet,
+          walkRange: KING_REACH - 0.5,
+          landing: () => run.travelTarget,
+          distance: distToKing,
+          // a hop that lands short makes the planner recalculate a whole last hop, so walking in from close counts too
+          arrived: () => player.onGround() && (distToKing() <= KING_REACH
+            || (distToKing() <= NEAR_MISS && Math.abs(player.y() - o.y) < 2 && world.canWalkBetween(player.pos(), feet))),
+        });
+        run.trip.begin();
       }
-      if (run.travelMode === "bridge" && run.stepTicks % 10 === 1 && Date.now() >= run.plannerRetryAt) {
-        const t = pickTravelTarget(run.origin);
-        if (!t.unloaded) {
-          releaseControls();
-          run.travelTarget = t;
-          run.travelMode = "planner";
-          tracer.log("TRAVEL", `his area loaded ${d.toFixed(1)} blocks out, switching to the planner for ${fmt(t)} ${world.blockAt(t.x, t.y, t.z)}`);
-        }
-      }
-      if (run.travelMode === "planner") {
-        const t = run.travelTarget;
-        const arrived = etherwarp.pathfindTo(t.x, t.y, t.z);
-        if (arrived || (d <= KING_REACH && player.onGround())) {
-          etherwarp.stop();
-          tracer.log("TRAVEL", `planner arrived at ${fmt(player.pos())} (pathfindTo=${arrived}) ${distToKing().toFixed(1)} blocks from the king after ${(elapsed() / 1000).toFixed(2)}s`);
-          return enter("approach");
-        }
-        if (d <= NEAR_MISS && player.onGround() && Math.abs(player.y() - run.origin.y) < 2 && world.canWalkBetween(player.pos(), { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 })) {
-          etherwarp.stop();
-          tracer.log("TRAVEL", `landed ${d.toFixed(1)} blocks out at ${fmt(player.pos())}, walking in instead of another hop`);
-          return enter("approach");
-        }
-        const failed = etherwarp.failed(), pathfindFailed = etherwarp.pathfindFailed();
-        if (failed || pathfindFailed) {
-          run.plannerFails++;
-          // read before stop(), which clears both flags
-          etherwarp.stop();
-          tracer.log("WARN", `planner gave up at ${fmt(player.pos())} (failed=${failed}, pathfindFailed=${pathfindFailed}), fail #${run.plannerFails}`);
-          run.travelMode = run.plannerFails >= PLANNER_TRIES ? "walk" : "bridge";
-          run.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;
-          return startWalk("planner failed");
-        }
-      } else {
-        if (d <= KING_REACH && player.onGround()) {
-          nav.stop();
-          player.resetWASD();
-          tracer.log("TRAVEL", `walked to ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
-          return enter("approach");
-        }
-        if (nav.failed()) return finish(false, `walk to the king failed ${d.toFixed(1)} blocks away`);
-        if (nav.finished()) return enter("approach");
-      }
-      if (elapsed() > TRAVEL_TIMEOUT_MS) finish(false, `never got to the king (${d.toFixed(1)} blocks away)`);
+      if (run.stepTicks % 20 === 0 && (run.travelTarget.unloaded || run.travelTarget.fallback)) run.travelTarget = pickTravelTarget(run.origin);
+      const res = run.trip.tick();
+      if (res === "moving") return;
+      run.trip.stop();
+      run.trip = null;
+      if (res !== "arrived") return finish(false, `couldn't get to the king: ${res}`);
+      tracer.log("TRAVEL", `${distToKing().toFixed(1)} blocks from the king at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
+      enter("approach");
     },
 
     approach() {
@@ -508,11 +475,10 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       if (egg.anywhere === 0) return finishEarly("no Goblin Egg in your inventory");
       if (egg.hotbar < 0) tracer.log("WARN", "egg isn't in the hotbar, clicking the king without holding it");
       const travelTarget = pickTravelTarget(origin);
-      const travelMode = player.etherwarpSlot() < 0 ? "walk" : travelTarget.unloaded ? "bridge" : "planner";
-      tracer.log("SETUP", `travel ${travelMode} to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
+      tracer.log("SETUP", `travel to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
         + `${travelTarget.unloaded ? " (his area isn't loaded yet)" : travelTarget.fallback ? " (no free block beside him, using his own)" : ""}`);
       run = {
-        step: null, origin, king, travelTarget, travelMode, approachWalk: false, plannerFails: 0, plannerRetryAt: 0, eggSlot: egg.hotbar,
+        step: null, origin, king, travelTarget, trip: null, approachWalk: false, eggSlot: egg.hotbar,
         clicks: 0, clickedAt: 0, firstClickAt: 0, nextClickAt: 0, aimedAt: 0, walkAt: 0,
         claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         claimYaw: 0, claimPitch: 0,

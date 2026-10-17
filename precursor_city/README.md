@@ -11,6 +11,7 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `main.js` | Logs Professor Robot's spot, measures the crystal slab from it, modules, event hooks, waypoints |
 | `run.js` | **Precursor Run**: robot → apparatus → crystal slab → look → claim |
 | `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
+| `travel.js` | Shared nuc run travel (identical copy in every module) |
 
 Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
 
@@ -35,12 +36,11 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 
 ## The run
 
-1. **travel**: `etherwarp.pathfindTo` to a free floor block beside him, called every tick. That's Polinex's
-   full planner (walk + etherwarp + Instant Transmission). From the nucleus his area isn't loaded (`void_air`)
-   and the planner answers "no route to the waypoint", so `nav.walkTo` bridges until it loads (nav does IT
-   hops on its own), then the planner takes over. A planner landing within 6 blocks on his level with a
-   straight walk counts as arrived, instead of letting it recalculate a last hop around hard stone.
-   Planner fails twice, or no etherwarp item: `nav.walkTo` the whole way. 45 s timeout.
+1. **travel**: shared `travel.js` to a free floor block beside him. From the nucleus his area isn't loaded
+   (`void_air`), so nav hops onto scanned standable blocks until it loads, then Polinex's full planner
+   (`etherwarp.pathfindTo`: walk + etherwarp + Instant Transmission) takes over. The landing is re-picked every
+   second while the area loads. A landing within 6 blocks on his level with a straight walk counts as arrived,
+   instead of letting the planner recalculate a last hop around hard stone.
 2. **approach**: walks the last bit if the planner landed more than 2.8 blocks out, and waits for his entity
    (entities only load nearby).
 3. **give**: face him and right click, or `entity.interact` if the crosshair misses. Confirmed by

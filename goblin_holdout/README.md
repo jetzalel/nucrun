@@ -11,11 +11,21 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 | `run.js` | **Goblin Holdout Run**: travel → approach → give → findDen → toDen → toSpot → look → claim |
 | `trace.js` | `[GBH]` debug trace in `latest.log` and the chat buffer the run reads |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 
 ## Modules (QOL category)
 
 - **Goblin Holdout Waypoints**: logs the king and the throne. Buttons: Find Throne Again, Reset.
 - **Goblin Holdout Run**: needs a plain **Goblin Egg** (coloured eggs are skipped so they aren't wasted).
+
+## Finding the king and the den
+
+Polinex's structure scanner points are fixed relative to their structures (feature list: "Goblin Queen/King"; the
+queen is the den). King Yolkar's feet = king point + offset, the throne anchor and its rotation = queen point +
+offset; both are measured the first time each loads (`[GBH] ANCHOR ...`) and saved for good (`kingStructureOffset`,
+`denStructureOffset`). Later lobbies place both from the scanner alone; the real king and the block scan replace the
+estimates when they load. Before the king's first measurement, starting the run with no king logged travels
+(`locate.js`) to the scanner's king until he loads.
 
 ## How the crystal is found
 

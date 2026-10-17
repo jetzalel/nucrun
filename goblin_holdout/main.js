@@ -2,6 +2,7 @@
 // cauldron braziers under it (the crystal itself doesn't always render), and the run hands over the egg and claims the Amber crystal
 const createTracer = require("./trace");
 const createRunner = require("./run");
+const { createAnchor } = require("./locate");
 
 const KING_NAME = /king yolkar/i;
 const SCAN_RADIUS = 128;
@@ -33,6 +34,14 @@ const MARKER_COLOR = 0xFFFFFF;
 const AIM_COLOR = 0xFF8000;
 
 const SAVED_KING_KEY = "king";
+// polinex's structure scanner points are fixed relative to their structures: king yolkar's feet and the den's throne
+// anchor (plus its rotation) are each that point plus an offset measured the first time they load, then saved for
+// every lobby. feature list names them "Goblin Queen/King"; the queen is the den
+const KING_STRUCTURE = /yolkar|goblin king|^king\b/i;
+const QUEEN_STRUCTURE = /queen/i;
+const slog = (kind, msg) => script.log(`[GBH] ${kind} ${msg}`);
+const kingAnchor = createAnchor({ log: slog, match: KING_STRUCTURE, what: "King Yolkar", key: "kingStructureOffset" });
+const denAnchor = createAnchor({ log: slog, match: QUEEN_STRUCTURE, what: "the den's throne", key: "denStructureOffset" });
 
 module.export(module.create({
   name: "Goblin Holdout Waypoints",
@@ -160,7 +169,8 @@ function findKingFeet() {
 
 function placeFromKing(found) {
   const f = found.feet;
-  setKing({ x: Math.floor(f.x), y: Math.floor(f.y + 0.01), z: Math.floor(f.z) });
+  setKing({ x: Math.floor(f.x), y: Math.floor(f.y + 0.01), z: Math.floor(f.z), from: "king" });
+  kingAnchor.learn(king);
   say(`King Yolkar logged at (${king.x}, ${king.y}, ${king.z})`);
   script.log(`[GBH] king feet ${f.id}:"${util.stripColor(f.name || "")}" (${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)}), `
     + `nameplate ${found.tag.id} y ${found.tag.y.toFixed(2)}, ${found.named} name matches`);
@@ -186,14 +196,34 @@ on("tick", () => {
 
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
-  if (!king) {
+  // a scanner estimate is replaced as soon as the real thing loads; a logged or restored one is final
+  if (!king || king.from === "structure") {
     const found = findKingFeet();
     if (found) placeFromKing(found);
+    else if (!king) {
+      const e = kingAnchor.estimate();
+      if (e) {
+        setKing({ x: e.x, y: e.y, z: e.z, from: "structure" });
+        say(`King Yolkar placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset: (${e.x}, ${e.y}, ${e.z})`);
+      }
+    }
   }
-  if (den) return;
+  if (den && den.from !== "structure") return;
   ensureScanner();
-  den = locateDen();
-  if (!den) return;
+  const scanned = locateDen();
+  if (!scanned) {
+    if (den) return;
+    const e = denAnchor.estimate();
+    const t = e && TRANSFORMS[e.extra];
+    if (!t) return;
+    den = buildDen({ x: e.x, y: e.y, z: e.z }, t);
+    den.from = "structure";
+    say(`amber crystal placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset (${den.transform}), claim spot (${den.claim.x.toFixed(2)}, ${den.claim.y}, ${den.claim.z.toFixed(2)})`);
+    return;
+  }
+  den = scanned;
+  den.from = "scan";
+  denAnchor.learn(den.anchor, TRANSFORMS.indexOf(den.t));
   const { seat, aim } = den;
   const c = den.claim;
   say(`amber crystal found: seat at (${seat.x}, ${seat.y}, ${seat.z}), claim spot (${c.x.toFixed(2)}, ${c.y}, ${c.z.toFixed(2)}) look ${c.yaw.toFixed(1)}/${c.pitch} (${den.transform}), ${scanner.count()} cauldron(s) scanned`);

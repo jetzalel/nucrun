@@ -12,6 +12,7 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `run.js` | **Precursor Run**: robot → apparatus → crystal slab → look → claim |
 | `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 
 Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
 
@@ -22,6 +23,14 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
   The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory
   (it's held for the click only when it's in the hotbar).
+
+## Finding the robot
+
+Polinex's structure scanner point for the city ("Precursor City") is fixed relative to it, so the robot's spot =
+scanner point + an offset, measured the first time he loads (`[PCR] ANCHOR ...`) and saved for good
+(`script.set("structureOffset")`). Every later lobby places him from the scanner alone; the real robot replaces
+the estimate when he loads. Before the first measurement, starting the run with no robot logged travels
+(`locate.js`) to the scanner's city until he loads.
 
 ## Geometry
 

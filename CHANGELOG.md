@@ -1,5 +1,32 @@
 # Changelog
 
+## 2026-10-17: structure scanner anchors (PR #5)
+
+### Added
+- `locate.js`, shared by Jungle, Precursor, Goblin and Divan (identical copies; edit all together).
+  `createAnchor` turns Polinex's structure scanner point into a module's anchor with a fixed offset, measured the
+  first time the module's own finder logs it and saved for good. `createLocate` travels (`travel.js`) to the
+  scanner's structure when a run starts with nothing logged and no offset yet.
+
+### Changed
+- Jungle, Precursor, Goblin: the guardian origin, Professor Robot and King Yolkar (plus Goblin's den and its rotation)
+  are placed from the structure scanner as soon as the offset is known, so no lobby needs you to go near them first.
+  The real npc / block scan still replaces the estimate when it loads.
+- Runs that used to stop with "not logged yet" now travel to the scanner's structure instead (first lobby only).
+  They check the key / apparatus / egg before leaving.
+- Divan: the scanner offset is learned from a verified Keeper centre instead of only the hard-coded `(4, -5, 4)`
+  (still the default). A Keeper centre that matches the scanner estimate now marks it verified (it used to return
+  early and keep re-checking every second).
+- Bal untouched (its point drifts; temporary workaround stays until Polinex's fix).
+
+### Not done
+- Wishing Compass solver: impossible as a script, particles never reach scripts (see `AGENTS.md`).
+
+### Not yet tested in game
+- The scanner's exact names for Jungle Temple, Precursor City and the goblin king / queen (regexes guessed from
+  Polinex's feature list; `locate.js` logs every name it sees when nothing matches).
+- The first-lobby offset measurement and the scanner-only placement in a second lobby, for all four modules.
+
 ## 2026-10-17: shared travel, Divan fixes, Bal module (PR #4)
 
 ### Added

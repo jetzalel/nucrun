@@ -13,6 +13,7 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `skip.js` | Armadillo wall clip and the crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log` (also the manual-run recorder) |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
@@ -24,11 +25,21 @@ They're crude (no walls, instant clips); in-game logs are the real test.
 ## Modules (QOL category)
 
 - **Jungle Temple Waypoints** — main module; must be on, its toggle gates every hook in the script.
-  Auto-places once both Kalhuiki Door Guardians are loaded. Buttons: Place At My Feet, Reset, Show Anchor.
+  Auto-places once both Kalhuiki Door Guardians are loaded, or straight from Polinex's structure scanner
+  ("Jungle Temple") once the offset has been measured (see Finding the temple). Buttons: Place At My Feet, Reset, Show Anchor.
   TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
 - **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away).
 - **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).
+
+## Finding the temple
+
+Polinex's structure scanner point for the temple is fixed relative to the temple, so the origin = scanner point +
+an offset. The offset is measured the first time the guardians load (`[JTS] ANCHOR ...` in `latest.log`) and saved
+for good (`script.set("structureOffset")`); every later lobby places the waypoints from the scanner alone, and the
+guardians replace that estimate when they load. Before the first measurement, starting the run with no waypoints
+travels (`locate.js`) to the scanner's temple until the guardians load. Place At My Feet and restored origins are
+never replaced.
 
 ## Geometry
 

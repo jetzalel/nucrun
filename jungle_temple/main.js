@@ -3,6 +3,7 @@
 const createTracer = require("./trace");
 const createSkip = require("./skip");
 const createRunner = require("./run");
+const { createAnchor } = require("./locate");
 
 const OFFSETS = [
   [3, 8, 63],
@@ -16,6 +17,10 @@ const SCAN_RADIUS = 128;
 // guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
 const SAME_GUARDIAN_DIST_SQ = 16;
 const RECORD_LIMIT_MS = 90_000;
+// polinex's structure scanner point for the temple is fixed relative to it, so the guardian origin is that point plus
+// an offset measured the first time the guardians load (then saved for every lobby)
+const STRUCTURE = /jungle temple/i;
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[JTS] ${kind} ${msg}`), match: STRUCTURE, what: "the Door Guardian origin", key: "structureOffset" });
 
 const showAnchor = BooleanSetting("Show Anchor", "Outline the guardian feet block the waypoints are measured from", false);
 
@@ -25,7 +30,7 @@ module.export(module.create({
   category: "QOL",
   settings: [
     showAnchor,
-    ButtonSetting("Place At My Feet", "Manual mode: use your feet as the origin instead of the guardian", () => placeFrom(player.blockPos(), "your feet")),
+    ButtonSetting("Place At My Feet", "Manual mode: use your feet as the origin instead of the guardian", () => placeFrom(player.blockPos(), "your feet", "manual")),
     ButtonSetting("Reset", "Clear the waypoints and look for the guardians again", () => setOrigin(null)),
   ],
 }));
@@ -100,8 +105,9 @@ function setOrigin(value) {
   else script.remove(SAVED_ORIGIN_KEY);
 }
 
-function placeFrom(feet, source) {
-  setOrigin({ x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z) });
+// from: "guardian" (measured, final), "structure" (scanner + saved offset, replaced once the guardians load) or "manual"
+function placeFrom(feet, source, from) {
+  setOrigin({ x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z), from });
   script.chat(`§bJungle Temple: §fwaypoints placed from ${source} (${origin.x}, ${origin.y}, ${origin.z})`);
 }
 
@@ -151,10 +157,20 @@ on("tick", () => {
     script.chat("§bJungle Skip: §frecording stopped after 90s, saved to latest.log");
   }
 
-  if (origin || tickCount++ % 20 !== 0) return;
+  // only a scanner estimate (or nothing) is worth replacing; the guardians, your feet or a restored origin are final
+  if ((origin && origin.from !== "structure") || tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   const feet = findGuardianFeet();
-  if (feet) placeFrom(feet, "the Door Guardian");
+  if (feet) {
+    const f = { x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z) };
+    if (!origin || origin.x !== f.x || origin.y !== f.y || origin.z !== f.z) placeFrom(f, "the Door Guardian", "guardian");
+    else setOrigin({ ...origin, from: "guardian" });
+    anchor.learn(origin);
+    return;
+  }
+  if (origin) return;
+  const e = anchor.estimate();
+  if (e) placeFrom(e, `the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset`, "structure");
 });
 
 on("render3d", () => {

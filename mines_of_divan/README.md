@@ -12,6 +12,7 @@ Keeper, claim the Jade crystal. The run ends at the crystal (the governor will o
 | `run.js` | **Mines of Divan Run**: travel → detector → hunt → keepers → claim |
 | `solver.js` | Keeper offsets, the 42 treasure spots, the detector maths |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
+| `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `trace.js` | `[MOD]` debug trace in `latest.log`, the chat buffer and the latest detector reading |
 
 Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.js <script dir> [noDetector|haveTwo] [seed]`.
@@ -42,7 +43,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 
 1. **travel**: shared `travel.js` (nav hops while far or unloaded, then the etherwarp planner) to a full block
    near the middle (keeper floors, centre, treasure floor, rotated per planner miss). Done once the sidebar says
-   Mines of Divan. The centre falls back to `skyblock.chStructures()` "Mines of Divan" + `(4, -5, 4)` until a Keeper loads.
+   Mines of Divan. The centre falls back to `skyblock.chStructures()` "Mines of Divan" + the saved offset (`(4, -5, 4)` until one is
+   saved) until a Keeper loads. A verified Keeper centre re-measures that offset (`[MOD] ANCHOR ...`) and saves it.
 2. **decide** (after every step): crystal done → finish; all four in → claim; carrying an owed item →
    nearest owed Keeper; no detector → Keeper of Lapis; else hunt.
 3. **hunt**: hold the detector, stand still 3 ticks, take a reading that arrived 250 ms after stopping,

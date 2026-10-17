@@ -29,6 +29,8 @@ is a plan, not code yet. Each module currently ends at its crystal; the governor
 - `trace.js`: per-tick trace and event log written to `latest.log` with the module's tag. Logs are how every
   module was tuned: run it in game, grep the tag, read what happened tick by tick.
 - `travel.js`: **shared travel, identical in every module** (see below).
+- `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
+  Precursor, Goblin, Divan; see below). It `require`s `./travel`.
 - `solver.js` (Divan only): treasure spots and metal detector maths.
 
 `require("./x")` works inside a folder script. There is no `Java`, `Packages` or `Polyglot` in the sandbox.
@@ -52,6 +54,32 @@ toward it (a fan of columns plus rings around the goal, priced together with `na
 loaded and within range, Polinex's full planner (`etherwarp.pathfindTo`: walk + etherwarp + Instant Transmission)
 takes over. Long whole-way routes are only checked off-thread (`nav.findPathAsync`, `etherwarp.findPathAsync`).
 
+## Structure scanner anchors (`locate.js`)
+
+`skyblock.chStructures()` (Polinex's Structure Scanner, exposed to scripts) reports Crystal Hollows structures by
+name from anywhere in the lobby once their chunks have loaded. Its points are **fixed relative to each structure**
+(every structure except Bal, whose point drifts; leave Bal's cage workaround alone, Polinex fixes it next patch).
+So each module's anchor is the scanner's point plus a fixed offset:
+
+```js
+const anchor = createAnchor({ log, match: /jungle temple/i, what: "the Door Guardian origin", key: "structureOffset" });
+anchor.estimate(); // scanner point + saved offset (+ saved `extra`), or null before the first measurement
+anchor.learn(a);   // the module's own finder logged its anchor: measure / re-check the offset, save it for good
+const l = createLocate({ log, match, what, ready, noEtherwarp? }); // no offset yet: travel to the structure
+l.begin();         // false if the scanner has nothing matching (logs every name it does have)
+const res = l.tick(); // "moving" | "ready" | a failure reason string
+```
+
+How each module uses it: its finder (npc, keepers, block scan) stays the source of truth. A scanner estimate is
+marked `from: "structure"` and replaced as soon as the finder logs the real thing, which also calls `learn()`.
+Offsets live in the script store (`structureOffset`; Goblin: `kingStructureOffset`, `denStructureOffset` with the
+throne rotation in `extra`) and are never cleared by a lobby change. A run started with nothing logged and no offset
+yet uses `createLocate` to travel to the structure until the finder logs it, then restarts its own `start()`.
+
+Scanner names matched (from Polinex's feature list; the exact strings are unverified in game except Divan and
+Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/queen/i`, `/^mines of divan$/i`.
+`locate.js` logs every name the scanner reports when it finds no match; fix the regex from that line.
+
 ## Rules the modules follow (from the user, keep them)
 
 - Prefer Polinex's pathfinder and etherwarp planner over hand-rolled movement.
@@ -74,6 +102,9 @@ takes over. Long whole-way routes are only checked off-thread (`nav.findPathAsyn
 - `nav.walkTo` on a long route it can't find freezes the game ~1.5 s per try; `etherwarp.scan` froze it ~7 s.
   Never run either on the client thread for long routes.
 - `chatReceive` runs on the network thread: only record there, act from the tick.
+- Particles never reach scripts: `CLIENTBOUND_LEVEL_PARTICLES` is hard-dropped and there is no particle event or
+  API, so anything read from particles (the Wishing Compass trail) can't be done as a script.
+- `skyblock.chStructures()` must be called on the client thread (tick, timers), never from a packet or chat hook.
 - Polinex's own `[Polinex] » ...` chat lines are client-side and never reach `chatReceive`. Its `[Ether]` planner
   lines do land in `latest.log` ("routed to ... N warps", "route failed, replanning").
 

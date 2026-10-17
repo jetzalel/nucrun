@@ -14,7 +14,7 @@ const STRUCTURE_NAME = "Mines of Divan";
 const STRUCTURE_TO_CENTER = { x: 4, y: -5, z: 4 };
 // re-measured whenever the keepers give the centre and saved, so a lobby that disagrees corrects it for good;
 // the measured (4, -5, 4) above stands in until then
-const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset" });
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset", fallback: STRUCTURE_TO_CENTER });
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const KEEPER_COLOR = { diamond: 0x55FFFF, lapis: 0x5555FF, emerald: 0x55FF55, gold: 0xFFAA00 };
 const CENTER_COLOR = 0xFFFFFF;
@@ -32,7 +32,7 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => center, () => runModule.toggle(false));
+const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false));
 
 const runModule = module.create({
   name: "Mines of Divan Run",
@@ -44,10 +44,13 @@ const runModule = module.create({
 
 // TEMPORARY, same as the other crystal scripts: the mines centre survives a script reload in the same lobby
 const CENTER_KEY = "center";
+// the reload may have happened after a lobby change this script never saw, so a restored centre is unverified (score
+// -1) until this lobby's structure scanner or keepers confirm it
 let center = loadJson(CENTER_KEY);
+if (center) center = { ...center, score: -1, from: "restored" };
 let tickCount = 0;
 
-if (center) say(`mines restored from before the reload (${center.x}, ${center.y}, ${center.z})`);
+if (center) say(`mines restored from before the reload (${center.x}, ${center.y}, ${center.z}), checking it against this lobby`);
 
 function loadJson(key) {
   try {
@@ -100,6 +103,21 @@ function lookForMines() {
     + (found.score < TRUSTED_SCORE ? " §e(not verified yet, will re-check as the area loads)" : ""));
 }
 
+// structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and
+// whenever a run asks for it, so a run started right after a reload never sees another lobby's spot)
+let lastCheck = 0;
+function checkLobby() {
+  if (Date.now() - lastCheck < 250 || skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  lastCheck = Date.now();
+  if (center) {
+    const st = anchor.stale(center);
+    if (st) {
+      script.log(`[MOD] ANCHOR held centre (${center.x}, ${center.y}, ${center.z}, ${center.from}) is from another lobby: ${st.why}`);
+      setCenter(null);
+    }
+  }
+}
+
 on("worldLoad", () => {
   setCenter(null);
   if (runner.running()) runner.abort("world changed");
@@ -119,6 +137,7 @@ on("tick", () => {
 
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  checkLobby();
   if (!center || (center.score || 0) < TRUSTED_SCORE) lookForMines();
   if (!center) lookForStructure();
 });

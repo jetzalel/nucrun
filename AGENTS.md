@@ -70,6 +70,12 @@ l.begin();         // false if the scanner has nothing matching (logs every name
 const res = l.tick(); // "moving" | "ready" | a failure reason string
 ```
 
+**Structures move between lobbies; only the offsets are fixed.** Nothing per-lobby can be trusted from the script
+store or from before a lobby change: every module runs `checkLobby()` once a second and whenever its run asks for its
+anchor, and `anchor.stale(held)` compares whatever it holds with this lobby's scanner estimate (3 blocks flat / 6 up;
+120 blocks before any offset is measured). A mismatch replaces it with the estimate (or clears it). Origins restored
+after a script reload are marked `from: "restored"`: a guess the scanner or the npc replaces, never final.
+
 How each module uses it: its finder (npc, keepers, block scan) stays the source of truth. A scanner estimate is
 marked `from: "structure"` and replaced as soon as the finder logs the real thing, which also calls `learn()`.
 Offsets live in the script store (`structureOffset`; Goblin: `kingStructureOffset`, `denStructureOffset` with the
@@ -104,6 +110,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `chatReceive` runs on the network thread: only record there, act from the tick.
 - Particles never reach scripts: `CLIENTBOUND_LEVEL_PARTICLES` is hard-dropped and there is no particle event or
   API, so anything read from particles (the Wishing Compass trail) can't be done as a script.
+- Hooks (including `worldLoad`) only fire while a script's main module is on, and a script loaded or approved after
+  a warp never saw the warp. So `worldLoad` alone can't clear per-lobby state: check it against the live scanner.
 - `skyblock.chStructures()` must be called on the client thread (tick, timers), never from a packet or chat hook.
 - Polinex's own `[Polinex] » ...` chat lines are client-side and never reach `chatReceive`. Its `[Ether]` planner
   lines do land in `latest.log` ("routed to ... N warps", "route failed, replanning").

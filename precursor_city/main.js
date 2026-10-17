@@ -32,7 +32,7 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => origin, () => crystalSpot(), () => runModule.toggle(false));
+const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalSpot(), () => runModule.toggle(false));
 
 const runModule = module.create({
   name: "Precursor Run",
@@ -45,11 +45,14 @@ const runModule = module.create({
 // TEMPORARY, same as the jungle waypoints: the robot spot survives a script reload in the same lobby
 const SAVED_ORIGIN_KEY = "origin";
 const OFFSET_KEY = "crystalOffset";
+// the reload may have happened after a lobby change this script never saw, so a restored spot is only a guess until
+// this lobby's structure scanner (or the robot) confirms it
 let origin = loadJson(SAVED_ORIGIN_KEY);
+if (origin) origin = { ...origin, from: "restored" };
 let crystalOffset = loadJson(OFFSET_KEY);
 let tickCount = 0;
 
-if (origin) script.chat(`§bPrecursor: §frobot spot restored from before the reload (${origin.x}, ${origin.y}, ${origin.z})`);
+if (origin) script.chat(`§bPrecursor: §frobot spot restored from before the reload (${origin.x}, ${origin.y}, ${origin.z}), checking it against this lobby`);
 
 function loadJson(key) {
   try {
@@ -119,6 +122,23 @@ function placeFromRobot(found) {
   }
 }
 
+// structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and
+// whenever a run asks for it, so a run started right after a reload never sees another lobby's spot)
+let lastCheck = 0;
+function checkLobby() {
+  if (Date.now() - lastCheck < 250 || skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  lastCheck = Date.now();
+  if (origin) {
+    const st = anchor.stale(origin);
+    if (st) {
+      script.log(`[PCR] ANCHOR held robot spot (${origin.x}, ${origin.y}, ${origin.z}, ${origin.from}) is from another lobby: ${st.why}`);
+      setOrigin(st.estimate ? { x: st.estimate.x, y: st.estimate.y, z: st.estimate.z, from: "structure" } : null);
+      script.chat(st.estimate ? `§bPrecursor: §frobot spot was from another lobby, now (${origin.x}, ${origin.y}, ${origin.z}) from the structure scanner`
+        : "§bPrecursor: §erobot spot was from another lobby, cleared until he loads");
+    }
+  }
+}
+
 on("worldLoad", () => {
   setOrigin(null);
   if (runner.running()) runner.abort("world changed");
@@ -135,9 +155,11 @@ on("tick", () => {
   tracer.onTick();
   runner.tick();
 
-  // only a scanner estimate (or nothing) is worth replacing; a logged or restored robot spot is final
-  if ((origin && origin.from !== "structure") || tickCount++ % 20 !== 0) return;
+  if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
+  checkLobby();
+  // only a scanner estimate, a restored spot or nothing is worth replacing; a robot logged this lobby is final
+  if (origin && origin.from !== "structure" && origin.from !== "restored") return;
   const found = findRobotFeet();
   if (found) return placeFromRobot(found);
   if (origin) return;

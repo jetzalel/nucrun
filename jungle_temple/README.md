@@ -28,6 +28,7 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   Auto-places once both Kalhuiki Door Guardians are loaded, or straight from Polinex's structure scanner
   ("Jungle Temple") once the offset has been measured (see Finding the temple). Buttons: Place At My Feet, Reset, Show Anchor.
   TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
+  A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
 - **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away).
 - **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).

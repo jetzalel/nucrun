@@ -1,6 +1,19 @@
 # Changelog
 
-## 2026-10-18: crystal placer fixed from its first in-game run (PR #10)
+## 2026-10-18: crystal placer clicks the barriers, from a recorded manual placement (PR #10)
+
+### Fixed
+- The placer clicked the slot's floating stands, which ignore clicks: a collected Topaz ("CLICK TO PLACE") took 6
+  clicks with no reply. The recorder showed every manual click lands on a barrier block (y 111-112, ~4-5 blocks in
+  from the slot). It now faces the slot's nearest barrier, checks the crosshair is on it, and right clicks.
+- It clicks with an empty hotbar slot (or a harmless item), switched back at the end; the Aspect of the Void in
+  hand tried to warp on every manual click ("There are blocks in the way!").
+- It walked to the floor under the stands (y 103, down in the pit under the slot) and the walk failed for 4 of 5
+  slots. It now stands where a player does: 6.5 blocks in from the slot toward the middle, around y 109, and goes
+  2 blocks closer if no barrier is in reach.
+- "You have not found this Crystal yet!" counts as not collected (skipped, no second pass).
+
+
 
 ### Fixed
 - The placer found only one slot: it matched slots by the crystal name on their holograms, but that text only

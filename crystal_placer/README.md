@@ -26,23 +26,27 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   they all read as a blank "Armor Stand".
 - **Labels**: up close, a crystal you haven't got reads `<name> Crystal / Find this Crystal in the <area> / and place
   it here!`. Those slots are skipped without clicking.
-- **Order**: nearest slot first, walking to the floor under its stands, within 3 blocks.
-- **Placing**: face the slot's lowest stand and right click it, or `entity.interact` when the crosshair won't land,
-  until `✦ You placed the <name> Crystal!` (any crystal name; the chat line names which slot it was). Up to 3
-  clicks per slot; an `already placed` reply counts as done.
+- **Order**: nearest slot first. It walks to where a player stands for that slot: 6.5 blocks in from it toward the
+  middle, on the floor around y 109 (the stands float over a pit).
+- **Placing** (recorded 2026-10-18 from a manual placement): switch to an empty hotbar slot (or a harmless item; the
+  Aspect of the Void tries to warp on a right click), face the slot's nearest **barrier block** (a box of barriers
+  at y 111-112 reaching ~4.5 blocks out from the slot) and right click it. Clicking the floating stands does
+  nothing. It checks the crosshair is on that slot's barrier before clicking, and goes 2 blocks closer if no barrier
+  is in reach. Up to 3 clicks per slot until `✦ You placed the <name> Crystal!`; `already placed` counts as done,
+  `You have not found this Crystal yet!` skips it. The held slot is switched back at the end.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
 
 ## Crystal Placer Recorder
 
-What to click to place a crystal isn't verified yet: the first in-game run only met an uncollected Sapphire. Turn
-on **Crystal Placer Recorder**, place one crystal by hand, and turn it off. Each right click logs a
-`[NUC] REC` line with the block and entity under your crosshair, where you stood and what you held, and the chat
-that came back. That shows exactly what the run should click.
+Turn on **Crystal Placer Recorder**, click slots by hand, and turn it off. Each right click logs a `[NUC] REC` line
+with the block and entity under your crosshair, where you stood and what you held, and the chat that came back.
+That's how the barrier blocks were found (every manual click hit one) and is the way to check anything new.
 
 ## Not verified in game yet
 
-- What a placeable slot's label says, and whether clicking its lowest stand places the crystal (the recorder will
-  show it).
+- A crystal actually being placed by the run: the recorded clicks were all on uncollected crystals ("You have not
+  found this Crystal yet!", which proves the barrier takes the click), and the one collected Topaz was clicked on
+  its stand, before this fix. A placeable slot's label reads `<name> Crystal / CLICK TO PLACE`.
 - The "already placed" and refusal lines.
 
 ## Retries, status line, summary

@@ -22,7 +22,16 @@ const SLOT_MIN_STANDS = 2;
 const SAME_COLUMN = 0.6;
 const FIND_WAIT_MS = 1500;
 const LABEL_WAIT_MS = 1200;
-const REACH = 3;
+// placing is a right click on the slot's barrier blocks (recorded 01:07: every manual click hit a barrier at y 111-112
+// ~4-5 blocks in from the slot, from where the user stood ~7-8 blocks in from it toward the middle, at y 109). the
+// floating stands themselves don't take clicks ("CLICK TO PLACE" Topaz ignored 6 clicks on them)
+const STAND_IN = 6.5;
+// a second approach when no barrier was in reach from the first spot
+const STAND_IN_CLOSER = 4.5;
+const STAND_ARRIVAL = 1.2;
+const BARRIER_BOX = 6;
+const BARRIER_Y = [108, 115];
+const CLICK_REACH = 4.5;
 const WALK_TIMEOUT_MS = 12000;
 const CLICK_TRIES = 3;
 const CONFIRM_MS = 1500;
@@ -35,7 +44,8 @@ const WALK_RETRIES = 1;
 // "✦ You placed the Sapphire Crystal!" (seen 23:48 in game); the others are guesses at the refusals, only logged
 const PLACED = /you placed the (amber|amethyst|jade|sapphire|topaz) crystal/i;
 const ALREADY = /already placed/i;
-const NOT_FOUND = /haven'?t (found|obtained)|don'?t have|need to find/i;
+// "You have not found this Crystal yet! Place it here when you have found it!" (01:07)
+const NOT_FOUND = /ha(ve|s)n'?t (found|obtained)|have not found this crystal|don'?t have|need to find/i;
 // the slot's own label for a crystal you haven't got yet
 const UNCOLLECTED = /find this crystal/i;
 const BUNDLE = /crystal nucleus loot bundle/i;
@@ -80,6 +90,47 @@ function columnBlocks(s) {
   return out.join(" ");
 }
 
+// where to stand for a slot: on the line from it to the middle, STAND_IN blocks in, on the first open floor near y 109
+function standSpot(s, standIn) {
+  const dx = NUCLEUS.x - s.x, dz = NUCLEUS.z - s.z, d = Math.hypot(dx, dz) || 1;
+  const x = s.x + dx / d * standIn, z = s.z + dz / d * standIn;
+  const bx = Math.floor(x), bz = Math.floor(z);
+  const air = (y) => !world.isSolid({ x: bx, y, z: bz });
+  for (const feet of [109, 110, 108, 111, 107, 112, 106]) {
+    if (world.isSolid({ x: bx, y: feet - 1, z: bz }) && air(feet) && air(feet + 1)) return { x: bx + 0.5, y: feet, z: bz + 0.5 };
+  }
+  return { x: bx + 0.5, y: 109, z: bz + 0.5 };
+}
+
+// the slot's barrier block nearest your eyes, in click reach, or null
+function nearestBarrier(s) {
+  const eye = world.eyePos();
+  let best = null;
+  for (let x = Math.floor(s.x - BARRIER_BOX); x <= Math.floor(s.x + BARRIER_BOX); x++) {
+    for (let z = Math.floor(s.z - BARRIER_BOX); z <= Math.floor(s.z + BARRIER_BOX); z++) {
+      for (let y = BARRIER_Y[0]; y <= BARRIER_Y[1]; y++) {
+        if (world.blockAt(x, y, z) !== "minecraft:barrier") continue;
+        const d = Math.hypot(x + 0.5 - eye.x, y + 0.5 - eye.y, z + 0.5 - eye.z);
+        if (d <= CLICK_REACH && (!best || d < best.d)) best = { x, y, z, d };
+      }
+    }
+  }
+  return best;
+}
+
+const inSlotBox = (b, s) => !!b && Math.abs(b.x + 0.5 - s.x) <= BARRIER_BOX + 0.5 && Math.abs(b.z + 0.5 - s.z) <= BARRIER_BOX + 0.5;
+
+// a hotbar slot whose right click does nothing: empty first, else anything that isn't a teleport, rod or bow
+function harmlessSlot() {
+  for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) return i;
+  const ether = player.etherwarpSlot();
+  for (let i = 0; i < 9; i++) {
+    const it = player.itemInfo(i);
+    if (i !== ether && it && !/ASPECT_OF|VOID|ROD|BOW|WAND|STAFF|SWORD|BLADE/i.test(`${it.id || ""} ${util.stripColor(it.name || "")}`)) return i;
+  }
+  return -1;
+}
+
 // for the button: everything around the nucleus, so the slot matching can be checked against what's really there
 function logEntities(log) {
   const list = entity.near(RING_MAX + NEAR_NUCLEUS + 10).filter((e) => !e.player && flatDist(e, NUCLEUS) <= RING_MAX + 5);
@@ -110,6 +161,8 @@ module.exports = function createRunner(tracer, onEnd) {
 
   function finish(ok, reason) {
     if (!run) return;
+    // back to what was held before the run (it switches to an empty slot to click)
+    if (run.handSlot !== undefined && run.handSlot >= 0 && run.heldBefore >= 0 && player.heldItemSlot() === run.handSlot) player.setHeldItemSlot(run.heldBefore);
     // a failed trip to the nucleus gets another go (runstat.js budget)
     if (!ok && run.step === "travel" && !run.noRetry && stats.canRecover(reason)) {
       stats.recover("travel", "travel", reason);
@@ -221,32 +274,36 @@ module.exports = function createRunner(tracer, onEnd) {
       run.aimedAt = 0;
       run.walk = null;
       run.labelWaitAt = 0;
+      run.missedAims = 0;
+      run.swapTicks = 0;
+      run.reapproached = false;
+      run.target = null;
+      run.spot = null;
       const s = refresh(run.current);
       if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: ${reachOf(s).toFixed(1)} blocks away`);
-      enter(reachOf(s) <= REACH ? "click" : "walkTo");
+      enter(nearestBarrier(s) ? "click" : "walkTo");
     },
 
     walkTo() {
       const s = slot();
       const d = reachOf(s);
       if (run.stepTicks === 1) {
-        // the stands float over the slot: walk to the floor under them, not to the air they're in
-        let floorY = Math.floor(s.y);
-        while (floorY > s.y - 8 && !world.isSolid({ x: Math.floor(s.x), y: floorY, z: Math.floor(s.z) })) floorY--;
-        const target = { x: s.x, y: floorY + 1, z: s.z };
-        const started = walk(target, { arrivalRange: REACH - 0.6, endLook: { x: s.x, y: s.y, z: s.z } });
-        tracer.log("WALK", `to ${label(s)} at ${fmt(target)} (stands from y ${s.y.toFixed(2)}) from ${d.toFixed(1)} blocks, started=${started}`);
+        // the stands float over a pit in the slot: stand where a player does, a few blocks in toward the middle
+        run.spot = standSpot(s, run.reapproached ? STAND_IN_CLOSER : STAND_IN);
+        const started = walk(run.spot, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: { x: s.x, y: s.y, z: s.z } });
+        tracer.log("WALK", `to ${label(s)}: standing spot ${fmt(run.spot)} from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return skip("no path to it");
         return;
       }
-      if (d <= REACH && (walkDone() || run.stepTicks > 3)) {
+      const ds = flatDist(player.pos(), run.spot);
+      if (ds <= STAND_ARRIVAL && player.onGround() && (walkDone() || run.stepTicks > 3)) {
         nav.stop();
         player.resetWASD();
         return enter("click");
       }
-      if (walkFailed()) return skip(`the path there failed ${d.toFixed(1)} blocks away`);
-      if (walkDone() && d > REACH) return skip(`the walk ended ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) return skip(`the path there failed ${ds.toFixed(1)} blocks away`);
+      if (walkDone() && ds > STAND_ARRIVAL) return skip(`the walk ended ${ds.toFixed(1)} blocks from the standing spot`);
       if (elapsed() > WALK_TIMEOUT_MS) skip(`never got there (${d.toFixed(1)} blocks away)`);
     },
 
@@ -280,24 +337,44 @@ module.exports = function createRunner(tracer, onEnd) {
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
-      const e = entity.byId(s.id) || s;
+      // an empty (or harmless) hand: the aspect of the void tried to warp on the user's own clicks
+      if (run.handSlot === undefined) {
+        run.handSlot = harmlessSlot();
+        if (run.handSlot < 0) return finish(false, "no empty or harmless hotbar slot to click with (free one up)");
+      }
+      if (player.heldItemSlot() !== run.handSlot) {
+        if (++run.swapTicks > 20) return finish(false, `couldn't switch to hotbar slot ${run.handSlot + 1}`);
+        player.setHeldItemSlot(run.handSlot);
+        return;
+      }
       if (!run.aimedAt) {
-        const pt = entity.visiblePointOn(s.id) || { x: e.x, y: e.y + 0.5, z: e.z };
-        rotation.generalRotateToVec(pt.x, pt.y, pt.z);
+        run.target = nearestBarrier(s);
+        if (!run.target) {
+          if (run.reapproached) return skip("no barrier block of it in reach");
+          run.reapproached = true;
+          tracer.log("WARN", `no barrier of ${label(s)} within ${CLICK_REACH} blocks from ${fmt(player.pos())}, walking ${STAND_IN_CLOSER} blocks in from it`);
+          return enter("walkTo");
+        }
+        const t = run.target;
+        rotation.generalRotateToVec(t.x + 0.5, t.y + 0.5, t.z + 0.5);
         run.aimedAt = Date.now();
         return;
       }
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
-      const over = entity.mouseOver();
-      const onIt = over && s.ids.includes(over.id);
+      const block = player.mouseOverBlock();
+      const onIt = !!block && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && inSlotBox(block, s);
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      run.aimedAt = 0;
+      if (!onIt) {
+        run.missedAims = (run.missedAims || 0) + 1;
+        tracer.log("WARN", `crosshair not on ${label(s)}'s barrier (${block ? `on ${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "on nothing"}), aimed at ${run.target.x} ${run.target.y} ${run.target.z}`);
+        if (run.missedAims >= CLICK_TRIES) return skip("couldn't get the crosshair onto its barrier");
+        return;
+      }
       run.tries++;
       run.clickedAt = Date.now();
-      run.aimedAt = 0;
-      const block = player.mouseOverBlock();
-      const ok = onIt ? player.rightClick() : entity.interact(s.id);
-      tracer.log("CLICK", `${label(s)} #${run.tries} ${onIt ? "right click" : "entity.interact"} on stand ${s.id} ok=${ok} from ${reachOf(s).toFixed(1)} blocks, `
-        + `crosshair ${over ? `entity ${over.id} ${over.type}` : "no entity"} / ${block ? `block (${block.x}, ${block.y}, ${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "no block"}, label "${s.text || "none"}"`);
+      const ok = player.rightClick();
+      tracer.log("CLICK", `${label(s)} #${run.tries} right click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
     },
 
     pause() {
@@ -359,7 +436,7 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       const d = flatDist(player.pos(), NUCLEUS);
       run = { step: null, stepAt: 0, stepTicks: 0, trip: null, slots: {}, todo: [], current: null, tries: 0, clickedAt: 0, aimedAt: 0, nextAt: 0, walk: null,
-        placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, labelWaitAt: 0, startedAt: Date.now() };
+        placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, labelWaitAt: 0, heldBefore: player.heldItemSlot(), startedAt: Date.now() };
       stats.begin();
       tracer.log("SETUP", `${d.toFixed(1)} blocks from the nucleus at ${fmt(player.pos())}`);
       enter(d <= NEAR_NUCLEUS ? "find" : "travel");

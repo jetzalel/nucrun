@@ -1,0 +1,41 @@
+# Goblin Holdout module (Nucleus run)
+
+Goblin Holdout: give King Yolkar a Goblin Egg until he covers you in his foul stench, travel to the Goblin
+Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne finder matched in 4 lobbies).
+
+## Files
+
+| File | What it does |
+|---|---|
+| `main.js` | Logs King Yolkar, finds the throne by block scan, modules, buttons, event hooks |
+| `run.js` | **Goblin Holdout Run**: travel → approach → give → findDen → toDen → toSpot → look → claim |
+| `trace.js` | `[GBH]` debug trace in `latest.log` and the chat buffer the run reads |
+| `travel.js` | Shared nuc run travel (identical copy in every module) |
+
+## Modules (QOL category)
+
+- **Goblin Holdout Waypoints**: logs the king and the throne. Buttons: Find Throne Again, Reset.
+- **Goblin Holdout Run**: needs a plain **Goblin Egg** (coloured eggs are skipped so they aren't wasted).
+
+## How the crystal is found
+
+The crystal doesn't always render, so the throne is found from the blocks under it instead: fire-topped
+cauldron braziers either side, a cyan terracotta seat between them and clay behind. Only cauldrons are scanned
+(about 42 per lobby, one match); the pattern is tried in 4 rotations, mirrored too.
+
+## The run
+
+1. **travel / approach**: shared `travel.js` to the king.
+2. **give**: right click him with the egg, up to 12 clicks, until `/yolkar.*(well done|covering you in my foul stench)/`.
+   Lines seen: click 1 "Bring me a Goblin Egg of any type!", click 2 "I'm covering you in my foul stench as we
+   speak..." (the real success). With stench already on: "You must hurry! ...before my stench escapes you!".
+3. **toDen / toSpot**: etherwarp planner to the floor under the claim spot, then a straight walk onto it.
+4. **claim**: stand at seat centre + `(-2.8, -2, -0.354)` (rotated with the throne), look `269.8 / -26.8` with a
+   small one-off jitter, jump with the real jump key and left click on the first tick the jump stops rising.
+   Never rotates during the claim. Success: `CRYSTAL FOUND`; `already placed this Crystal` counts as done;
+   `haven't earned this Crystal` = no stench.
+
+## Notes
+
+- Plain clicks from the floor hit a barrier and get no reply; the jump click is what works.
+- Losing the stench (water, timeout) means going back to the king.

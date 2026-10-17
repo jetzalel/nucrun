@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-18: Divan clicks chests under the estimated floor (PR #10)
+
+### Fixed
+- Arriving at y 91 (above the mines) before the sidebar switched to "Mines of Divan" counted as having fallen below
+  the floor: y 91 was marked as outside, which blocked learning the real floor, so the floor stayed at the centre's
+  estimate (68). The first chest (624, 67, 516) was found right, but with feet at 67 the run never clicked it,
+  gave up on it after two waits and went re-solving from bad readings (02:14). "Out of the area" now only counts as
+  falling below at or under the estimated floor, and a fresh detector reading where you stand (it only reads inside
+  the mines) lets a chest below the estimate be clicked.
+
+### Not yet tested in game
+- The run after this fix. The 02:15 run (no bad arrival) found 9 chests in 57 s, one click each.
+
 ## 2026-10-18: Jungle green warp steps out first (PR #10)
 
 ### Changed

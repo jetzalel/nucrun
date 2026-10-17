@@ -182,6 +182,9 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where
   detector readings arrive.
+  The sidebar also reads "outside" for a moment when you arrive above the mines, so being out of the area only means
+  "fell below" at or under the floor estimate. A fresh reading where you stand proves you're inside (a chest one
+  block under the estimate went unclicked before that check).
 - Bal: one persistent magma cube per lobby, hp = size². Dormant 0.1, grows after "The ground starts to shake...",
   full hp all fight, shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
   shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal. Bal's hp tops out at 784

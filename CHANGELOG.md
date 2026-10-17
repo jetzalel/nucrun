@@ -1,5 +1,20 @@
 # Changelog
 
+## 2026-10-17: skip hand-ins already done (PR #6)
+
+### Changed
+- Jungle run: `The door is open, go in!` from the Door Guardian counts as the key being accepted, so a lobby where the
+  key was already handed in carries on to the warps instead of retrying the hand-in.
+- Jungle run: no Jungle Key in the inventory no longer stops the run before it starts; it clicks the guardian once
+  to check whether the door is open, and only stops if it isn't. A key outside the hotbar still asks to move it.
+- Precursor run: `You've already completed the task! Go claim your crystal!` from Professor Robot counts as the
+  apparatus being taken and goes straight to the crystal slab. No apparatus no longer stops the run before it starts
+  (or before the trip to the structure); it clicks the robot once to check, and only stops if he doesn't say it.
+  "Apparatus left the inventory" only counts as a hand-in if the run started with one.
+
+### Not yet tested in game
+- The door-open and already-completed paths end to end (both chat lines are from the game).
+
 ## 2026-10-17: structure scanner anchors (PR #5)
 
 ### Added

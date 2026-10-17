@@ -110,6 +110,11 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 
 ## Game facts the code relies on
 
+- Jungle guardian: `The door is open, go in!` means the key was already handed in this lobby; treat it as accepted.
+  Chat mods can append a stack counter like ` (x3)` to repeated lines, so never anchor chat regexes at the end.
+- Professor Robot: `You've already completed the task! Go claim your crystal!` means the apparatus was already
+  handed in this lobby; treat it as taken. Pattern for both: a run with nothing to hand over clicks the npc once to
+  ask, and only stops if he doesn't say it's done.
 - Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
 - Mines of Divan: dropping below the treasure floor leaves the area. The metal detector goes silent and chests ignore
   clicks. The floor height differs by lobby relative to the estimated centre, so the run learns it from where

@@ -10,6 +10,9 @@ const APPARATUS_MATCH = /precursor[ _]apparatus/i;
 // mado's nucleus utilities only trusts this line for the hand-in; his other lines follow it seconds apart
 const APPARATUS_TAKEN = /professor robot.*not one of the compon/i;
 const PART_TAKEN = /professor robot.*thank(s| you) for bringing/i;
+// apparatus already handed in this lobby: "[NPC] Professor Robot: You've already completed the task! Go claim your
+// crystal!" (chat mods may append "(x3)"); counts as taken, and is the only way through without an apparatus
+const ALREADY_DONE = /professor robot.*(already completed the task|go claim your crystal)/i;
 const ROBOT_REACH = 2.8;
 const APPROACH_TIMEOUT_MS = 8000;
 // the robot's block is taken by his hitbox, so the planner aims for a free floor block within this of him
@@ -276,17 +279,26 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
           run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
+        const done = tracer.chatSince(run.clickedAt, ALREADY_DONE);
+        if (done) {
+          tracer.log("GIVE", `already handed in, skipping the apparatus: "${done.text}"`);
+          run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          return enter("toCrystal");
+        }
         const part = tracer.chatSince(run.clickedAt, PART_TAKEN);
         if (part && !run.partLogged) {
           run.partLogged = true;
           tracer.log("WARN", `robot took a part, not the apparatus: "${part.text}"`);
         }
         if (Date.now() - run.clickedAt < GIVE_CONFIRM_MS) return;
-        if (findApparatus().anywhere === 0) {
+        // only meaningful if we had one to give
+        if (run.hadApparatus && findApparatus().anywhere === 0) {
           tracer.log("GIVE", "apparatus left the inventory with no hand-in line, taking it as given");
           return enter("toCrystal");
         }
       }
+      // no apparatus: one click to see whether it was already handed in, nothing to give after that
+      if (!run.hadApparatus && run.tries >= 1) return finish(false, "no Precursor Apparatus and Professor Robot didn't say the task is already done");
       if (run.tries >= GIVE_TRIES) return finish(false, `Professor Robot never took the apparatus after ${run.tries} tries`);
       if (run.apparatusSlot >= 0 && player.heldItemSlot() !== run.apparatusSlot) {
         player.setHeldItemSlot(run.apparatusSlot);
@@ -414,8 +426,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       const origin = getOrigin();
       const spot = getCrystal();
       if (!origin) {
-        // check what the run will need before a trip across the lobby
-        if (findApparatus().anywhere === 0) return finishEarly("no Precursor Apparatus in your inventory");
         const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "Professor Robot", ready: () => getOrigin() !== null });
         if (!l.begin()) return finishEarly("Professor Robot not logged yet and Polinex's structure scanner hasn't found Precursor City (turn its scanner on, or get him loaded)");
         locating = l;
@@ -428,13 +438,14 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       const stand = standPoint(spot);
       tracer.log("SETUP", `robot=${JSON.stringify(origin)} crystal=${JSON.stringify(spot)} stand=${fmt(stand)} on ${stand.block}@y${stand.blockY} `
         + `apparatusSlot=${app.hotbar} apparatusAnywhere=${app.anywhere} robotEntity=${robot ? `${robot.id}@${fmt(robot)}` : "not in sight"} from ${fmt(player.pos())}`);
-      if (app.anywhere === 0) return finishEarly("no Precursor Apparatus in your inventory");
+      // it may already be handed in this lobby, so no apparatus isn't a reason to stop yet
+      if (app.anywhere === 0) say("no Precursor Apparatus, checking whether it was already handed in");
       if (app.hotbar < 0) tracer.log("WARN", "apparatus isn't in the hotbar, clicking the robot without holding it");
       const travelTarget = pickTravelTarget(origin);
       tracer.log("SETUP", `travel to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
         + `${travelTarget.unloaded ? " (his area isn't loaded yet)" : travelTarget.fallback ? " (no free block beside him, using his own)" : ""}`);
       run = {
-        step: null, origin, robot, stand, spot, travelTarget, trip: null, approachWalk: false, apparatusSlot: app.hotbar, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
+        step: null, origin, robot, stand, spot, travelTarget, trip: null, approachWalk: false, apparatusSlot: app.hotbar, hadApparatus: app.anywhere > 0, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
       };

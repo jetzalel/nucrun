@@ -19,9 +19,12 @@ const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey() {}, etherwarpSlot: () => 1,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : null),
-  yaw: () => yaw, pitch: () => pitch, rightClick: () => { shots++; return true; }, leftClick: () => { logs.push("LEFTCLICK"); setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
+  yaw: () => yaw, pitch: () => pitch, rightClick: () => { shots++; return true; }, leftClick: () => { logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
 const later = []; const setTimeout0 = (f) => later.push(f);
 let shots = 0;
+// LAG=n: the server ignores the first n claim clicks (skyblock lag)
+const IGNORED_CLICKS = Number(process.env.LAG || 0);
+let leftClicks = 0;
 const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
 const bal = { id: 175855, type: "minecraft:magma_cube", x: 702, y: 51, z: 482, health: 0.1, maxHealth: 0.1, name: "" };
 const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, customName: "§c[Lv200] Bal", name: "Bal" };

@@ -45,7 +45,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 3. **fight**: bow held, aim and right click every Shot Delay. Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
-4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done).
+4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done): up to
+   3 clicks, the next 2.5 s after one goes unanswered (lag swallowed a first click once).
 
 ## Untested in game
 

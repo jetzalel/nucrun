@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-18: Bal claim retries (PR #13)
+
+### Fixed
+- Bal's crystal claim gave up after one click: once, SkyBlock lag swallowed it and no claim line came. It now clicks
+  up to 3 times, re-aiming and clicking again 2.5 s after an unanswered click; a late reply to an earlier click still
+  counts, and "already obtained this Crystal" counts as done.
+
 ## 2026-10-18: Divan clicks chests under the estimated floor (PR #10)
 
 ### Fixed

@@ -30,6 +30,8 @@ const CASES = [
   ["placer: travels to the nucleus first", "placer_dry.js", [mod("crystal_placer"), "far"], {}, [/step travel/, /4\/5 placed/]],
   ["bal: tag up, yog ruled out", "bal_dry.js", [mod("bal_starter")], {}, [/ruled out for this lobby/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
   ["bal: no tag, found by size", "bal_dry.js", [mod("bal_starter")], { NOTAG: "1" }, [/by size near spawn/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
+  ["bal: lag eats the first claim click, the second lands", "bal_dry.js", [mod("bal_starter")], { LAG: "1" }, [/left click #1/, /left click #2/, /crystal claimed .*after 2 click/]],
+  ["bal: claim gives up after 3 clicks", "bal_dry.js", [mod("bal_starter")], { LAG: "9" }, [/left click #3/, /SUMMARY Bal: ok/], [/left click #4/]],
   ["bal: only the yog loaded, never locked", "bal_dry.js", [mod("bal_starter")], { ONLYYOG: "1" }, [/ruled out for this lobby/], [/locked cube 179792/, /STEP fight/]],
   ["locate: jungle offset learned, used next lobby", "locate_dry.js", [repo, "jungle"], {}, [/reached step toGuardian[\s\S]*reached step toGuardian/]],
   ["locate: precursor offset learned", "locate_dry.js", [repo, "precursor"], {}, [/structureOffset=\{"x":9,"y":-4,"z":-12\}/]],

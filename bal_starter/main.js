@@ -39,7 +39,12 @@ const AIM_TOLERANCE = 6;
 const REAIM_MOVE = 0.75;
 const CLAIM_LOOK_MS = 3000;
 const CLAIM_WAIT_MS = 4000;
+// skyblock lag ate the first click once (user): up to 3 clicks, the next one after CLAIM_RETRY_MS with no reply. a late
+// reply to an earlier click still counts
+const CLAIM_CLICKS = 3;
+const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
+const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
@@ -462,29 +467,36 @@ const STEPS = {
     if (run.shots % 20 === 1) log("SHOOT", `shot #${run.shots} at cube ${cube.id} ${fmt(p)} hp=${cube.health}`);
   },
 
-  // face the claim block on the cage roof and click it once
+  // face the claim block on the cage roof and click it, up to CLAIM_CLICKS times until the claim line shows
   claim() {
     const b = run.claim;
+    if (run.firstClickAt) {
+      const got = chatSince(run.firstClickAt, CRYSTAL_CLAIMED) || chatSince(run.firstClickAt, CRYSTAL_ALREADY);
+      if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
+      if (run.claimClicks >= CLAIM_CLICKS) {
+        if (Date.now() - run.clickedAt > CLAIM_WAIT_MS) finish(true, `clicked the crystal ${run.claimClicks}x, no claim message seen (check chat)`);
+        return;
+      }
+      if (Date.now() - run.clickedAt < CLAIM_RETRY_MS) return;
+    }
     if (!run.lookAt) {
       const eye = world.eyePos();
       const dist = Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z);
       if (dist > CLICK_REACH) log("WARN", `claim block is ${dist.toFixed(2)} from the eye, past click reach`);
       rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
       run.lookAt = Date.now();
-      log("CLAIM", `facing ${b.x} ${b.y} ${b.z} ${world.blockAt(b.x, b.y, b.z)}, ${dist.toFixed(2)} from the eye`);
+      log("CLAIM", `facing ${b.x} ${b.y} ${b.z} ${world.blockAt(b.x, b.y, b.z)}, ${dist.toFixed(2)} from the eye${run.claimClicks ? ` (no reply to click ${run.claimClicks}, trying again)` : ""}`);
       return;
     }
-    if (!run.clickedAt) {
-      if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
-      const block = player.mouseOverBlock();
-      const ok = player.leftClick();
-      run.clickedAt = Date.now();
-      log("CLAIM", `left click ok=${ok} on ${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "nothing"}, claim block ${b.x} ${b.y} ${b.z}`);
-      return;
-    }
-    const got = chatSince(run.clickedAt, CRYSTAL_CLAIMED);
-    if (got) return finish(true, `crystal claimed ("${got.text}") in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
-    if (Date.now() - run.clickedAt > CLAIM_WAIT_MS) finish(true, "clicked the crystal once, no claim message seen (check chat)");
+    if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
+    const block = player.mouseOverBlock();
+    const ok = player.leftClick();
+    run.claimClicks = (run.claimClicks || 0) + 1;
+    run.clickedAt = Date.now();
+    if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
+    // re-aim before the next click, in case the look drifted
+    run.lookAt = 0;
+    log("CLAIM", `left click #${run.claimClicks} ok=${ok} on ${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "nothing"}, claim block ${b.x} ${b.y} ${b.z}`);
   },
 };
 
@@ -505,7 +517,7 @@ function start() {
   const claim = { x: landing.x + Math.max(-CLAIM_IN, Math.min(CLAIM_IN, -off)), y: landing.y, z: landing.z - CLAIM_BACK };
   run = {
     bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
-    gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0,
+    gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
   };
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";

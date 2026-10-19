@@ -16,7 +16,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 - **Bal Waypoints**: finds the cage. Button **Mark Spot** logs where you stand and look relative to the cage
   anchor (used to measure the stand and claim spots).
 - **Bal Starter**: the run. Settings: **Weapon Slot** (hotbar slot of your bow; if it holds no bow the first
-  bow in the hotbar is used) and **Shot Delay** (ms between right clicks).
+  bow in the hotbar is used), **Shot Delay** (ms between right clicks) and **Wither Cloak** (on: keep the
+  creeper veil on during the fight; turn off if you don't have a Wither Cloak Sword).
 
 ## Geometry (verified in game 2026-10-17)
 
@@ -45,11 +46,15 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 3. **fight**: bow held, aim and right click every Shot Delay. Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
+   With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run switches the creeper veil on once Bal is
+   up. The veil gets around his hit cooldown. The run follows the veil's on/off chat, uses the sword again if the
+   veil drops, tries 3 times if no reply comes, and switches it off when the run ends (`CLOAK` lines).
 4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done): up to
    3 clicks, the next 2.5 s after one goes unanswered (lag swallowed a first click once).
 
 ## Untested in game
 
+- The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`.
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).
 

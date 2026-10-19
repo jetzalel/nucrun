@@ -45,6 +45,17 @@ const CLAIM_CLICKS = 3;
 const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
+// wither cloak (user's friend): its creeper veil gets around bal's hit cooldown, so with the option on it's kept up
+// from the moment he's up until the claim, and switched off at the end so it stops draining mana. the veil toggles on
+// a right click (player.useItem swaps to it, uses it and swaps back to the bow)
+const CLOAK_ITEM = /wither[ _]cloak/i;
+const VEIL_ON = /creeper veil activated/i;
+const VEIL_OFF = /creeper veil de-?activated/i;
+const VEIL_COOLDOWN = /on cooldown/i;
+// no "activated" line this long after a use: use it again, up to CLOAK_TRIES in a row before giving up for the run
+const CLOAK_CONFIRM_MS = 1500;
+const CLOAK_TRIES = 3;
+const CLOAK_COOLDOWN_WAIT_MS = 2000;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
@@ -72,6 +83,7 @@ const mod = module.create({
   settings: [
     SliderSetting("Weapon Slot", "Hotbar slot (1-9) of your bow; ignored if it holds no bow, then the first bow in the hotbar is used", 1, 9, 1),
     SliderSetting("Shot Delay", "Milliseconds between right clicks while shooting", 100, 1000, 250, 10),
+    BooleanSetting("Wither Cloak", "Keep the Wither Cloak's Creeper Veil on while fighting Bal (gets around his hit cooldown). Turn off if you don't have the cloak", true),
   ],
   onEnable: () => start(),
   onDisable: () => {
@@ -121,6 +133,56 @@ function chatSince(at, re) {
   return chat.find((c) => c.at >= at && re.test(c.text)) || null;
 }
 
+// the newest matching line since `at`, or null
+function lastChat(at, re) {
+  for (let i = chat.length - 1; i >= 0; i--) if (chat[i].at >= at && re.test(chat[i].text)) return chat[i];
+  return null;
+}
+
+function findCloakSlot() {
+  for (let i = 0; i < 9; i++) {
+    const it = player.itemInfo(i);
+    if (it && (CLOAK_ITEM.test(it.id || "") || CLOAK_ITEM.test(strip(it.name)))) return i;
+  }
+  return -1;
+}
+
+// keeps the creeper veil up while run.cloak.wanted; called every tick
+function cloakTick() {
+  const c = run && run.cloak;
+  if (!c || c.gaveUp) return;
+  const on = lastChat(run.startedAt, VEIL_ON), off = lastChat(run.startedAt, VEIL_OFF);
+  const active = !!on && (!off || on.at > off.at);
+  if (active !== c.active) {
+    c.active = active;
+    c.tries = 0;
+    log("CLOAK", active ? `creeper veil on ("${on.text}")` : `creeper veil off ("${off.text}")`);
+  }
+  if (!c.wanted || active || Date.now() < c.nextUse) return;
+  if (c.tries >= CLOAK_TRIES) {
+    c.gaveUp = true;
+    log("WARN", `creeper veil never came on after ${c.tries} uses of slot ${c.slot + 1}, fighting without it`);
+    return;
+  }
+  const cd = chatSince(c.usedAt || run.startedAt, VEIL_COOLDOWN);
+  player.useItem(c.slot);
+  c.tries++;
+  c.usedAt = Date.now();
+  c.nextUse = c.usedAt + CLOAK_CONFIRM_MS + (cd ? CLOAK_COOLDOWN_WAIT_MS : 0);
+  log("CLOAK", `using the cloak in slot ${c.slot + 1} (#${c.tries}${cd ? `, after a cooldown line "${cd.text}"` : ""})`);
+}
+
+// set up at the start of a run; null when the option is off or there's no cloak in the hotbar
+function cloakSetup() {
+  if (!mod.setting("Wither Cloak")) return null;
+  const slot = findCloakSlot();
+  if (slot < 0) {
+    log("CLOAK", "Wither Cloak option is on but there's no Wither Cloak Sword in the hotbar, fighting without it");
+    return null;
+  }
+  return { slot, wanted: false, active: false, tries: 0, usedAt: 0, nextUse: 0, gaveUp: false };
+}
+
 function releaseControls() {
   nav.stop();
   etherwarp.stop();
@@ -152,6 +214,11 @@ function recover(reason) {
 function finish(ok, reason) {
   if (!run) return;
   if (!ok && recover(reason)) return;
+  if (run.cloak && run.cloak.active) {
+    // switched off so it stops draining mana; a later "de-activated" line just confirms it
+    player.useItem(run.cloak.slot);
+    log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
+  }
   if (run.trip) run.trip.stop();
   releaseControls();
   player.setKey("sprint", false);
@@ -408,6 +475,10 @@ const STEPS = {
       if (cube.health > DORMANT_HP && (roaming || steady)) {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
+        if (run.cloak && !run.cloak.wanted) {
+          run.cloak.wanted = true;
+          log("CLOAK", "Bal is up: keeping the creeper veil on until the claim");
+        }
         return enter("fight");
       }
       if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);
@@ -519,6 +590,7 @@ function start() {
     bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
     gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
   };
+  run.cloak = cloakSetup();
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
@@ -557,5 +629,7 @@ on("tick", () => {
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+  cloakTick();
+  if (!run) return;
   STEPS[run.step]();
 });

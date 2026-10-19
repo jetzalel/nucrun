@@ -18,6 +18,7 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 
 - **Goblin Holdout Waypoints**: logs the king and the throne. Buttons: Find Throne Again, Reset.
 - **Goblin Holdout Run**: needs a plain **Goblin Egg** (coloured eggs are skipped so they aren't wasted).
+  Setting **Nucleus Shortcut** (on): allow `/warp nucleus` to the den when that route is faster.
 
 ## Finding the king and the den
 
@@ -44,10 +45,18 @@ cauldron braziers either side, a cyan terracotta seat between them and clay behi
    Lines seen: click 1 "Bring me a Goblin Egg of any type!", click 2 "I'm covering you in my foul stench as we
    speak..." (the real success). With stench already on: "You must hurry! ...before my stench escapes you!",
    which counts as accepted too. Out of reach before a click goes back to the approach instead of clicking.
-3. **toDen / toSpot**: shared `travel.js` to the claim spot (the den is ~170 blocks out, past the planner's range),
+3. **chooseRoute**: from the moment the den is known (often during travel), the den route is planned in the
+   background with `nav.findPathAsync(from, den, { allowEtherwarp })` (blended walk + etherwarp, no movement): from
+   the king, from where `/warp nucleus` lands, and from where you actually stand at the give. Each plan's time is
+   estimated: walking legs at your walking speed (measured every run, script store `walkBps`), 0.6 s per etherwarp,
+   plus the measured `/warp` time (`nucWarpMs`) for the nucleus one, which has to win by 1.5 s. **warpNucleus**
+   sends `/warp nucleus` and waits to land (10 s). **followDen** follows the chosen plan with `nav.followPath`. A
+   missing plan, a follow that won't start or stops short, or a warp that never lands falls back to toDen.
+   `ROUTE` lines in the log show the plans and the choice. Untested in game.
+4. **toDen / toSpot**: shared `travel.js` to the claim spot (the den is ~170 blocks out, past the planner's range),
    then a straight walk onto it. A walk that ends more than 1.5 blocks off travels again, and the run never clicks
    the crystal from further than that.
-4. **claim**: stand at seat centre + `(-2.8, -2, -0.354)` (rotated with the throne), look `269.8 / -26.8` with a
+5. **claim**: stand at seat centre + `(-2.8, -2, -0.354)` (rotated with the throne), look `269.8 / -26.8` with a
    small one-off jitter, jump with the real jump key and left click on the first tick the jump stops rising.
    Never rotates during the claim. Success: `CRYSTAL FOUND`; `already placed this Crystal` counts as done;
    `haven't earned this Crystal` = no stench.

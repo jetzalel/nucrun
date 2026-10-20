@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-20: Crystal Placer reads the tab list (user)
+
+### Changed
+- Before travelling, the placer reads the tab list's crystal widget: `Sapphire: ✔ Placed` counts as already placed
+  and `✖ Not Found` as not collected yet (Click Uncollected still clicks those), so neither gets an etherwarp or a
+  click. Before, it only found out up close from the slot's label or the click's reply.
+
 ## 2026-10-20: tab list "Not Placed" counts as found (user)
 
 ### Fixed

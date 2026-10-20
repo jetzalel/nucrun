@@ -62,6 +62,20 @@ const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // a stand's own text, without the default "Armor Stand" name the blank ones report
+// the tab list's crystal widget: "Sapphire: ✔ Placed", "Sapphire: ✖ Not Placed" (have it), "Jade: ✖ Not Found"
+function tabCrystals() {
+  const out = {};
+  for (const raw of Array.from(skyblock.tablist() || [])) {
+    const m = /^(amber|amethyst|jade|sapphire|topaz):\s*(.*)$/i.exec(String(raw).replace(/§./g, "").trim());
+    if (!m) continue;
+    const name = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+    if (/not placed/i.test(m[2])) out[name] = "have";
+    else if (/placed/i.test(m[2])) out[name] = "placed";
+    else if (/not found/i.test(m[2])) out[name] = "missing";
+  }
+  return out;
+}
+
 function textOf(e) {
   const parts = [e.customName || "", ...(e.nametagLines || []), e.name || ""].map((t) => util.stripColor(t).trim());
   return [...new Set(parts.filter((t) => t && t !== "Armor Stand"))].join(" / ");
@@ -294,7 +308,22 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
         run.slots[f.key] = f;
         tracer.log("SLOT", `${f.name} box (${f.box.min.x}, ${f.box.min.y}, ${f.box.min.z})-(${f.box.max.x}, ${f.box.max.y}, ${f.box.max.z}) label "${f.text}"`);
       }
-      run.todo = Object.keys(run.slots);
+      // the tab list knows every slot from anywhere, so placed and unfound ones aren't travelled to
+      const tab = tabCrystals();
+      run.todo = Object.keys(run.slots).filter((k) => {
+        const name = run.slots[k].name, state = tab[name];
+        if (state === "placed") {
+          run.already.push(name);
+          tracer.log("SLOT", `${name}: tab list says placed, skipping`);
+          return false;
+        }
+        if (state === "missing" && !testing()) {
+          run.uncollected.push(name);
+          tracer.log("SLOT", `${name}: tab list says not found, skipping`);
+          return false;
+        }
+        return true;
+      });
       enter("next");
     },
 

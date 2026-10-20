@@ -24,6 +24,9 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   They're fixed in every lobby, block corners (min to max edge), y 111 to 124:
   Amber (474, 524)-(485, 535), Amethyst (474, 492)-(485, 503), Topaz (508, 473)-(519, 484),
   Jade (542, 492)-(553, 503), Sapphire (542, 524)-(553, 535).
+- **Tab list**: before travelling, the crystal widget is read. `✔ Placed` slots count as already placed and
+  `✖ Not Found` ones as not collected yet (unless Click Uncollected is on); neither is travelled to. `✖ Not Placed`
+  (you have it) gets placed.
 - **Labels**: a slot's hologram stands float over its box. Up close, a crystal you haven't got reads
   `<name> Crystal / Find this Crystal in the <area> / and place it here!` and is skipped without clicking (from
   afar the label is blank, so the click's reply is what skips it then).

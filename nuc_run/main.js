@@ -4,11 +4,19 @@
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
 
+// the macro's own settings only show under Macros, so they live on the gate, where the script's settings are
+const loop = BooleanSetting("Loop", "After placing all five, start the next run in the same lobby (stops when an item runs out)", true);
+const startStop = ButtonSetting("Start / Stop Nuc Run", "Starts the Nuc Run macro, or stops it if it's running", () => {
+  const ref = macro.get("Nuc Run");
+  if (ref) ref.toggle();
+});
+
 // hooks only run while the first module (the gate) is on, so it's made before any mounted module makes its own
 const gate = module.create({
   name: "Nuc Run Watchers",
-  description: "Keeps every nuc run module's watchers going (bal's cage, the robot, the king, the keepers, the guardians). Needs to be on for the Nuc Run macro",
+  description: "Nuc Run's settings, and keeps every nuc run module's watchers going (bal's cage, the robot, the king, the keepers, the guardians). Needs to be on for the Nuc Run macro",
   category: "QOL",
+  settings: [loop, startStop],
 });
 module.export(gate);
 
@@ -99,13 +107,11 @@ const modules = {
   placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer") },
 };
 
-const loop = BooleanSetting("Loop", "After placing all five, start the next run in the same lobby (stops when an item runs out)", true);
 const balTimer = createBalTimer(log);
 
 const mac = macro.create({
   name: "Nuc Run",
-  description: "Runs every crystal area in the fastest order, warps to the nucleus when that's quicker, fits Bal in around his respawn, then places all five",
-  settings: [loop],
+  description: "Runs every crystal area in the fastest order, warps to the nucleus when that's quicker, fits Bal in around his respawn, then places all five (settings on Nuc Run Watchers)",
 });
 
 governor = createGovernor({

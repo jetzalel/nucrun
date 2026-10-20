@@ -13,6 +13,8 @@
 - Crystal Placer lands a block closer: eyes within 2.8 of the box, 3.8 only where nothing closer is open (user).
 - Nuc Run: script macros get a "Show in main GUI" setting that starts off, which kept it out of the macro list. The
   script turns it on once; after that it's left to you.
+- Nuc Run's settings are on **Nuc Run Watchers** in the script's own settings: Loop, and a Start / Stop Nuc Run
+  button (the macro's settings only showed under Macros).
 
 ## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
 

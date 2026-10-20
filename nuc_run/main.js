@@ -4,7 +4,6 @@
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
 
-// every module the bundle makes goes under one header instead of 13 loose cards in QOL
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
 // the macro list's island grouping has no api; sharing the native crystal hollows macros' subcategory is the only lever
@@ -17,15 +16,13 @@ function toggleNucRun() {
 
 const loop = BooleanSetting("Loop", "Start another run in the same lobby after placing all five. Stops when an item runs out", true);
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
-const startStop = ButtonSetting("Start / Stop", "Starts the Nuc Run macro, or stops it if it's running. Bind it to a key: Toggle Nuc Run in the Polinex keybinds list", toggleNucRun);
 
-// hooks only run while the first module (the gate) is on, so it's made before any mounted module makes its own
+// hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
 const gate = module.create({
   name: "Nuc Run Watchers",
   description: "Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
   category: CATEGORY,
   subcategory: SUBCATEGORY,
-  settings: [startStop],
 });
 module.export(gate);
 
@@ -72,6 +69,26 @@ const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin:
 const movedSettings = [];
 const runEvents = [];
 
+// polinex lists every module.create under scripts, so the areas' modules are plain toggles the governor flips instead
+function internalModule(cfg) {
+  let on = false;
+  const settings = cfg.settings || [];
+  const find = (id) => settings.find((x) => x.name() === id);
+  return {
+    enabled: () => on,
+    toggle(v) {
+      if (v === on) return;
+      on = v;
+      const fn = v ? cfg.onEnable : cfg.onDisable;
+      if (fn) fn();
+    },
+    setting: (id) => (find(id) ? find(id).value : null),
+    setSetting: (id, value) => !!find(id) && find(id).set(value),
+    settings: () => settings.map((x) => x.name()),
+    addSettings: () => {},
+  };
+}
+
 // loads <prefix>_main.js with its own require (files of that module, then the shared ones), store and module shim
 function mount(prefix, key) {
   const cache = {};
@@ -84,7 +101,7 @@ function mount(prefix, key) {
       exports: {},
       create: (cfg) => {
         for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting });
-        return (handles[cfg.name] = module.create({ ...cfg, settings: [], category: CATEGORY, subcategory: SUBCATEGORY }));
+        return (handles[cfg.name] = internalModule(cfg));
       },
       export: () => {},
       get: (n) => module.get(n),

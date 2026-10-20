@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-20: Nuc Run shows one card under Scripts (user)
+
+### Changed
+- The areas' modules (Jungle Temple Waypoints/Run, Precursor, Goblin Holdout, Mines of Divan, Bal Starter and
+  Watcher, Crystal Placer) are no longer Polinex modules in the bundle: the mount shim gives each an internal toggle
+  that the governor flips, so Scripts only lists **Nuc Run Watchers** (the gate, which Polinex needs to run the
+  script's hooks). Their settings were already on the macro page. Standalone module folders are unchanged.
+- Nuc Run Watchers lost its Start / Stop button; start from the macro or the Toggle Nuc Run keybind.
+
 ## 2026-10-20: Crystal Placer has no settings (user)
 
 ### Removed

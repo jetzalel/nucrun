@@ -33,7 +33,7 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const highPing = BooleanSetting("High Ping Retry", "For high ping: on the armadillo but not moving at all, get off and mount again (up to 2 times)", false);
+const highPing = BooleanSetting("High Ping Retry", "Remount the armadillo (up to twice) if it doesn't move. For high ping", false);
 // the run hands over to the skip and stays on through it, so turning the run off stops either one
 const skip = createSkip(tracer, () => runModule.toggle(false), { highPing: () => highPing.value });
 const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, (ok) => { if (!ok) runModule.toggle(false); });

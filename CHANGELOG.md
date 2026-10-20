@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-20: Nuc Run keybind and tidier settings (user)
+
+### Added
+- **Toggle Nuc Run** keybind (Polinex keybinds list, unbound until you set it) starts or stops the Nuc Run macro, like
+  the Start / Stop button. Ignored while a menu or chat is open.
+
+### Changed
+- Every module nuc_run/ makes (the gate, the waypoints and the runs) sits under one **Nuc Run** header in QOL instead
+  of 13 loose cards; the macro is under a Nuc Run subcategory too.
+- Shorter setting descriptions on Nuc Run Watchers, Bal Starter, Jungle Temple Run and Crystal Placer; the button is
+  just **Start / Stop**. Setting names are unchanged, so saved values carry over.
+- Bal Starter: Fight Loadout and Return Loadout only show while Loadout Swap is on.
+
 ## 2026-10-20: Bal waits as long as it takes while Topaz is needed (user)
 
 ### Changed

@@ -8,7 +8,7 @@ const createRunner = require("./run");
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 
 const tracer = createTracer();
-const clickUncollected = BooleanSetting("Click Uncollected", "Test switch: click slots whose crystal isn't collected yet too (the game answers 'You have not found this Crystal yet!')", false);
+const clickUncollected = BooleanSetting("Click Uncollected", "Testing only: also click crystals you haven't found yet", false);
 const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncollected: () => clickUncollected.value });
 
 // one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind

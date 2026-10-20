@@ -86,16 +86,17 @@ const watcher = module.create({
 });
 module.export(watcher);
 
+const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
   settings: [
-    SliderSetting("Weapon Slot", "Hotbar slot (1-9) of your bow. Use a SHORTBOW (e.g. Terminator, Juju): the run holds right click, which a normal bow only draws. Ignored if it holds no bow, then the first bow in the hotbar is used", 1, 9, 1),
-    BooleanSetting("Wither Cloak", "Keep the Wither Cloak's Creeper Veil on while fighting Bal (gets around his hit cooldown). Turn off if you don't have the cloak", true),
-    BooleanSetting("Loadout Swap", "Swap to the Fight Loadout once on the ledge, and to the Return Loadout before the crystal claim", false),
-    SliderSetting("Fight Loadout", "Loadout (1-12) to fight Bal in", 1, 12, 1),
-    SliderSetting("Return Loadout", "Loadout (1-12) to swap back to before the crystal claim", 1, 12, 1),
+    SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1),
+    BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true),
+    swapSetting,
+    SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1).dependsOn(swapSetting),
+    SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1).dependsOn(swapSetting),
   ],
   onEnable: () => start(),
   onDisable: () => {

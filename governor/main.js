@@ -4,18 +4,25 @@
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
 
-// the macro's own settings only show under Macros, so they live on the gate, where the script's settings are
-const loop = BooleanSetting("Loop", "After placing all five, start the next run in the same lobby (stops when an item runs out)", true);
-const startStop = ButtonSetting("Start / Stop Nuc Run", "Starts the Nuc Run macro, or stops it if it's running", () => {
+// every module the bundle makes goes under one header instead of 13 loose cards in QOL
+const CATEGORY = "QOL";
+const SUBCATEGORY = "Nuc Run";
+
+function toggleNucRun() {
   const ref = macro.get("Nuc Run");
   if (ref) ref.toggle();
-});
+}
+
+// the macro's own settings only show under Macros, so they live on the gate, where the script's settings are
+const loop = BooleanSetting("Loop", "Start another run in the same lobby after placing all five. Stops when an item runs out", true);
+const startStop = ButtonSetting("Start / Stop", "Starts the Nuc Run macro, or stops it if it's running. Bind it to a key: Toggle Nuc Run in the Polinex keybinds list", toggleNucRun);
 
 // hooks only run while the first module (the gate) is on, so it's made before any mounted module makes its own
 const gate = module.create({
   name: "Nuc Run Watchers",
-  description: "Nuc Run's settings, and keeps every nuc run module's watchers going (bal's cage, the robot, the king, the keepers, the guardians). Needs to be on for the Nuc Run macro",
-  category: "QOL",
+  description: "Nuc Run's settings. Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
+  category: CATEGORY,
+  subcategory: SUBCATEGORY,
   settings: [loop, startStop],
 });
 module.export(gate);
@@ -70,7 +77,7 @@ function mount(prefix, key) {
     const factory = require(`./${SHARED.includes(name) ? "shared" : prefix}_${name}`);
     const m = {
       exports: {},
-      create: (cfg) => (handles[cfg.name] = module.create(cfg)),
+      create: (cfg) => (handles[cfg.name] = module.create({ ...cfg, category: CATEGORY, subcategory: SUBCATEGORY })),
       export: () => {},
       get: (n) => module.get(n),
     };
@@ -111,7 +118,14 @@ const balTimer = createBalTimer(log);
 
 const mac = macro.create({
   name: "Nuc Run",
-  description: "Runs every crystal area in the fastest order, warps to the nucleus when that's quicker, fits Bal in around his respawn, then places all five (settings on Nuc Run Watchers)",
+  description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five. Settings are on Nuc Run Watchers",
+  subcategory: SUBCATEGORY,
+});
+
+// unbound until set in the polinex keybinds list, which keeps whatever key you pick
+keybind.create("Toggle Nuc Run", 0, () => {
+  if (player.isGuiOpen()) return;
+  toggleNucRun();
 });
 
 governor = createGovernor({

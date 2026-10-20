@@ -148,14 +148,15 @@ function mount() {
       set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after() {}, every() {}, clearTimer() {}, readJson: () => null },
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
     skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [], tablist: () => [], scoreboard: () => [] },
+    keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name}`); return new Proxy({}, { get: () => () => {} }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, render: any, scan: any, mining: any, routes: any, client: any, inventory: any,
-    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v }),
+    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; } }),
     TextSetting: (n) => ({ name: n }), DropdownSetting: (n) => ({ name: n }), ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
   const moduleGlobal = {
-    create: (cfg) => { created.push(`module ${cfg.name}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
+    create: (cfg) => { created.push(`module ${cfg.name}${cfg.subcategory === "Nuc Run" ? "" : " (not under Nuc Run)"}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
     export: (h) => { exported = h.cfg.name; },
     get: () => null,
   };

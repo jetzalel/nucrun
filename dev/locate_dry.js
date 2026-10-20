@@ -80,7 +80,7 @@ global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard()
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 global.BooleanSetting = (n, d, v) => ({ n, value: v });
-global.SliderSetting = (n, d, a, b, v) => ({ n, value: v });
+global.SliderSetting = (n, d, a, b, v) => ({ n, value: v, dependsOn() { return this; } });
 global.esp = { blockOutline() {}, blockFill() {} };
 global.client = { tps: () => 20, fps: () => 120 };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });

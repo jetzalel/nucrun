@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-20: every leg after a module goes through /warp nucleus (user)
+
+### Changed
+- The governor warps to the nucleus after every module (`ALWAYS_NUC` in governor/governor.js), and when it leaves
+  a dormant Bal. Only the first leg, from where you start the macro, still picks direct or nucleus. In the 03:31 run
+  it priced Goblin direct from Precursor at ~13.3 s (straight line); Precursor City isn't fully enclosed but walking
+  out is a maze, and 60 s later it was still 326 blocks from the king. Issue #16 tracks bringing direct legs back
+  once the mining pathfinder is in.
+
 ## 2026-10-20: Nuc Run keybind and tidier settings (user)
 
 ### Added

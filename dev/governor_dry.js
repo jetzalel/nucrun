@@ -119,6 +119,8 @@ function run(scenario) {
   if (scenario === "playerchat") timer.onChat("[MVP+] someone: Bal looks weak and tired");
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
+  // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
+  if (scenario === "baldormant") pos = { x: 690, y: 45, z: 670 };
 
   gov.start();
   for (let i = 0; i < 20 * 900 && gov.running(); i++) {

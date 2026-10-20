@@ -34,6 +34,8 @@ const AREAS = {
   divan: { crystal: "Jade", scan: /^mines of divan$/i, guess: { x: 720, y: 90, z: 300 } },
   bal: { crystal: "Topaz", scan: /^bal$/i, guess: { x: 512, y: 50, z: 512 } },
 };
+// every leg after a module goes through /warp nucleus: straight-line pricing walked into precursor city's maze (#16)
+const ALWAYS_NUC = true;
 const TASK_KEYS = ["jungle", "precursor", "goblin", "divan", "bal"];
 // the jungle temple's no-teleport zone reaches about this far from the scanner point
 const JUNGLE_ZONE = 40;
@@ -128,7 +130,7 @@ module.exports = function createGovernor(env) {
     g.loopAt = 0;
     const tasks = keys.map((k) => {
       const a = areaOf(k);
-      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter };
+      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
       if (k === "bal") t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
       return t;
     });
@@ -279,7 +281,7 @@ module.exports = function createGovernor(env) {
         if (key === "placer") return placed(r.reason);
         learn(key);
         g.done[key] = true;
-        g.forceWarp = !!AREAS[key].nucAfter;
+        g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
         g.task = null;
         return enter("plan");
       }
@@ -299,6 +301,7 @@ module.exports = function createGovernor(env) {
         log("BAL", `dormant for ${((Date.now() - g.balWaitAt) / 1000).toFixed(0)}s, fightable in ~${left.toFixed(0)}s: doing the rest first`);
         g.expectAbort = true;
         mod.stop();
+        g.forceWarp = ALWAYS_NUC;
         g.task = null;
         return enter("plan");
       }

@@ -1,8 +1,9 @@
 # Nuc Run (governor)
 
 One folder script with every crystal module in it, run by the **Nuc Run** macro. Copy `nuc_run/` into
-`polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL) and start the **Nuc Run** macro.
-Grep `latest.log` for `[GOV]`.
+`polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL, under the **Nuc Run** header with every other module
+it makes) and start the **Nuc Run** macro, or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
+(unbound at first). Grep `latest.log` for `[GOV]`.
 
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
 would watch and click at once. Their learned structure offsets don't carry over (each script has its own store), so

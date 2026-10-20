@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-20: Nuc Run always loops (user)
+
+### Removed
+- **Loop**, the Nuc Run macro's setting to stop after one run. After placing all five it always starts the next run
+  in the same lobby; stop the macro to end it. The `[GOV] LOOP` line now lists what the run did.
+
 ## 2026-10-20: sub-settings only show in their own section (user)
 
 ### Fixed

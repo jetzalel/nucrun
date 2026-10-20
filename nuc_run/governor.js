@@ -45,7 +45,7 @@ const JUNGLE_ZONE = 40;
 const fmt = (p) => `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, loop }
+// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer }
 // modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
 module.exports = function createGovernor(env) {
   const log = env.log;
@@ -356,20 +356,17 @@ module.exports = function createGovernor(env) {
 
   function placed(reason) {
     recordRun();
-    if (env.loop()) {
-      log("LOOP", `placed (${reason}), starting the next run`);
-      g.done = {};
-      g.attempts = {};
-      g.tabLogged = false;
-      g.runs++;
-      g.runStartedAt = Date.now();
-      g.runTasks = undefined;
-      g.taskS = {};
-      g.loopAt = Date.now();
-      g.task = null;
-      return enter("plan");
-    }
-    stop(true, `nuc run done: ${reason}`);
+    log("LOOP", `placed (${reason}); done ${Object.keys(g.done).join(", ") || "none"}; starting the next run`);
+    g.done = {};
+    g.attempts = {};
+    g.tabLogged = false;
+    g.runs++;
+    g.runStartedAt = Date.now();
+    g.runTasks = undefined;
+    g.taskS = {};
+    g.loopAt = Date.now();
+    g.task = null;
+    enter("plan");
   }
 
   return {

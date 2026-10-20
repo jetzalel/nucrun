@@ -24,8 +24,8 @@ the first lobby re-learns them like the first run did.
 4. Bal goes first when he's up, or when his respawn shake will come before we'd get there (at least 5 s ahead).
    Otherwise his wait is part of the timing, so he's fitted in where the wait costs least.
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
-6. Once all five are in, it warps to the nucleus and runs the crystal placer. With **Loop** on (default, in the Nuc Run macro's settings), it starts
-   the next run in the same lobby, so the Bal timer from this run's kill carries over.
+6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
+   lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

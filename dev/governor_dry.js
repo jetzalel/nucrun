@@ -25,7 +25,8 @@ const SPEED = 14;
 
 function run(scenario) {
   const out = [];
-  const log = (k, m) => out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`);
+  let looped = false;
+  const log = (k, m) => { if (k === "LOOP") looped = true; out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`); };
   let pos = { ...NUC };
   let tab = [];
   const timer = createBalTimer(log);
@@ -116,7 +117,6 @@ function run(scenario) {
     store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
     modules,
     balTimer: timer,
-    loop: () => scenario === "loopstats",
     onStop: (ok) => out.push(`==> stopped ok=${ok}`),
   });
 
@@ -137,6 +137,8 @@ function run(scenario) {
     for (const m of Object.values(modules)) m.tick();
     while (chatQ.length) timer.onChat(chatQ.shift());
     gov.tick();
+    // the governor always loops; one placed run is the whole scenario
+    if (looped && scenario !== "loopstats") break;
     // two full runs back to back, then the panel's numbers
     const mid = scenario === "loopstats" && !midShown && gov.status();
     if (mid && mid.crystals.filter((c) => c.state === "done").length === 2 && mid.task) {

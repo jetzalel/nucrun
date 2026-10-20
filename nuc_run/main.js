@@ -14,7 +14,6 @@ function toggleNucRun() {
   if (ref) ref.toggle();
 }
 
-const loop = BooleanSetting("Loop", "Start another run in the same lobby after placing all five. Stops when an item runs out", true);
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -147,7 +146,6 @@ const GENERAL = "Nuc Run";
 const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
 const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
 const shownIn = (name) => () => section.value === name;
-loop.visibleWhen(shownIn(GENERAL));
 showPanel.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
 // their dependencies over as shownWith and both go in one predicate
@@ -160,7 +158,7 @@ const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, loop, showPanel, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
@@ -181,7 +179,6 @@ governor = createGovernor({
   store: storeFor("gov"),
   modules,
   balTimer,
-  loop: () => loop.value,
   onStop: () => {
     const ref = macro.get("Nuc Run");
     if (ref && ref.isRunning()) ref.stop();

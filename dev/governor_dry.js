@@ -165,6 +165,9 @@ function mount() {
   const huds = [], enableFns = [];
   const store = JSON.parse(process.env.SEED || "{}");
   const chats = [];
+  // records visibleWhen/dependsOn so which section shows what can be checked
+  const allSettings = [];
+  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: 0, onChange() { return this; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn() { this.deps++; return this; } }; allSettings.push(x); return x; };
   const g = {
     on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
     script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
@@ -174,12 +177,12 @@ function mount() {
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
-    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; }, visibleWhen() { return this; } }), ButtonSetting: (n) => ({ name: n }),
-    SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
-    StringSetting: (n, d, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
+    BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n) => ({ name: n }),
+    SliderSetting: (n, d, a, b, v) => setting(n, v),
+    StringSetting: (n, d, v) => setting(n, v),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
-    TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => ({ name: `${n} (${opts.join("/")})`, value: v }), ColorSetting: (n) => ({ name: n }),
+    TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => { const x = setting(`${n} (${opts.join("/")})`, v); x.options = opts; return x; }, ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
   const moduleGlobal = {
@@ -209,6 +212,18 @@ function mount() {
   const keys = Object.keys(store);
   console.log(`store keys: ${keys.join(", ") || "none"}`);
   for (const c of chats) console.log(`CHAT ${c}`);
+  const byName = (n) => allSettings.find((x) => x.name === n || x.name.startsWith(`${n} (`));
+  const section = byName("Section");
+  for (const toggles of [false, true]) {
+    byName("Tools From Storage").value = toggles;
+    byName("Loadout Swap").value = toggles;
+    for (const sec of section.options) {
+      section.value = sec;
+      const shown = allSettings.filter((x) => x !== section && x.vis && x.vis()).map((x) => x.name);
+      console.log(`VISIBLE toggles=${toggles} [${sec}]: ${shown.join(", ")}`);
+    }
+  }
+  console.log(`dependsOn calls: ${allSettings.reduce((a, x) => a + x.deps, 0)}`);
 }
 
 const scenario = process.argv[2] || "flow";

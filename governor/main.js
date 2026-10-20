@@ -75,6 +75,7 @@ function internalModule(cfg) {
   const settings = cfg.settings || [];
   const find = (id) => settings.find((x) => x.name() === id);
   return {
+    internal: true,
     enabled: () => on,
     toggle(v) {
       if (v === on) return;
@@ -100,7 +101,8 @@ function mount(prefix, key) {
     const m = {
       exports: {},
       create: (cfg) => {
-        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting });
+        const deps = new Map(cfg.shownWith || []);
+        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting, dep: deps.get(setting) });
         return (handles[cfg.name] = internalModule(cfg));
       },
       export: () => {},
@@ -147,7 +149,12 @@ const section = DropdownSetting("Section", "Which part of Nuc Run's settings to 
 const shownIn = (name) => () => section.value === name;
 loop.visibleWhen(shownIn(GENERAL));
 showPanel.visibleWhen(shownIn(GENERAL));
-for (const m of movedSettings) m.setting.visibleWhen(shownIn(m.section));
+// a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
+// their dependencies over as shownWith and both go in one predicate
+for (const m of movedSettings) {
+  const inSection = shownIn(m.section);
+  m.setting.visibleWhen(m.dep ? () => inSection() && !!m.dep.value : inSection);
+}
 
 const mac = macro.create({
   name: "Nuc Run",

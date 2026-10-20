@@ -91,13 +91,15 @@ module.export(watcher);
 const weaponSlot = SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1);
 const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true);
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
-const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1).dependsOn(swapSetting);
-const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1).dependsOn(swapSetting);
+const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
+const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
+const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
   settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
+  shownWith,
   onEnable: () => start(),
   onDisable: () => {
     if (!run) return;
@@ -105,6 +107,8 @@ const mod = module.create({
     finish(false, "toggled off");
   },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!mod.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 let run = null;
 let firstBal = null;

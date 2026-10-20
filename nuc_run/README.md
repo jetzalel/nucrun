@@ -1,12 +1,13 @@
 # Nuc Run (governor)
 
 One folder script with every crystal module in it, run by the **Nuc Run** macro. Copy `nuc_run/` into
-`polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL, under the **Nuc Run** header with every other module
-it makes) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
+`polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL, under the **Nuc Run** header; the bundle's only card, Polinex
+only runs a script's hooks while its gate module is on) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
 (unbound at first). Grep `latest.log` for `[GOV]`.
 
 Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows): pick a **Section** (Nuc Run, Jungle Temple,
-Goblin Holdout, Mines of Divan, Bal) to show that area's settings. The bundled module cards have none of their own.
+Goblin Holdout, Mines of Divan, Bal) to show that area's settings. The areas' waypoint and run modules aren't Polinex modules in the bundle (no cards
+under Scripts): they're internal toggles the governor flips.
 
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
 would watch and click at once. Their learned structure offsets don't carry over (each script has its own store), so

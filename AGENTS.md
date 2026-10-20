@@ -36,7 +36,9 @@ The standalone module folders keep working on their own.
   (Jungle: `Jungle Skip`, its run hands over to the skip). Any failed end fails the task.
 - The governor starts and stops modules through their run module toggles, never by calling into them. In the
   bundle, the mount shim turns each module's `module.create` into an internal toggle (`internalModule` in
-  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page.
+  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page. A setting that should only show while another is on goes
+  in the module's `shownWith: [[setting, controller]]`, never a bare `dependsOn` (that overrides the section check
+  and shows it in every section); the module calls `dependsOn` itself only when its handle isn't `internal`.
 - `governor.js` reads the game only through its `env`, so `dev/governor_dry.js` runs it with fake modules.
 
 ## Layout of a module

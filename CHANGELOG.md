@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-20: sub-settings only show in their own section (user)
+
+### Fixed
+- Tool Storages showed in every section of the Nuc Run macro page while Tools From Storage was on (Fight / Return
+  Loadout the same with Loadout Swap): a setting's `dependsOn` overrides the section's `visibleWhen`. Modules now
+  pass `shownWith: [[setting, controller]]` in `module.create`; the governor folds it into the section check, and
+  a standalone module (not `handle.internal`) still calls `dependsOn` itself.
+
 ## 2026-10-20: Nuc Run shows one card under Scripts (user)
 
 ### Changed

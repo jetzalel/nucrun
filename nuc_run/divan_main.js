@@ -32,7 +32,8 @@ module.export(module.create({
 }));
 
 const fromStorage = BooleanSetting("Tools From Storage", "Take the four Scavenged tools out of your storage before the run instead of metal-detecting them. Any not found are hunted", false);
-const toolStorages = StringSetting("Tool Storages", "Opened in order until all four are taken, e.g. ec 5, ec 6, bp 1", "").dependsOn(fromStorage);
+const toolStorages = StringSetting("Tool Storages", "Opened in order until all four are taken, e.g. ec 5, ec 6, bp 1", "");
+const shownWith = [[toolStorages, fromStorage]];
 
 const tracer = createTracer();
 const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false),
@@ -43,9 +44,12 @@ const runModule = module.create({
   description: "Metal-detects the four Scavenged items, hands each to its Keeper, and claims the Jade crystal",
   category: "QOL",
   settings: [fromStorage, toolStorages],
+  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 // the mines centre survives a script reload, same as the other crystal scripts
 const CENTER_KEY = "center";

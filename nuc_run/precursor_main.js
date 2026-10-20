@@ -27,10 +27,6 @@ module.export(module.create({
   name: "Precursor Waypoints",
   description: "Logs where Professor Robot stands in the Crystal Hollows and marks the Sapphire crystal spot",
   category: "QOL",
-  settings: [
-    ButtonSetting("Crystal Spot At My Feet", "Stand on the crystal slab and press this to re-measure it from the robot", () => calibrateFromFeet()),
-    ButtonSetting("Reset", "Forget the robot's spot and look for him again", () => setOrigin(null)),
-  ],
 }));
 
 const tracer = createTracer();
@@ -83,18 +79,6 @@ function crystalSpot() {
   return { x: origin.x + crystalOffset.x, y: origin.y + crystalOffset.y, z: origin.z + crystalOffset.z };
 }
 
-function calibrateFromFeet() {
-  if (!origin) {
-    script.chat("§bPrecursor: §cno robot logged yet, get him loaded first");
-    return;
-  }
-  const feet = player.blockPos();
-  const fy = Math.floor(feet.y);
-  // on a bottom slab your feet block is the slab itself; on a full block it's the air above it
-  const y = /slab/.test(world.blockAt(Math.floor(feet.x), fy, Math.floor(feet.z))) ? fy : fy - 1;
-  setCrystalOffset({ x: Math.floor(feet.x) - origin.x, y: y - origin.y, z: Math.floor(feet.z) - origin.z }, "measured from your feet");
-}
-
 function findRobotFeet() {
   const all = entity.near(SCAN_RADIUS).filter((e) => !e.player);
   const named = all.filter((e) => ROBOT_NAME.test(util.stripColor(e.name || "")));
@@ -120,7 +104,7 @@ function placeFromRobot(found) {
   if (!crystalOffset && Math.hypot(ref.x - origin.x, ref.z - origin.z) <= CALIBRATE_RANGE) {
     setCrystalOffset({ x: ref.x - origin.x, y: ref.y - origin.y, z: ref.z - origin.z }, "measured from 648 114 764 in this lobby");
   } else if (!crystalOffset) {
-    script.chat("§bPrecursor: §ccrystal spot not measured yet, stand on its slab and press Crystal Spot At My Feet");
+    script.chat("§bPrecursor: §ccrystal spot not measured yet (it's measured once from 648 114 764's lobby)");
   }
 }
 

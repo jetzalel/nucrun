@@ -20,7 +20,7 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 ## Modules (QOL category)
 
 - **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
-  (cyan outline) and fills the crystal slab (blue). Buttons: Crystal Spot At My Feet, Reset.
+  (cyan outline) and fills the crystal slab (blue). Both follow the robot into each new lobby on their own.
   The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
   (it's held for the click only when it's in the hotbar).
@@ -40,7 +40,7 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
   so the lowest entity within 1.2 blocks under the nameplate is taken as his feet.
 - Crystal slab = robot + a saved offset (`script.set("crystalOffset")`). It was given as 648 114 764 in the
   lobby where the city sat at 658 112 749; the first time the robot is logged within 40 blocks of that, the
-  offset is measured and saved. Re-measure by standing on the slab and pressing Crystal Spot At My Feet.
+  offset is measured and saved.
   Assumes the city is never rotated between lobbies, same as the jungle temple.
 - Standing on a bottom slab puts your feet at slab y + 0.5. If the block isn't a slab (or the given y is the
   air above one) the run falls back to a full block. The arrival check is flat distance only.

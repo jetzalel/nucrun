@@ -11,7 +11,7 @@
 
 ### Removed
 - Buttons that new lobbies made pointless: Jungle's Place At My Feet and Reset, Goblin's Find Throne Again and Reset,
-  Divan's Reset. Debug tools: Bal's Mark Spot, the placer's Log Nucleus Entities and Crystal Placer Recorder.
+  Divan's Reset, Precursor's Crystal Spot At My Feet and Reset (the slab follows the robot). Debug tools: Bal's Mark Spot, the placer's Log Nucleus Entities and Crystal Placer Recorder.
 - The governor's Bal timer takes the disengage step as our kill.
 
 ### Not yet tested in game

@@ -125,6 +125,9 @@ const KEY_TAP_TICKS = 2;
 const FLOOR_SLACK = 0.2;
 // "out of the area" only counts as having fallen below the floor this close to (or under) the estimated floor
 const BELOW_FLOOR_SLACK = 2;
+// the sidebar takes about a second to switch areas: out of the mines only counts once it has said so this long
+// (00:35, a climb back to y 69 read "outside" on 5 ticks in a row and the run gave up with 6 climbs in 0.5s)
+const OUT_CONFIRM_MS = 1200;
 // a detector reading this fresh, taken where you stand, proves you're inside (it only reads in the mines)
 const INSIDE_READ_MS = 1500;
 // a chest that vanishes before answering may come back: step this far off and read again instead of dropping the spot
@@ -389,7 +392,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
 
   // closest stand spot to `b` that you can get to: walkable first, then direct etherwarp sight, then the full planner
   // with `wantSight`, spots whose eye can reach `b` over a clear line rank first (the treasure chest gets clicked from there)
-  function planReach(b, radius, wantSight) {
+  function planReach(b, radius, wantSight, noWalk) {
     const cands = [], t0 = Date.now();
     const aim = { x: b.x + 0.5, y: b.y + 0.4, z: b.z + 0.5 };
     for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -REACH_DY; dy <= REACH_DY; dy++) {
@@ -416,7 +419,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       const total = c.score * 4 + cost * REACH_COST_WEIGHT;
       if (!best || total < best.total) best = { ...c, total, cost };
     });
-    if (best) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms${costs ? "" : " (no distances, used canReach)"}` };
+    if (best && !noWalk) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms${costs ? "" : " (no distances, used canReach)"}` };
     if (player.etherwarpSlot() < 0) return null;
     const warp = top.find((c) => etherwarp.canReach(c.x, c.y, c.z));
     if (warp) return { stand: warp, how: "warp", note: `none walkable of ${top.length}, ${warp.score.toFixed(1)} from the goal in etherwarp sight` };
@@ -716,8 +719,20 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       // fell below the floor into the next area: climb back before anything else. only at or below the floor: arriving
       // at y 91 (02:14), above the mines, the sidebar hadn't switched yet, and taking that for "fell below" marked 91 as
       // outside, which blocked learning the real floor (67), so the chest there was never clicked
-      if (h.phase !== "go" && !inDivanArea() && player.onGround() && player.y() < minFeetY() + BELOW_FLOOR_SLACK) {
+      // a walk can route under the floor too (00:34, nav took a tunnel at y 64 through magma fields toward a
+      // treasure for 50 blocks): that one is stopped, and the rest of this hunt goes by warp
+      const walkingUnder = h.phase === "go" && h.how === "walk" && h.kind !== "climb" && player.y() < minFeetY() - 1;
+      const out = (h.phase !== "go" || walkingUnder) && player.onGround() && player.y() < minFeetY() + BELOW_FLOOR_SLACK && !inDivanArea();
+      if (!out) h.outSince = 0;
+      else if (!h.outSince) h.outSince = Date.now();
+      if (out && Date.now() - h.outSince >= OUT_CONFIRM_MS) {
+        h.outSince = 0;
         const p = player.pos();
+        if (walkingUnder) {
+          nav.stop();
+          h.noWalk = true;
+          tracer.log("WARN", `the walk to ${fmtB(h.stand)} went under the mines floor at ${fmt(p)}, warping for the rest of this hunt`);
+        }
         h.climbs = (h.climbs || 0) + 1;
         if (h.climbs > CLIMB_TRIES) return finish(false, `stuck outside the Mines of Divan ("${areaLine()}") at ${fmt(p)}`);
         // standing here proves this height is outside, so the climb has to aim above it
@@ -1197,7 +1212,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     h.goStill = 0;
     h.goLastPos = player.pos();
     releaseControls();
-    const plan = planReach(b, radius, kind === "treasure");
+    // a walk this hunt already went under the floor: warp / planner only, except the short climbs back
+    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb");
     if (!plan) {
       tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
       return dropGoal(h);

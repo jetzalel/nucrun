@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
+
+### Fixed
+- Divan stopped "stuck outside the Mines of Divan" at y 69: after a climb the sidebar still said Magma Fields for a
+  moment, and each tick of that counted as another failed climb (6 in 0.5 s). Out of the area now has to hold for
+  1.2 s before it counts.
+- Divan's walk to a treasure took a tunnel under the mines floor (y 64, Magma Fields) for 50 blocks, unchecked since
+  the area check skipped walks. A walk more than a block under the floor that stays out of the area is now stopped,
+  climbed back from, and the rest of that hunt warps instead of walking.
+- Divan's scanner point jumped 7 blocks back and forth in one lobby, which threw the mines centre away as "another
+  lobby" twice; the anchor now has 8 blocks of slack (like Goblin's den).
+- Governor: "new lobby" fired every few seconds because the scanner keeps adding structures as you explore. It now
+  needs a structure it saw before to turn up more than 40 blocks away.
+
 ## 2026-10-20: Bal holds right click, fewer buttons (user)
 
 ### Changed

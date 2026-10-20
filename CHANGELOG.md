@@ -1,8 +1,10 @@
 # Changelog
 
-## 2026-10-20: Nuc Run always loops (user)
+## 2026-10-20: Nuc Run always loops, no Show in main GUI attempt (user)
 
 ### Removed
+- The load-time attempt to turn on the macro's **Show in main GUI**: Polinex refused it on every load, and Nuc Run
+  is in the macro list without it (the switch only adds a second card under Scripts).
 - **Loop**, the Nuc Run macro's setting to stop after one run. After placing all five it always starts the next run
   in the same lobby; stop the macro to end it. The `[GOV] LOOP` line now lists what the run did.
 

@@ -185,15 +185,6 @@ governor = createGovernor({
   },
 });
 
-// script macros get a "Show in main GUI" setting that starts off, which kept Nuc Run out of the macro list; turned
-// on once, then left to the user
-const SHOWN_KEY = "gov.shownInMainGui";
-if (!script.get(SHOWN_KEY)) {
-  const ok = mac.setSetting("Show in main GUI", true);
-  log("GUI", `Show in main GUI turned on for Nuc Run: ${ok}`);
-  if (ok) script.set(SHOWN_KEY, true);
-}
-
 mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
   mac.setState("NUC_RUN");

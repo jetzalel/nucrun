@@ -14,8 +14,9 @@ the first lobby re-learns them like the first run did.
 1. Reads the tab list's crystal widget and skips crystals already found or placed (logs a `TAB` line).
 2. Times every order of the crystals left (`PLAN` line) and runs the fastest. Each leg is either straight from where
    the last crystal was claimed, or `/warp nucleus` first. The nucleus has to win by 1.5 s, like Goblin's den route.
-3. **After Jungle it always warps to the nucleus**: the temple blocks every teleport item, so walking out is slow.
-   Starting the macro inside the temple warps first too.
+3. **After every module it warps to the nucleus** for now (`ALWAYS_NUC`, #16): straight-line pricing sent Goblin
+   walking out of Precursor City's maze. Only the first leg, from wherever you start, can still be walked. After Jungle
+   it would warp anyway: the temple blocks every teleport item. Starting the macro inside the temple warps first too.
 4. Bal goes first when he's up, or when his respawn shake will come before we'd get there (at least 5 s ahead).
    Otherwise his wait is part of the timing, so he's fitted in where the wait costs least.
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
@@ -43,7 +44,7 @@ nucleus warp, 2 s per leg.
 ## Not yet checked in game
 
 - Everything. First things to look for in the log: the macro shows under MACROS without `macro.export` (the gate has
-  to be the watchers module), the `TAB` line (crystal widget format guessed: `Amethyst: ✔ Found` / `✖ Not Found`),
+  to be the watchers module), the `TAB` line (crystal widget lines: `Jade: ✖ Not Found`, `Sapphire: ✖ Not Placed` = found, seen in game 2026-10-20; the placed line is still a guess),
   the scanner names in `PLAN` (a `WARN ... quadrant` line means a name didn't match), and whether `/warp nucleus`
   counts as a world change (it would stop running modules; `LOBBY` lines say when the governor saw one).
 - Bal's run going from fighting back to waiting reads as "someone else killed him". It also does that when it finds

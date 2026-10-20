@@ -86,18 +86,19 @@ module.exports = function createGovernor(env) {
     return { start: start || a.guess, end: end || start || a.guess, guessed: !start };
   }
 
-  // crystals from the tab list's crystal widget: "Amethyst: ✖ Not Found" style lines. null when it shows none
+  // crystals from the tab list's crystal widget: "Jade: ✖ Not Found", "Sapphire: ✖ Not Placed" (found, so skip it),
+  // "✔ Placed". only "<name>:" lines, so a commission naming a gemstone can't count. null when it shows none
   function tabCrystals() {
     const out = {};
     let any = false;
     for (const raw of env.tablist()) {
-      const line = String(raw);
+      const line = String(raw).replace(/§./g, "").trim();
       for (const key of TASK_KEYS) {
-        const name = AREAS[key].crystal;
-        if (!new RegExp(`\\b${name}\\b`, "i").test(line)) continue;
+        if (!new RegExp(`^${AREAS[key].crystal}:`, "i").test(line)) continue;
         any = true;
-        if (/not found|✖|❌/i.test(line)) out[key] = "missing";
+        if (/not placed/i.test(line)) out[key] = "found";
         else if (/placed/i.test(line)) out[key] = "placed";
+        else if (/not found/i.test(line)) out[key] = "missing";
         else if (/found|✔|✓/i.test(line)) out[key] = "found";
       }
     }

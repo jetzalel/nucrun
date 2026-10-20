@@ -117,6 +117,7 @@ function run(scenario) {
   if (scenario === "baldead") timer.onChat("Bal looks weak and tired and retreats into the lava...");
   if (scenario === "balup") timer.onChat("The ground starts to shake and the lava bubbles...");
   if (scenario === "playerchat") timer.onChat("[MVP+] someone: Bal looks weak and tired");
+  if (scenario === "tabnotplaced") tab = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Placed", " Topaz: ✖ Not Found", " Mining Speed Boost: Available", " Jade Gemstone Collector: 12/300"];
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him

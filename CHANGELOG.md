@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-20: tab list "Not Placed" counts as found (user)
+
+### Fixed
+- The crystal widget says `Sapphire: ✖ Not Placed` for a crystal you found but haven't placed. The ✖ made the
+  governor read it as missing, so it would have run that area again. "Not Placed" is now found (skipped), and only
+  `<Crystal>:` lines count, so a commission naming a gemstone can't change a crystal's state.
+
 ## 2026-10-20: every leg after a module goes through /warp nucleus (user)
 
 ### Changed

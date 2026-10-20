@@ -44,7 +44,7 @@ nucleus warp, 2 s per leg.
 ## Not yet checked in game
 
 - Everything. First things to look for in the log: the macro shows under MACROS without `macro.export` (the gate has
-  to be the watchers module), the `TAB` line (crystal widget format guessed: `Amethyst: ✔ Found` / `✖ Not Found`),
+  to be the watchers module), the `TAB` line (crystal widget lines: `Jade: ✖ Not Found`, `Sapphire: ✖ Not Placed` = found, seen in game 2026-10-20; the placed line is still a guess),
   the scanner names in `PLAN` (a `WARN ... quadrant` line means a name didn't match), and whether `/warp nucleus`
   counts as a world change (it would stop running modules; `LOBBY` lines say when the governor saw one).
 - Bal's run going from fighting back to waiting reads as "someone else killed him". It also does that when it finds

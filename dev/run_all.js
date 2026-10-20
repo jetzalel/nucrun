@@ -63,6 +63,7 @@ const CASES = [
   ["governor: bal timer from the kill line, bal goes when his respawn beats the trip", "governor_dry.js", ["baldead"], {}, [/BAL kill \("Bal looks weak/, /PLAN next bal .*bal wait ~\d+s.*Bal 6s/, /==> stopped ok=true/]],
   ["governor: bal up after a shake jumps the queue", "governor_dry.js", ["balup"], {}, [/BAL up \(ground shake\)/, /^0\.1s \[GOV\] PLAN next bal/m]],
   ["governor: player chat never starts the bal timer", "governor_dry.js", ["playerchat"], {}, [/PLAN next jungle .*Bal \?\?\?/], [/BAL kill \("/]],
+  ["governor: tab list \"Not Placed\" counts as found, commissions ignored", "governor_dry.js", ["tabnotplaced"], {}, [/TAB crystals: jungle missing, precursor found, goblin missing, divan missing, bal missing/], [/START precursor/]],
   ["governor: tab list crystals already found or placed are skipped", "governor_dry.js", ["tab"], {}, [/TAB crystals: jungle found, precursor missing, goblin missing, divan placed, bal missing/, /done precursor, goblin, bal/], [/START jungle/, /START divan/]],
   ["governor: a failed module warps to the nucleus and retries", "governor_dry.js", ["fail"], {}, [/RETRY precursor failed/, /PLAN next precursor via \/warp nucleus/, /==> stopped ok=true/]],
   ["governor: dormant bal is left for later and come back to", "governor_dry.js", ["baldormant"], {}, [/doing the rest first/, /PLAN next precursor/, /PLAN next bal .*bal wait/, /done jungle, precursor, goblin, divan, bal/]],

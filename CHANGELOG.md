@@ -10,6 +10,9 @@
 - Removed the stand-column search, the standing spot 6.5 blocks in, and the label-column aim.
 - Crystal Placer and Crystal Placer Run are one module now, **Crystal Placer**, which runs the placer. The 02:38 test
   never placed anything because only the old marker module (with a keybind) was turned on; it did nothing alone.
+- Crystal Placer lands a block closer: eyes within 2.8 of the box, 3.8 only where nothing closer is open (user).
+- Nuc Run: script macros get a "Show in main GUI" setting that starts off, which kept it out of the macro list. The
+  script turns it on once; after that it's left to you.
 
 ## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
 

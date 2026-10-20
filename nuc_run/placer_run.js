@@ -23,8 +23,10 @@ const BOXES = [
 // a slot's hologram stands float over the middle of its box; their text only loads within ~15 blocks
 const STAND_MAX_DY = 10;
 const CLICK_REACH = 4.5;
-// landing spots for the etherwarp: eyes this close to the box, at least this far out from it (not in the pit)
-const LAND_REACH = 3.8;
+// landing spots for the etherwarp: eyes this close to the box (a block closer than 3.8, the user's call; 3.8 only
+// where nothing closer is open), at least this far out from it (not in the pit)
+const LAND_REACH = 2.8;
+const LAND_REACH_FALLBACK = 3.8;
 const LAND_MIN_GAP = 1;
 const LAND_SEARCH = 5;
 const LAND_FLOORS = [112, 104];
@@ -92,7 +94,7 @@ function findSlots() {
 
 // where to etherwarp for a slot: an open floor block outside its box, eyes within LAND_REACH of it, nearest the
 // middle of the nucleus first (that side always has floor; the outer side is the cave wall)
-function landingSpot(s) {
+function landingSpot(s, maxReach) {
   const b = s.box;
   let best = null;
   for (let x = b.min.x - LAND_SEARCH; x < b.max.x + LAND_SEARCH; x++) {
@@ -102,7 +104,7 @@ function landingSpot(s) {
         if (!world.isSolid({ x, y, z }) || world.blockAt(x, y, z) === "minecraft:barrier") continue;
         if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) break;
         const reach = boxDist(b, { x: x + 0.5, y: y + 1 + 1.62, z: z + 0.5 });
-        if (reach > LAND_REACH) break;
+        if (reach > maxReach) break;
         const score = flatDist({ x: x + 0.5, z: z + 0.5 }, NUCLEUS);
         if (!best || score < best.score) best = { x, y, z, reach, score };
         break;
@@ -315,9 +317,9 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: eyes ${eyeReach(s).toFixed(1)} blocks from its box`);
       if (eyeReach(s) <= LAND_REACH) return enter("click");
-      run.spot = landingSpot(s);
+      run.spot = landingSpot(s, LAND_REACH) || landingSpot(s, LAND_REACH_FALLBACK);
       if (!run.spot) {
-        tracer.log("WARN", `no open floor within ${LAND_REACH} of ${label(s)}'s box, walking`);
+        tracer.log("WARN", `no open floor within ${LAND_REACH_FALLBACK} of ${label(s)}'s box, walking`);
         return enter("walkTo");
       }
       enter(player.etherwarpSlot() >= 0 ? "warp" : "walkTo");

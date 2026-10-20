@@ -27,8 +27,9 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
 - **Labels**: a slot's hologram stands float over its box. Up close, a crystal you haven't got reads
   `<name> Crystal / Find this Crystal in the <area> / and place it here!` and is skipped without clicking (from
   afar the label is blank, so the click's reply is what skips it then).
-- **Order**: nearest box first. If your eyes are within 3.8 blocks of it, it clicks from where you are. Otherwise it
-  etherwarps onto open floor beside the box (outside it, two blocks of air, eyes within 3.8 of it), choosing the
+- **Order**: nearest box first. If your eyes are within 2.8 blocks of it, it clicks from where you are. Otherwise it
+  etherwarps onto open floor beside the box (outside it, two blocks of air, eyes within 2.8 of it, or 3.8 where
+  nothing closer is open), choosing the
   spot nearest the middle of the nucleus. With no etherwarp item, or if the warp fails or takes over 6 s, it walks
   there instead.
 - **Hand**: before clicking it switches to an empty hotbar slot, or else anything that isn't a teleport item (the

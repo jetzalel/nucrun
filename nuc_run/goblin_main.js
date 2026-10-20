@@ -203,12 +203,9 @@ function checkLobby() {
   }
 }
 
-// a world change keeps the saved spot (user: persist unless updated); marked unverified, so this lobby's scanner
-// or the real thing replaces it as soon as either disagrees
 on("worldLoad", () => {
-  if (king) setKing({ ...king, from: "restored" });
-  // the den is kept too but scanned for again; a scan that finds it elsewhere replaces it
-  if (den) den.from = "structure";
+  setKing(null);
+  den = null;
   stopScanner();
   if (runner.running()) runner.abort("world changed");
 });

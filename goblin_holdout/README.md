@@ -26,7 +26,7 @@ Polinex's structure scanner points are fixed relative to their structures (featu
 queen is the den). King Yolkar's feet = king point + offset, the throne anchor and its rotation = queen point +
 offset; both are measured the first time each loads (`[GBH] ANCHOR ...`) and saved for good (`kingStructureOffset`,
 `denStructureOffset`). Later lobbies place both from the scanner alone; the real king and the block scan replace the
-estimates when they load. The king and den are kept across world changes and script reloads; one held from another lobby
+estimates when they load. A king or den held from another lobby (restored after a reload, or a missed lobby change)
 is checked against this lobby's scanner once a second and replaced. The queen's scanner point isn't exact (it
 alternated between two spots 6 blocks apart in one lobby), so the den is only called stale beyond 8 blocks. Before the king's first measurement, starting the run with no king logged travels
 (`locate.js`) to the scanner's king until he loads.

@@ -30,8 +30,7 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   ("Jungle Temple") once the offset has been measured (see Finding the temple), and re-places itself in a new lobby.
   Setting: Show Anchor.
   TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
-  A world change (warp, new lobby) keeps the origin too. A kept or restored origin is checked against this lobby's
-  structure scanner and replaced if it's from another lobby, or by the guardians once they load.
+  A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
   It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
   either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all

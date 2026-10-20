@@ -118,10 +118,8 @@ function checkLobby() {
   }
 }
 
-// a world change keeps the saved spot (user: persist unless updated); marked unverified, so this lobby's scanner
-// or the real thing replaces it as soon as either disagrees
 on("worldLoad", () => {
-  if (center) setCenter({ ...center, score: -1, from: "restored" });
+  setCenter(null);
   if (runner.running()) runner.abort("world changed");
 });
 

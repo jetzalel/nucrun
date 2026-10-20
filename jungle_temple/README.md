@@ -11,11 +11,11 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `main.js` | Temple waypoints (from Mado's Nucleus Utilities), module toggles, event hooks |
 | `run.js` | **Jungle Temple Run**: guardian → key → etherwarp green → orange → hands off to the skip |
 | `skip.js` | Armadillo wall clip and the crystal claim |
-| `trace.js` | `[JTS]` debug trace in `latest.log` (also the manual-run recorder) |
+| `trace.js` | `[JTS]` debug trace in `latest.log` |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
-| `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
+| `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
 Stub tests (fake Polinex globals) live outside the scripts folder so Polinex doesn't scan them:
@@ -27,14 +27,15 @@ They're crude (no walls, instant clips); in-game logs are the real test.
 
 - **Jungle Temple Waypoints** — main module; must be on, its toggle gates every hook in the script.
   Auto-places once both Kalhuiki Door Guardians are loaded, or straight from Polinex's structure scanner
-  ("Jungle Temple") once the offset has been measured (see Finding the temple). Buttons: Place At My Feet, Reset, Show Anchor.
+  ("Jungle Temple") once the offset has been measured (see Finding the temple), and re-places itself in a new lobby.
+  Setting: Show Anchor.
   TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
   A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
-- **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away). Setting **High Ping
-  Retry** (off by default): cornering or pushing on the armadillo without moving at all for 1.2 s, it holds sneak
-  to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
-- **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).
+  It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
+  either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all
+  for 1.2 s, it holds sneak to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
+  The separate Skip and Skip Recorder toggles are gone (2026-10-20, user).
 
 ## Finding the temple
 
@@ -42,8 +43,7 @@ Polinex's structure scanner point for the temple is fixed relative to the temple
 an offset. The offset is measured the first time the guardians load (`[JTS] ANCHOR ...` in `latest.log`) and saved
 for good (`script.set("structureOffset")`); every later lobby places the waypoints from the scanner alone, and the
 guardians replace that estimate when they load. Before the first measurement, starting the run with no waypoints
-travels (`locate.js`) to the scanner's temple until the guardians load. Place At My Feet and restored origins are
-never replaced.
+travels (`locate.js`) to the scanner's temple until the guardians load.
 
 ## Geometry
 

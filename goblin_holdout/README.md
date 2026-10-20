@@ -16,7 +16,7 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 
 ## Modules (QOL category)
 
-- **Goblin Holdout Waypoints**: logs the king and the throne. Buttons: Find Throne Again, Reset.
+- **Goblin Holdout Waypoints**: logs the king and the throne, and re-finds both in a new lobby.
 - **Goblin Holdout Run**: needs a plain **Goblin Egg** (coloured eggs are skipped so they aren't wasted).
   Setting **Nucleus Shortcut** (on): allow `/warp nucleus` to the den when that route is faster.
 

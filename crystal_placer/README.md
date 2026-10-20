@@ -7,7 +7,7 @@ the Governor once all five are collected; for now it runs on its own.
 
 | File | What it is |
 | --- | --- |
-| `main.js` | **Crystal Placer** (outlines the five slots, Log Nucleus Entities button) and **Crystal Placer Run** |
+| `main.js` | **Crystal Placer** (marks the barrier being clicked) and **Crystal Placer Run** |
 | `run.js` | The run: travel → find → (walk → click) per slot → summary |
 | `trace.js` | `[NUC]` trace lines in `latest.log` |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
@@ -44,12 +44,6 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
 **Click Uncollected** (setting on Crystal Placer Run, off by default): a test switch that clicks slots whose crystal
 isn't collected yet too. The game answers `You have not found this Crystal yet!`, logged as `the click worked`, so
 the clicking can be checked in a lobby with nothing to place.
-
-## Crystal Placer Recorder
-
-Turn on **Crystal Placer Recorder**, click slots by hand, and turn it off. Each right click logs a `[NUC] REC` line
-with the block and entity under your crosshair, where you stood and what you held, and the chat that came back.
-That's how the barrier blocks were found (every manual click hit one) and is the way to check anything new.
 
 ## Not verified in game yet
 

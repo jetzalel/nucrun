@@ -1,13 +1,15 @@
 # Changelog
 
-## 2026-10-20: Nuc Run macro under Crystal Hollows, settings on the macro page (user)
+## 2026-10-20: Nuc Run macro under Crystal Hollows, every setting on the macro page (user)
 
 ### Changed
-- The Nuc Run macro moved from its own "Nuc Run" subcategory to "Crystal Hollows", next to the native Crystal Hollows
-  macros, so it groups under that island instead of Anywhere. Polinex has no island setting for script macros; check
-  in game that the Islands view picked it up.
-- **Loop** and **HUD Panel** moved from Nuc Run Watchers to the macro's own settings page (it only had "Show in main
-  GUI"). Both reset to their default (on) once. Start / Stop stays on Nuc Run Watchers.
+- The Nuc Run macro moved from its own "Nuc Run" subcategory to "Crystal Hollows" (the macros tab). The Islands view
+  still lists it under Anywhere: Polinex has no island setting for script macros.
+- Every setting moved onto the macro's own settings page (it only had "Show in main GUI"), with a **Section** dropdown:
+  Nuc Run (Loop, HUD Panel), Jungle Temple, Goblin Holdout, Bal, Crystal Placer. The bundled module cards have no
+  settings now; values reset to their defaults once. Start / Stop stays on Nuc Run Watchers.
+- Bal Starter reads its settings from the setting handles instead of `mod.setting(name)`, so they work wherever
+  they're attached.
 
 ## 2026-10-20: travel only keeps 25 blocks clear of the Goblin Queen's crystal, not the whole den (user)
 

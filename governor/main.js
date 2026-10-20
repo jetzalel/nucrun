@@ -67,6 +67,9 @@ function storeFor(ns) {
 
 const SHARED = ["travel", "locate", "runstat"];
 const handles = {};
+// every module's settings go on the macro's page instead of their own cards, one section shown at a time
+const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
+const movedSettings = [];
 const runEvents = [];
 
 // loads <prefix>_main.js with its own require (files of that module, then the shared ones), store and module shim
@@ -79,7 +82,10 @@ function mount(prefix, key) {
     const factory = require(`./${SHARED.includes(name) ? "shared" : prefix}_${name}`);
     const m = {
       exports: {},
-      create: (cfg) => (handles[cfg.name] = module.create({ ...cfg, category: CATEGORY, subcategory: SUBCATEGORY })),
+      create: (cfg) => {
+        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting });
+        return (handles[cfg.name] = module.create({ ...cfg, settings: [], category: CATEGORY, subcategory: SUBCATEGORY }));
+      },
       export: () => {},
       get: (n) => module.get(n),
     };
@@ -118,11 +124,19 @@ const modules = {
 
 const balTimer = createBalTimer(log);
 
+const GENERAL = "Nuc Run";
+const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
+const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
+const shownIn = (name) => () => section.value === name;
+loop.visibleWhen(shownIn(GENERAL));
+showPanel.visibleWhen(shownIn(GENERAL));
+for (const m of movedSettings) m.setting.visibleWhen(shownIn(m.section));
+
 const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [loop, showPanel],
+  settings: [section, loop, showPanel, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick

@@ -5,6 +5,9 @@ One folder script with every crystal module in it, run by the **Nuc Run** macro.
 it makes) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
 (unbound at first). Grep `latest.log` for `[GOV]`.
 
+Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows): pick a **Section** (Nuc Run, Jungle Temple,
+Goblin Holdout, Bal, Crystal Placer) to show that area's settings. The bundled module cards have none of their own.
+
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
 would watch and click at once. Their learned structure offsets don't carry over (each script has its own store), so
 the first lobby re-learns them like the first run did.

@@ -168,14 +168,15 @@ function mount() {
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
-    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; } }),
+    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; }, visibleWhen() { return this; } }), ButtonSetting: (n) => ({ name: n }),
+    SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
-    TextSetting: (n) => ({ name: n }), DropdownSetting: (n) => ({ name: n }), ColorSetting: (n) => ({ name: n }),
+    TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => ({ name: `${n} (${opts.join("/")})`, value: v }), ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
   const moduleGlobal = {
-    create: (cfg) => { created.push(`module ${cfg.name}${cfg.subcategory === "Nuc Run" ? "" : " (not under Nuc Run)"}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
+    create: (cfg) => { created.push(`module ${cfg.name}${cfg.subcategory === "Nuc Run" ? "" : " (not under Nuc Run)"}${cfg.settings && cfg.settings.length && cfg.name !== "Nuc Run Watchers" ? " (settings left on module)" : ""}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
     export: (h) => { exported = h.cfg.name; },
     get: () => null,
   };

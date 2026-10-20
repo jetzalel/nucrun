@@ -88,18 +88,16 @@ const watcher = module.create({
 });
 module.export(watcher);
 
+const weaponSlot = SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1);
+const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true);
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
+const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1).dependsOn(swapSetting);
+const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1).dependsOn(swapSetting);
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
-  settings: [
-    SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1),
-    BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true),
-    swapSetting,
-    SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1).dependsOn(swapSetting),
-    SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1).dependsOn(swapSetting),
-  ],
+  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
   onEnable: () => start(),
   onDisable: () => {
     if (!run) return;
@@ -246,7 +244,7 @@ function cloakTick() {
 
 // set up at the start of a run; null when the option is off or there's no cloak in the hotbar
 function cloakSetup() {
-  if (!mod.setting("Wither Cloak")) return null;
+  if (!witherCloak.value) return null;
   const slot = findCloakSlot();
   if (slot < 0) {
     log("CLOAK", "Wither Cloak option is on but there's no Wither Cloak Sword in the hotbar, fighting without it");
@@ -315,8 +313,8 @@ function loadoutStep(target, next, onDone) {
   log("LOADOUT", `clicked loadout ${target} (menu slot ${slot}) #${s.clicks}`);
 }
 
-const loadoutSwap = () => !!mod.setting("Loadout Swap");
-const loadoutNo = (name) => Math.max(1, Math.min(12, Math.round(mod.setting(name))));
+const loadoutSwap = () => !!swapSetting.value;
+const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
 const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
 
 function toClaim() {
@@ -484,7 +482,7 @@ function isBow(slot) {
 // the etherwarp item is never a weapon: right clicking it casts instant transmission at bal
 function findBowSlot() {
   const ether = player.etherwarpSlot();
-  const wanted = Math.round(mod.setting("Weapon Slot")) - 1;
+  const wanted = Math.round(weaponSlot.value) - 1;
   if (wanted !== ether && isBow(wanted)) return wanted;
   for (let i = 0; i < 9; i++) if (i !== ether && isBow(i)) return i;
   return -1;
@@ -703,14 +701,14 @@ const STEPS = {
 
   // the new loadout's hotbar is different: find the bow and the cloak again
   fightLoadout() {
-    loadoutStep(loadoutNo("Fight Loadout"), "wait", () => {
+    loadoutStep(loadoutNo(fightLoadout), "wait", () => {
       run.bowSlot = undefined;
       run.cloak = cloakSetup();
     });
   },
 
   returnLoadout() {
-    loadoutStep(loadoutNo("Return Loadout"), "claim");
+    loadoutStep(loadoutNo(returnLoadout), "claim");
   },
 
   // face the claim block on the cage roof and click it, up to CLAIM_CLICKS times until the claim line shows

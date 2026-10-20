@@ -13,8 +13,9 @@ global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ na
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
 global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-global.SliderSetting = (n, d, a, b, v) => ({ n, value: v, dependsOn() { return this; } });
-global.BooleanSetting = (n, d, v) => ({ n, value: v });
+const SETTING_VALUES = { "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
+global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v, dependsOn() { return this; } });
+global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
 // cage anchor (700, 51, 466): barriers x 695..705 z 461..471 on two layers
 const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y === 51 || y === 52);
 global.world = { blockAt: (x, y, z) => (barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };

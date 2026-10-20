@@ -15,8 +15,7 @@ global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () =>
   // TAB=1: the crystal widget as seen in game: Jade placed, and a stale "Not Found" for Amber, which is placeable
   tablist: () => (process.env.TAB ? ["Crystals:", " §aJade: §a✔ Placed", " §6Amber: §c✖ Not Found", " §5Amethyst: §e✖ Not Placed", " §bSapphire: §c✖ Not Found", " §eTopaz: §e✖ Not Placed"] : []) }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-// CLICK_UNCOLLECTED=1 turns on the run's test switch
-global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && process.env.CLICK_UNCOLLECTED ? true : v });
+global.BooleanSetting = (n, d, v) => ({ n, value: v });
 global.esp = { blockOutline() {}, blockFill() {} };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });
 const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };

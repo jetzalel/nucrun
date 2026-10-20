@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-20: Crystal Placer has no settings (user)
+
+### Removed
+- **Click Uncollected**, the placer's only setting (a test switch that also clicked crystals not collected yet), and
+  the code behind it. The Section dropdown no longer lists Crystal Placer.
+
 ## 2026-10-20: Divan takes the Scavenged tools out of storage instead of hunting them (user)
 
 ### Added

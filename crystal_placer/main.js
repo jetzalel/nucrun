@@ -6,8 +6,7 @@ const createRunner = require("./run");
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 
 const tracer = createTracer();
-const clickUncollected = BooleanSetting("Click Uncollected", "Testing only: also click crystals you haven't found yet", false);
-const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncollected: () => clickUncollected.value });
+const runner = createRunner(tracer, () => runModule.toggle(false));
 
 // one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind
 // did nothing)
@@ -19,7 +18,6 @@ const runModule = module.create({
   name: "Crystal Placer",
   description: "Etherwarps beside each crystal box at the Crystal Nucleus, places all five, then walks onto the loot",
   category: "QOL",
-  settings: [clickUncollected],
   onEnable: () => {
     if (Date.now() - loadedAt < RESTORE_MS) restoredOn = true;
     else runner.start();

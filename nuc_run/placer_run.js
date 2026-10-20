@@ -176,9 +176,7 @@ function logEntities(log) {
   return list.length;
 }
 
-// opts.clickUncollected(): test switch, click slots whose label says the crystal isn't collected yet (the server
-// answers "You have not found this Crystal yet!", which shows the click works)
-module.exports = function createRunner(tracer, onEnd, opts = {}) {
+module.exports = function createRunner(tracer, onEnd) {
   let run = null;
   const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
@@ -268,7 +266,6 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
     return false;
   }
 
-  const testing = () => !!(opts.clickUncollected && opts.clickUncollected());
   const slot = () => run.slots[run.current];
   const label = (s) => s.name;
   // re-read a slot's label (it only loads up close)
@@ -338,7 +335,7 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       run.target = null;
       run.spot = null;
       const s = refresh(run.current);
-      if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
+      if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: eyes ${eyeReach(s).toFixed(1)} blocks from its box`);
       if (eyeReach(s) <= LAND_REACH) return enter("click");
       run.spot = landingSpot(s, LAND_REACH) || landingSpot(s, LAND_REACH_FALLBACK);
@@ -392,7 +389,7 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       const s = slot();
       if (!run.clickedAt && !run.tries) {
         refresh(run.current);
-        if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
+        if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       }
       if (run.clickedAt) {
         const placed = tracer.chatSince(run.clickedAt, PLACED);
@@ -409,10 +406,7 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
           return enter("next");
         }
         const notFound = tracer.chatSince(run.clickedAt, NOT_FOUND);
-        if (notFound) {
-          if (testing()) tracer.log("PLACE", `${s.name}: the click worked, the server answered "${notFound.text}"`);
-          return skip(`not collected yet ("${notFound.text}")`, true);
-        }
+        if (notFound) return skip(`not collected yet ("${notFound.text}")`, true);
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);

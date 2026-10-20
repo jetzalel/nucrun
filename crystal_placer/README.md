@@ -45,10 +45,6 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   Picking some up sends the rest to the inventory.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
 
-**Click Uncollected** (setting on Crystal Placer, off by default): a test switch that clicks slots whose crystal
-isn't collected yet too. The game answers `You have not found this Crystal yet!`, logged as `the click worked`, so
-the clicking can be checked in a lobby with nothing to place.
-
 ## Not verified in game yet
 
 - A crystal actually being placed by the run: the recorded clicks were all on uncollected crystals ("You have not

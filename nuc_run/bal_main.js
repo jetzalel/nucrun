@@ -58,6 +58,13 @@ const VEIL_COOLDOWN = /on cooldown/i;
 const CLOAK_CONFIRM_MS = 1500;
 const CLOAK_TRIES = 3;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
+// loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
+// commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
+const EQUIPPED = /equipped/i;
+const EQUIPPED_LOADOUT = /equipped loadout (\d{1,2})\b/i;
+const LOADOUT_OPEN_TIMEOUT_MS = 6000;
+const LOADOUT_CONFIRM_RETRY_MS = 600;
+const LOADOUT_MAX_CLICKS = 3;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
@@ -86,6 +93,9 @@ const mod = module.create({
     SliderSetting("Weapon Slot", "Hotbar slot (1-9) of your bow; ignored if it holds no bow, then the first bow in the hotbar is used", 1, 9, 1),
     SliderSetting("Shot Delay", "Milliseconds between right clicks while shooting", 100, 1000, 250, 10),
     BooleanSetting("Wither Cloak", "Keep the Wither Cloak's Creeper Veil on while fighting Bal (gets around his hit cooldown). Turn off if you don't have the cloak", true),
+    BooleanSetting("Loadout Swap", "Swap to the Fight Loadout once on the ledge, and to the Return Loadout before the crystal claim", false),
+    SliderSetting("Fight Loadout", "Loadout (1-12) to fight Bal in", 1, 12, 1),
+    SliderSetting("Return Loadout", "Loadout (1-12) to swap back to before the crystal claim", 1, 12, 1),
   ],
   onEnable: () => start(),
   onDisable: () => {
@@ -104,6 +114,9 @@ let markPending = false;
 let balSpawn = null;
 let balCubeId = -1;
 let tickNo = 0;
+// last loadout the server confirmed, so a swap to the one already on is skipped; -1 when unknown
+let equippedLoadout = -1;
+let equippedFlag = -1;
 const chat = [];
 // cubes ruled out as bal this lobby (a yog with more hp than bal can have)
 const notBal = new Set();
@@ -128,6 +141,8 @@ function say(msg) {
 // network thread: only queue it
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
+  const m = EQUIPPED_LOADOUT.exec(strip(text));
+  if (m) equippedFlag = parseInt(m[1], 10);
   if (chat.length > 40) chat.shift();
 });
 
@@ -185,6 +200,78 @@ function cloakSetup() {
   return { slot, wanted: false, active: false, tries: 0, usedAt: 0, nextUse: 0, gaveUp: false };
 }
 
+// switched off so it stops draining mana; a later "de-activated" line just confirms it
+function cloakOff() {
+  if (!run.cloak || !run.cloak.active) return;
+  player.useItem(run.cloak.slot);
+  log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
+}
+
+// /loadout, click the loadout's slot (3 per row from slot 14), wait for the "equipped" line, then onDone and `next`.
+// no confirmation after LOADOUT_MAX_CLICKS carries on anyway, like the commission claimer
+function loadoutStep(target, next, onDone) {
+  const s = run.ld || (run.ld = { stage: "send", clicks: 0 });
+  const now = Date.now();
+  const done = (why) => {
+    if (inventory.isOpen()) inventory.close();
+    run.ld = null;
+    log("LOADOUT", why);
+    if (onDone) onDone();
+    enter(next);
+  };
+  if (s.stage === "send") {
+    if (equippedLoadout === target) return done(`loadout ${target} is already on`);
+    releaseControls();
+    player.sendCommand("loadout");
+    Object.assign(s, { stage: "open", sentAt: now });
+    log("LOADOUT", `/loadout to equip loadout ${target} (was ${equippedLoadout < 0 ? "unknown" : equippedLoadout})`);
+    return;
+  }
+  if (s.stage === "open") {
+    if (!inventory.isOpen() || !/loadout/i.test(inventory.name())) {
+      if (now - s.sentAt > LOADOUT_OPEN_TIMEOUT_MS) finish(false, "loadout menu never opened");
+      return;
+    }
+    if (!s.clickAfter) {
+      s.clickAfter = now + rand(300, 600);
+      return;
+    }
+    if (now < s.clickAfter) return;
+    s.stage = "confirm";
+  }
+  const got = chatSince(s.sentAt, EQUIPPED);
+  if (got) {
+    const m = EQUIPPED_LOADOUT.exec(got.text);
+    equippedLoadout = m ? parseInt(m[1], 10) : target;
+    return done(`equipped loadout ${target} ("${got.text}") after ${s.clicks} click(s)`);
+  }
+  if (s.clicks && now - s.clickAt < LOADOUT_CONFIRM_RETRY_MS) return;
+  if (s.clicks >= LOADOUT_MAX_CLICKS) {
+    equippedLoadout = -1;
+    script.chat(`§cBal: §eno confirmation for loadout ${target}, carrying on`);
+    return done(`no "equipped" line after ${s.clicks} clicks on loadout ${target}, carrying on`);
+  }
+  if (!inventory.isOpen()) return;
+  const slot = 14 + Math.floor((target - 1) / 3) * 9 + (target - 1) % 3;
+  inventory.clickSlot(slot, 0, "PICKUP");
+  s.clicks++;
+  s.clickAt = now;
+  log("LOADOUT", `clicked loadout ${target} (menu slot ${slot}) #${s.clicks}`);
+}
+
+const loadoutSwap = () => !!mod.setting("Loadout Swap");
+const loadoutNo = (name) => Math.max(1, Math.min(12, Math.round(mod.setting(name))));
+const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
+
+function toClaim() {
+  rotation.generalStopRotation();
+  if (!loadoutSwap()) return enter("claim");
+  // the swap rearranges the hotbar, so the cloak's slot is only right before it
+  cloakOff();
+  run.cloak = null;
+  enter("returnLoadout");
+}
+
 function releaseControls() {
   nav.stop();
   etherwarp.stop();
@@ -216,11 +303,8 @@ function recover(reason) {
 function finish(ok, reason) {
   if (!run) return;
   if (!ok && recover(reason)) return;
-  if (run.cloak && run.cloak.active) {
-    // switched off so it stops draining mana; a later "de-activated" line just confirms it
-    player.useItem(run.cloak.slot);
-    log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
-  }
+  if (run.ld && inventory.isOpen()) inventory.close();
+  cloakOff();
   if (run.trip) run.trip.stop();
   releaseControls();
   player.setKey("sprint", false);
@@ -435,7 +519,7 @@ const STEPS = {
     run.trip = null;
     if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
     log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
-    enter("wait");
+    enter(afterLedge());
   },
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
@@ -514,16 +598,14 @@ const STEPS = {
         return enter("wait");
       }
       log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
-      rotation.generalStopRotation();
-      return enter("claim");
+      return toClaim();
     }
     if (tag && cube && tag.y > cube.y) run.tagRise = tag.y - cube.y;
     if (tag || cube) run.gone = 0;
     else if (++run.gone >= GONE_TICKS) {
       if (!run.shots) return finish(false, "lost Bal before shooting him");
       log("BOSS", `nametag and cube ${run.cubeId} gone after ${run.shots} shots`);
-      rotation.generalStopRotation();
-      return enter("claim");
+      return toClaim();
     }
     if (!cube) {
       if (run.stepTicks % 20 === 0) log("FIGHT", `cube ${run.cubeId} not loaded, tag=${!!tag}, holding fire`);
@@ -538,6 +620,18 @@ const STEPS = {
     run.shots++;
     run.nextShot = Date.now() + rand(0.9, 1.1) * mod.setting("Shot Delay");
     if (run.shots % 20 === 1) log("SHOOT", `shot #${run.shots} at cube ${cube.id} ${fmt(p)} hp=${cube.health}`);
+  },
+
+  // the new loadout's hotbar is different: find the bow and the cloak again
+  fightLoadout() {
+    loadoutStep(loadoutNo("Fight Loadout"), "wait", () => {
+      run.bowSlot = undefined;
+      run.cloak = cloakSetup();
+    });
+  },
+
+  returnLoadout() {
+    loadoutStep(loadoutNo("Return Loadout"), "claim");
   },
 
   // face the claim block on the cage roof and click it, up to CLAIM_CLICKS times until the claim line shows
@@ -597,7 +691,7 @@ function start() {
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
     + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
-  enter(distToStand() <= ARRIVED ? "wait" : "travel");
+  enter(distToStand() <= ARRIVED ? afterLedge() : "travel");
 }
 
 function stopEarly(reason) {
@@ -623,6 +717,10 @@ on("worldLoad", () => {
 on("render2d", () => stats.draw());
 
 on("tick", () => {
+  if (equippedFlag !== -1) {
+    equippedLoadout = equippedFlag;
+    equippedFlag = -1;
+  }
   if (++tickNo % 20 === 0) watchBal();
   if (markPending) {
     markPending = false;

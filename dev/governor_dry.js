@@ -69,7 +69,11 @@ function run(scenario) {
           return;
         }
         if (live.step !== "travel" && now - live.workAt >= live.work * 1000) {
-          if (key === "bal") emit(key, { type: "step", title, step: "claim" });
+          if (key === "bal") {
+            // loadout swap on: his death goes to the return swap first, then the claim
+            if (scenario === "balloadout") emit(key, { type: "step", title, step: "returnLoadout" });
+            emit(key, { type: "step", title, step: "claim" });
+          }
           const fail = scenario === "fail" && key === "precursor" && !fakeModule.failedOnce;
           if (fail) fakeModule.failedOnce = true;
           live = null;

@@ -57,6 +57,7 @@ const CASES = [
   ["governor: tab list crystals already found or placed are skipped", "governor_dry.js", ["tab"], {}, [/TAB crystals: jungle found, precursor missing, goblin missing, divan placed, bal missing/, /done goblin, bal, precursor/], [/START jungle/, /START divan/]],
   ["governor: a failed module warps to the nucleus and retries", "governor_dry.js", ["fail"], {}, [/RETRY precursor failed/, /PLAN next precursor via \/warp nucleus/, /==> stopped ok=true/]],
   ["governor: dormant bal is left for later and come back to", "governor_dry.js", ["baldormant"], {}, [/doing the rest first/, /PLAN next precursor/, /PLAN next bal .*bal wait/, /done jungle, goblin, divan, precursor, bal/]],
+  ["governor: bal's loadout swap still counts as one kill", "governor_dry.js", ["balloadout"], {}, [/BAL kill \(our bal run saw him die\)/, /==> stopped ok=true/], [/BAL kill[^\n]*\n[\s\S]*BAL kill/]],
   ["governor: nuc_run/ mounts every module behind one gate", "governor_dry.js", ["mount"], {}, [/^module Nuc Run Watchers\n/, /exported gate: Nuc Run Watchers/, /module Jungle Temple Run/, /module Bal Starter/, /module Crystal Placer Run/, /macro Nuc Run/]],
 ];
 

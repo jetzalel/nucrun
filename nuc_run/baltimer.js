@@ -65,7 +65,8 @@ module.exports = function createBalTimer(log, opts = {}) {
     // means someone else killed him before we shot
     onBalStep(step, prev) {
       if (step === "fight") up("bal run is fighting");
-      else if (step === "claim") kill("our bal run saw him die");
+      // with loadout swap on, his death goes to the return loadout swap first, then the claim
+      else if (step === "returnLoadout" || (step === "claim" && prev === "fight")) kill("our bal run saw him die");
       else if (step === "wait" && prev === "fight") kill("he died before we shot");
     },
 

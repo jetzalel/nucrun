@@ -172,7 +172,7 @@ function mount() {
     SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
-    TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => ({ name: `${n} (${opts.join("/")})`, value: v }), ColorSetting: (n) => ({ name: n }),
+    TextSetting: (n) => ({ name: n }), MultiBoolSetting: (n, d, opts, v) => ({ name: `${n} (${opts.join("/")})`, value: opts.filter((o, i) => v[i]), onChange() { return this; } }), ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
   const moduleGlobal = {

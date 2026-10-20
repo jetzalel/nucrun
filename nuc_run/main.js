@@ -126,8 +126,15 @@ const balTimer = createBalTimer(log);
 
 const GENERAL = "Nuc Run";
 const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
-const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
-const shownIn = (name) => () => section.value === name;
+// polinex has no tab setting, so a multi toggle kept to exactly one pick stands in as the tab row
+const section = MultiBoolSetting("Section", "Which part of Nuc Run's settings to show", sectionNames,
+  sectionNames.map((n) => n === GENERAL));
+section.onChange((option) => { section.value = [option]; });
+const openTab = () => {
+  const picked = Array.from(section.value || []);
+  return picked.length === 1 ? picked[0] : GENERAL;
+};
+const shownIn = (name) => () => openTab() === name;
 loop.visibleWhen(shownIn(GENERAL));
 showPanel.visibleWhen(shownIn(GENERAL));
 for (const m of movedSettings) m.setting.visibleWhen(shownIn(m.section));

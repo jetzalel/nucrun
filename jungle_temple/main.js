@@ -48,7 +48,7 @@ const runModule = module.create({
   },
 });
 
-// TEMPORARY (user asked, remove when told): waypoints survive a script reload in the same lobby. the reload may have
+// waypoints survive a script reload (user: keep saved spots unless updated). the reload may have
 // happened after a lobby change this script never saw, so a restored origin is only a guess until this lobby's
 // structure scanner (or the guardians) confirm it
 const SAVED_ORIGIN_KEY = "origin";

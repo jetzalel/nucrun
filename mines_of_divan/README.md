@@ -23,7 +23,7 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 - **Mines of Divan Waypoints**: main module, its toggle gates every hook. Logs the mines once a Keeper is
   loaded and outlines the centre (white), the four Keeper spots, the treasure candidates (yellow, red once
   solved) and the claim spot the run picked. A new lobby replaces the mines on its own.
-  The mines centre survives script reloads in the same lobby (same TEMPORARY persistence as the others).
+  The mines centre survives script reloads in the same lobby (same persistence as the others).
 - **Mines of Divan Run**: start anywhere in the lobby once the mines have been logged. Needs the Metal
   Detector in the **hotbar** (it fetches one from the Keeper of Lapis if you have none) and an etherwarp
   item for the planner (falls back to walking).

@@ -21,7 +21,7 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 
 - **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
   (cyan outline) and fills the crystal slab (blue). Both follow the robot into each new lobby on their own.
-  The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
+  The robot spot survives script reloads in the same lobby (same persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
   (it's held for the click only when it's in the hotbar).
 

@@ -38,7 +38,7 @@ const runModule = module.create({
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 
-// TEMPORARY, same as the jungle waypoints: the robot spot survives a script reload in the same lobby
+// the robot spot survives a script reload, same as the jungle waypoints
 const SAVED_ORIGIN_KEY = "origin";
 const OFFSET_KEY = "crystalOffset";
 // the reload may have happened after a lobby change this script never saw, so a restored spot is only a guess until

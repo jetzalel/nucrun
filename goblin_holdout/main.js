@@ -34,6 +34,7 @@ const MARKER_COLOR = 0xFFFFFF;
 const AIM_COLOR = 0xFF8000;
 
 const SAVED_KING_KEY = "king";
+const SAVED_DEN_KEY = "den";
 // polinex's structure scanner points are fixed relative to their structures: king yolkar's feet and the den's throne
 // anchor (plus its rotation) are each that point plus an offset measured the first time they load, then saved for
 // every lobby. feature list names them "Goblin Queen/King"; the queen is the den
@@ -62,7 +63,7 @@ const runModule = module.create({
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 
-// TEMPORARY, same as the jungle waypoints: the king's spot survives a script reload in the same lobby
+// the king's spot and the den survive a script reload (user: keep saved spots unless updated)
 // the reload may have happened after a lobby change this script never saw, so a restored king is only a guess until
 // this lobby's structure scanner (or the king himself) confirms it
 let king = loadJson(SAVED_KING_KEY);
@@ -109,6 +110,21 @@ for (const mirror of [false, true]) {
       },
     });
   }
+}
+
+// the den is saved as its throne anchor and transform, and rebuilt on load; a restored den keeps the block scan going
+// until the scan confirms or replaces it
+function setDen(value) {
+  den = value;
+  if (value) script.set(SAVED_DEN_KEY, JSON.stringify({ anchor: value.anchor, t: TRANSFORMS.indexOf(value.t), from: value.from }));
+  else script.remove(SAVED_DEN_KEY);
+}
+
+const savedDen = loadJson(SAVED_DEN_KEY);
+if (savedDen && TRANSFORMS[savedDen.t]) {
+  den = buildDen(savedDen.anchor, TRANSFORMS[savedDen.t]);
+  den.from = "restored";
+  script.chat(`§6Goblin Holdout: §fden restored from before the reload (${den.anchor.x}, ${den.anchor.y}, ${den.anchor.z}, ${den.transform}), checking it against this lobby`);
 }
 
 function stopScanner() {
@@ -195,7 +211,7 @@ function checkLobby() {
     const st = denAnchor.stale(den.anchor);
     if (st) {
       slog("ANCHOR", `held den (${den.anchor.x}, ${den.anchor.y}, ${den.anchor.z}, ${den.from}) is from another lobby: ${st.why}`);
-      den = null;
+      setDen(null);
       stopScanner();
     }
   }
@@ -203,7 +219,7 @@ function checkLobby() {
 
 on("worldLoad", () => {
   setKing(null);
-  den = null;
+  setDen(null);
   stopScanner();
   if (runner.running()) runner.abort("world changed");
 });
@@ -234,7 +250,7 @@ on("tick", () => {
       }
     }
   }
-  if (den && den.from !== "structure") return;
+  if (den && den.from === "scan") return;
   ensureScanner();
   const scanned = locateDen();
   if (!scanned) {
@@ -242,13 +258,14 @@ on("tick", () => {
     const e = denAnchor.estimate();
     const t = e && TRANSFORMS[e.extra];
     if (!t) return;
-    den = buildDen({ x: e.x, y: e.y, z: e.z }, t);
-    den.from = "structure";
+    const built = buildDen({ x: e.x, y: e.y, z: e.z }, t);
+    built.from = "structure";
+    setDen(built);
     say(`amber crystal placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset (${den.transform}), claim spot (${den.claim.x.toFixed(2)}, ${den.claim.y}, ${den.claim.z.toFixed(2)})`);
     return;
   }
-  den = scanned;
-  den.from = "scan";
+  scanned.from = "scan";
+  setDen(scanned);
   denAnchor.learn(den.anchor, TRANSFORMS.indexOf(den.t));
   const { seat, aim } = den;
   const c = den.claim;

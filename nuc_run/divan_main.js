@@ -42,7 +42,7 @@ const runModule = module.create({
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 
-// TEMPORARY, same as the other crystal scripts: the mines centre survives a script reload in the same lobby
+// the mines centre survives a script reload, same as the other crystal scripts
 const CENTER_KEY = "center";
 // the reload may have happened after a lobby change this script never saw, so a restored centre is unverified (score
 // -1) until this lobby's structure scanner or keepers confirm it

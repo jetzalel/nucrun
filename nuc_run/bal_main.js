@@ -138,6 +138,49 @@ function say(msg) {
   log("RUN", msg);
 }
 
+// the cage anchor and his spawn block survive a script reload (user: keep saved spots unless updated). a restored
+// cage is checked against the first Bal detection and dropped if it's from another lobby
+const SAVED_CAGE_KEY = "cage";
+const SAVED_SPAWN_KEY = "spawn";
+const CAGE_STALE = 40;
+function loadJson(key) {
+  try {
+    return JSON.parse(script.get(key) || "null");
+  } catch (e) {
+    return null;
+  }
+}
+function setCage(value) {
+  cage = value;
+  if (value) script.set(SAVED_CAGE_KEY, JSON.stringify(value));
+  else script.remove(SAVED_CAGE_KEY);
+}
+function setSpawn(value) {
+  balSpawn = value;
+  if (value) script.set(SAVED_SPAWN_KEY, JSON.stringify(value));
+  else script.remove(SAVED_SPAWN_KEY);
+}
+cage = loadJson(SAVED_CAGE_KEY);
+balSpawn = loadJson(SAVED_SPAWN_KEY);
+if (cage) {
+  cage.restored = true;
+  script.chat(`§cBal: §fcage restored from before the reload (${cage.x} ${cage.y} ${cage.z}), checking it against this lobby`);
+}
+
+// a restored cage far from where bal is detected is from another lobby
+function checkRestoredCage(b) {
+  if (!cage || !cage.restored) return;
+  const d = Math.hypot(b.x - cage.x, b.z - cage.z);
+  if (d > CAGE_STALE) {
+    log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} is ${d.toFixed(0)} blocks from Bal this lobby, dropped`);
+    setCage(null);
+    setSpawn(null);
+    return;
+  }
+  log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} checks out (${d.toFixed(0)} blocks from Bal)`);
+  setCage({ x: cage.x, y: cage.y, z: cage.z });
+}
+
 // network thread: only queue it
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
@@ -361,6 +404,7 @@ function watchBal() {
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   const b = findBal();
   if (!b) return;
+  checkRestoredCage(b);
   const key = `${b.x} ${b.y} ${b.z}`;
   if (key !== lastBal) {
     lastBal = key;
@@ -374,7 +418,7 @@ function watchBal() {
   if (cage) return;
   const found = balCageAnchor(b.x, b.y, b.z);
   if (found.anchor) {
-    cage = found.anchor;
+    setCage(found.anchor);
     const a = cage;
     log("CAGE", `anchor ${a.x} ${a.y} ${a.z} from detection ${key} (${found.box}), detection rel (${b.x - a.x}, ${b.y - a.y}, ${b.z - a.z})`);
     say(`cage anchor found at ${a.x} ${a.y} ${a.z}`);
@@ -602,7 +646,7 @@ const STEPS = {
       }
       if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
         if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
-        balSpawn = { x: cube.x, y: cube.y, z: cube.z, seen: true };
+        setSpawn({ x: cube.x, y: cube.y, z: cube.z, seen: true });
       }
       const roaming = balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SPAWN_RADIUS;
       const steady = Date.now() - run.hpAt >= GROWN_MS;
@@ -691,12 +735,13 @@ function start() {
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return stopEarly("not in the Crystal Hollows");
   const live = findBal();
   if (!live) return stopEarly("Bal not detected yet, turn on Polinex's structure scanner for Bal and get near him");
+  checkRestoredCage(live);
   if (!cage) {
     const found = balCageAnchor(live.x, live.y, live.z);
     if (!found.anchor) return stopEarly(`couldn't find Bal's barrier cage (${found.box}), get closer so it loads`);
-    cage = found.anchor;
+    setCage(found.anchor);
   }
-  if (!balSpawn) balSpawn = { x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false };
+  if (!balSpawn) setSpawn({ x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false });
   const off = Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
   const landing = { x: cage.x + off, y: cage.y + STAND_DY - 1, z: cage.z + STAND_DZ };
   const stand = { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 };
@@ -722,9 +767,9 @@ function stopEarly(reason) {
 on("worldLoad", () => {
   firstBal = null;
   lastBal = null;
-  cage = null;
+  setCage(null);
   lastCageMiss = null;
-  balSpawn = null;
+  setSpawn(null);
   balCubeId = -1;
   notBal.clear();
   if (run) {

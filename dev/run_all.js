@@ -65,6 +65,7 @@ const CASES = [
   ["governor: dormant bal is left for later and come back to", "governor_dry.js", ["baldormant"], {}, [/doing the rest first/, /PLAN next precursor/, /PLAN next bal .*bal wait/, /done jungle, goblin, divan, precursor, bal/]],
   ["governor: bal's loadout swap still counts as one kill", "governor_dry.js", ["balloadout"], {}, [/BAL kill \(our bal run saw him die\)/, /==> stopped ok=true/], [/BAL kill[^\n]*\n[\s\S]*BAL kill/]],
   ["governor: nuc_run/ mounts every module behind one gate", "governor_dry.js", ["mount"], {}, [/^module Nuc Run Watchers\n/, /exported gate: Nuc Run Watchers/, /module Jungle Temple Run/, /module Bal Starter/, /module Crystal Placer\n/, /macro Nuc Run/], [/Crystal Placer Run/]],
+  ["reload: saved jungle, den and bal cage come back", "governor_dry.js", ["mount"], { SEED: '{"jungle.origin":"{\\"x\\":307,\\"y\\":110,\\"z\\":443,\\"from\\":\\"guardian\\"}","goblin.den":"{\\"anchor\\":{\\"x\\":397,\\"y\\":125,\\"z\\":734},\\"t\\":2,\\"from\\":\\"scan\\"}","bal.cage":"{\\"x\\":700,\\"y\\":40,\\"z\\":320}"}' }, [/Jungle Temple: waypoints restored from before the reload \(307, 110, 443\)/, /Goblin Holdout: den restored from before the reload \(397, 125, 734, rot 180\)/, /Bal: cage restored from before the reload \(700 40 320\)/]],
 ];
 
 let failed = 0;

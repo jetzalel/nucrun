@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-20: every saved spot survives a script reload (user)
+
+### Changed
+- Reload persistence is permanent now (it was marked TEMPORARY): Jungle's origin, Precursor's robot spot, Goblin's
+  king and Divan's centre were already saved; Goblin's den and Bal's cage and spawn block are saved too. Each comes
+  back unverified and is replaced only by an update (this lobby's scanner, the den block scan, or Bal's detection
+  more than 40 blocks from the saved cage). A world change still clears them as before.
+
 ## 2026-10-20: Crystal Placer etherwarps to SkyHanni's boxes, then takes the loot (user)
 
 ### Changed

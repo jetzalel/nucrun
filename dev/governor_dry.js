@@ -139,10 +139,12 @@ function mount() {
   const hooks = {};
   // anything not stubbed below answers every property and call with itself
   const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "length" ? 0 : any), apply: () => any });
-  const store = {};
+  // SEED: store keys from before a "reload" (JSON), to check saved spots come back
+  const store = JSON.parse(process.env.SEED || "{}");
+  const chats = [];
   const g = {
     on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
-    script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat() {}, get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
+    script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
       set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after() {}, every() {}, clearTimer() {}, readJson: () => null },
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
     skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [], tablist: () => [], scoreboard: () => [] },
@@ -173,6 +175,7 @@ function mount() {
   console.log(`hooks: ${Object.entries(hooks).map(([k, v]) => `${k} x${v.length}`).join(", ")}`);
   const keys = Object.keys(store);
   console.log(`store keys: ${keys.join(", ") || "none"}`);
+  for (const c of chats) console.log(`CHAT ${c}`);
 }
 
 const scenario = process.argv[2] || "flow";

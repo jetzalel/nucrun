@@ -16,13 +16,14 @@ global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && p
 global.esp = { blockOutline() {}, blockFill() {} };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });
 const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };
-// the real layout (00:55 in game): five columns of 3 stands at y 110.15/110.52/110.89; the text only loads within
-// 15 blocks. Sapphire isn't collected (its label says so), Jade is already placed, which slot is which is made up
-const SLOTS = [["Sapphire", 547, 529], ["Amber", 547, 497], ["Jade", 513, 478], ["Topaz", 479, 497], ["Amethyst", 479, 529]];
+// the real layout (00:55 in game): five columns of 3 stands at y 110.15/110.52/110.89 over skyhanni's boxes; the text
+// only loads within 15 blocks. Sapphire isn't collected (its label says so), Jade is already placed
+const SLOTS = [["Sapphire", 547, 529], ["Jade", 547, 497], ["Topaz", 513, 478], ["Amethyst", 479, 497], ["Amber", 479, 529]];
 let id = 100;
 const ents = [];
 for (const [n, x, z] of SLOTS) {
-  const lines = n === "Sapphire" ? ["and place it here!", "Find this Crystal in the Precursor Remnants", "Sapphire Crystal"]
+  // ALL=1: every crystal collected, so the run ends on the loot spot
+  const lines = n === "Sapphire" && !process.env.ALL ? ["and place it here!", "Find this Crystal in the Precursor Remnants", "Sapphire Crystal"]
     : n === "Jade" ? ["", "", "Jade Crystal"] : ["", "CLICK TO PLACE", `${n} Crystal`];
   [110.15, 110.52, 110.89].forEach((y, i) => ents.push({ id: id++, slot: n, label: lines[i], type: "minecraft:armor_stand", x: x + 0.5, y, z: z + 0.5, nametagLines: [] }));
 }
@@ -30,8 +31,8 @@ for (const [n, x, z] of SLOTS) {
 [106.25, 106, 105.75].forEach((y) => ents.push({ id: id++, label: "", type: "minecraft:armor_stand", x: 475.5, y, z: 513.5, nametagLines: [] }));
 const chatLater = [];
 const clicked = [];
-// the stands ignore clicks (as in game); each slot is a box of barriers at y 111-112 reaching ~4.5 blocks out
-const slotOfBarrier = (x, y, z) => (y === 111 || y === 112) && SLOTS.find(([, sx, sz]) => Math.abs(x + 0.5 - (sx + 0.5)) <= 4.5 && Math.abs(z + 0.5 - (sz + 0.5)) <= 4.5);
+// the stands ignore clicks (as in game); each slot is skyhanni's 11x13x11 barrier box, y 111-123
+const slotOfBarrier = (x, y, z) => y >= 111 && y <= 123 && SLOTS.find(([, sx, sz]) => x >= sx - 5 && x <= sx + 5 && z >= sz - 5 && z <= sz + 5);
 const clickStand = () => true;
 let yaw = 0, pitch = 0;
 function crosshairBlock() {
@@ -52,15 +53,15 @@ function click() {
   if (!slot) return true;
   const n = slot[0];
   clicked.push(n);
-  chatLater.push({ at: now + 250, text: n === "Sapphire" ? "You have not found this Crystal yet! Place it here when you have found it!" : n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
+  chatLater.push({ at: now + 250, text: n === "Sapphire" && !process.env.ALL ? "You have not found this Crystal yet! Place it here when you have found it!" : n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
   return true;
 }
 const FLOOR = far ? 106 : 109;
-// floor everywhere except the pits under the slots (within 3 of a slot's middle)
-const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.hypot(x + 0.5 - (sx + 0.5), z + 0.5 - (sz + 0.5)) < 3);
+// floor everywhere except the pits under the boxes
+const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.abs(x - sx) <= 5 && Math.abs(z - sz) <= 5);
 const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
 global.world = { blockAt, blockState: () => ({}), isSolid: (p) => blockAt(p.x, p.y, p.z) !== "minecraft:air", eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => -1,
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => (process.env.NO_ETHER ? -1 : 0),
   rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
   itemInfo: (i) => (i === 0 ? { name: "Heroic Aspect of the Void", id: "ASPECT_OF_THE_VOID" } : null), yaw: () => yaw, pitch: () => pitch, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false };
 const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
@@ -69,7 +70,12 @@ global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
   distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), findPathAsync: () => ({ status: () => "found", result: () => [1], error: () => null, cancel() {} }) };
-global.etherwarp = { stop() {}, failed: () => false, pathfindFailed: () => false, findPathAsync: () => ({ status: () => "no_path", result: () => null, error: () => null, cancel() {} }) };
+// a warp lands 4 ticks after it's asked for, on top of the asked block
+let warpReq = null;
+const warps = [];
+global.etherwarp = { stop() { warpReq = null; }, failed: () => false, pathfindFailed: () => false,
+  pathfindTo(x, y, z) { if (!warpReq || warpReq.k !== `${x},${y},${z}`) warpReq = { k: `${x},${y},${z}`, at: now + 200 }; if (now < warpReq.at) return false;
+    if (Math.floor(P.x) !== x || Math.floor(P.z) !== z) { P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; warps.push(`${x},${y},${z}`); } return true; }, findPathAsync: () => ({ status: () => "no_path", result: () => null, error: () => null, cancel() {} }) };
 let mainH = null, mods = [];
 global.module = undefined;
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); } }; mods.push(mod); return mod; }, export: (h) => { mainH = h; } }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
@@ -83,4 +89,5 @@ for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 1) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   emit("tick");
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+logs.push(`warps: ${warps.length}, ended at ${P.x.toFixed(1)} ${P.y} ${P.z.toFixed(1)}`);
+console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));

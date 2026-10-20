@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-20: Crystal Placer etherwarps to SkyHanni's boxes, then takes the loot (user)
+
+### Changed
+- Crystal Placer: the five slots are SkyHanni's crystal boxes (`NucleusBarriersBox.kt`), fixed in every lobby, in place
+  of hologram stands found by shape. Each slot gets an etherwarp onto open floor beside its box (eyes within 3.8 of
+  it), then the aim goes at the box's near face. With no etherwarp item, or a warp that fails, it walks there instead.
+- After all five are in, it walks onto the loot spot (513.5, 106, 551.5): picking some up claims the rest (user).
+- Removed the stand-column search, the standing spot 6.5 blocks in, and the label-column aim.
+
 ## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
 
 ### Fixed

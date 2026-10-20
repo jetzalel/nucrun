@@ -19,7 +19,7 @@ const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncoll
 
 const runModule = module.create({
   name: "Crystal Placer Run",
-  description: "Walks to each crystal slot at the Crystal Nucleus and places all five crystals",
+  description: "Etherwarps beside each crystal box at the Crystal Nucleus, places all five, then walks onto the loot",
   category: "QOL",
   settings: [clickUncollected],
   onEnable: () => runner.start(),

@@ -30,7 +30,7 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 Polinex's structure scanner point for the city ("Precursor City") is fixed relative to it, so the robot's spot =
 scanner point + an offset, measured the first time he loads (`[PCR] ANCHOR ...`) and saved for good
 (`script.set("structureOffset")`). Every later lobby places him from the scanner alone; the real robot replaces
-the estimate when he loads. A spot restored after a script reload (or held across a lobby change) is checked against
+the estimate when he loads. The spot is kept across world changes and script reloads, and only replaced by an update: it's checked against
 this lobby's scanner once a second and replaced if it's from another lobby. Before the first measurement, starting the run with no robot logged travels
 (`locate.js`) to the scanner's city until he loads.
 

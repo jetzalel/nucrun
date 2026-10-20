@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-20: saved spots persist across world changes (user)
+
+### Changed
+- Jungle's origin, Precursor's robot spot, Goblin's king and den, and Divan's centre are no longer cleared on a world
+  change. They're kept (saved to disk as before), marked unverified, and replaced only by an update: this lobby's
+  structure scanner putting it elsewhere, or the real guardians / robot / king / den scan / keepers loading.
+
 ## 2026-10-20: Crystal Placer etherwarps to SkyHanni's boxes, then takes the loot (user)
 
 ### Changed

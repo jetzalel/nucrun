@@ -45,7 +45,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
    near the middle (keeper floors, centre, treasure floor, rotated per planner miss). Done once the sidebar says
    Mines of Divan. The centre falls back to `skyblock.chStructures()` "Mines of Divan" + the saved offset (`(4, -5, 4)` until one is
    saved) until a Keeper loads. A verified Keeper centre re-measures that offset (`[MOD] ANCHOR ...`) and saves it.
-   A centre restored after a reload starts unverified and is dropped if this lobby's scanner puts the mines elsewhere.
+   A centre kept across a world change or restored after a reload starts unverified, and is replaced if this lobby's
+   scanner puts the mines elsewhere or the keepers agree on another.
 2. **decide** (after every step): crystal done → finish; all four in → claim; carrying an owed item →
    nearest owed Keeper; no detector → Keeper of Lapis; else hunt.
 3. **hunt**: hold the detector, stand still 3 ticks, take a reading that arrived 250 ms after stopping,

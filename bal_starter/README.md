@@ -18,6 +18,9 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 - **Bal Starter**: the run. Settings: **Weapon Slot** (hotbar slot of your bow; if it holds no bow the first
   bow in the hotbar is used), **Shot Delay** (ms between right clicks) and **Wither Cloak** (on: keep the
   creeper veil on during the fight; turn off if you don't have a Wither Cloak Sword).
+  **Loadout Swap** (off) with **Fight Loadout** / **Return Loadout** (1-12): once on the ledge it swaps to the fight
+  loadout through `/loadout` (same clicks as the commission claimer), and swaps to the return loadout after Bal
+  dies, before the claim. The veil is switched off before the return swap, since the hotbar moves. `LOADOUT` lines.
 
 ## Geometry (verified in game 2026-10-17)
 
@@ -54,6 +57,7 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 ## Untested in game
 
+- Loadout Swap: confirmation assumed from an `Equipped Loadout N` chat line; with none after 3 clicks it carries on.
 - The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`.
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).

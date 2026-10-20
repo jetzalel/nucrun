@@ -36,8 +36,14 @@ const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, 
 global.entity = { near: () => (process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
 global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} }; global.etherwarp = { stop() {} };
+// LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=lag: the first menu click gets no reply; LOADOUT=silent: none do
+let menuOpen = false, menuClicks = 0;
+const loadouts = [];
+player.sendCommand = (c) => { logs.push(`CMD /${c}`); if (c === "loadout") setTimeout0(() => { menuOpen = true; }); };
+global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { menuOpen = false; },
+  clickSlot: (slot) => { const n = Math.floor((slot - 14) / 9) * 3 + (slot - 14) % 9 + 1; loadouts.push(n); if (process.env.LOADOUT === "silent" || (process.env.LOADOUT === "lag" && ++menuClicks === 1)) return; setTimeout0(() => emit("chatReceive", `§aEquipped Loadout ${n}!`)); } };
 let mods = [];
-function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
+function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 load("main.js", {});
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
@@ -51,5 +57,5 @@ for (let i = 0; i < 20 * (process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   later.splice(0).forEach((f) => f());
   emit("tick");
 }
-console.log(`uses=${uses.join(",")} veil=${veil}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(`uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen}`);
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

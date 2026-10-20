@@ -13,10 +13,22 @@
   Bal run's own kill/fight steps and the ground shake line. Unknown (`Bal ???`) until the first kill we see.
 - `runstat.js`: `listen()` for begin / step / end events (all six copies; nothing changes standalone).
 - `dev/governor_dry.js`: 9 scenarios (order, forced warp after Jungle, Bal timer, tab list, retry, dormant Bal,
-  mounting the built folder). `dev/run_all.js`: 41/41.
+  mounting the built folder). `dev/run_all.js`: 47/47.
 
 ### Not yet tested in game
 - All of it. `governor/README.md` lists what to check first.
+
+## 2026-10-19: Bal loadout swap
+
+### Added
+- Bal: **Loadout Swap** setting on Bal Starter (off by default), with **Fight Loadout** and **Return Loadout** (1-12).
+  Once on the ledge, the run opens `/loadout`, clicks the fight loadout (menu slot 14 + row*9 + column, like the
+  commission claimer) and waits for `Equipped Loadout N`, clicking again after 0.6 s up to 3 times. Then it finds the
+  bow and the Wither Cloak in the new hotbar and fights as before. After Bal dies it switches the creeper veil off,
+  swaps to the return loadout the same way, and claims. A loadout already confirmed on is not swapped to again.
+
+### Not yet tested in game
+- The swap. If the menu title doesn't contain "loadout" or the chat line differs, the log's `LOADOUT` lines say so.
 
 ## 2026-10-19: Bal wither cloak, Jungle high ping retry, Goblin den route planning (PR #14)
 

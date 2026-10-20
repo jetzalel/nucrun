@@ -96,6 +96,9 @@ module.exports = function createBalTimer(log, opts = {}) {
       return killAt + RESPAWN_MS + growMs;
     },
 
+    upForS: () => (state === "up" ? (Date.now() - upAt) / 1000 : 0),
+    respawnLeftS: () => (state === "dead" ? (killAt + RESPAWN_MS - Date.now()) / 1000 : 0),
+
     describe() {
       if (state === "unknown") return "Bal ???";
       if (state === "up") return `Bal up ${((Date.now() - upAt) / 1000).toFixed(0)}s`;

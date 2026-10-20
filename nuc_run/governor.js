@@ -434,7 +434,7 @@ module.exports = function createGovernor(env) {
         step: g.lastStep || g.state,
         taskS: g.task && g.taskAt ? (now - g.taskAt) / 1000 : 0,
         crystals,
-        bal: { state: env.balTimer.state(), text: env.balTimer.describe() },
+        bal: { state: env.balTimer.state(), text: env.balTimer.describe(), upS: env.balTimer.upForS(), leftS: env.balTimer.respawnLeftS() },
         run: g.runs + 1,
         runS: (now - g.runStartedAt) / 1000,
         etaS: g.planAt ? Math.max(0, g.planTotalS - (now - g.planAt) / 1000) : 0,

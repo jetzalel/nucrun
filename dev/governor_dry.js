@@ -169,7 +169,7 @@ function mount() {
     macro: { create: (cfg) => { created.push(`macro ${cfg.name}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; } }),
-    render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
+    render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
     TextSetting: (n) => ({ name: n }), DropdownSetting: (n) => ({ name: n }), ColorSetting: (n) => ({ name: n }),
   };

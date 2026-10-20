@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-20: Nuc Run HUD panel redesigned (user)
+
+### Changed
+- The panel sized itself to a fixed 230 wide, so at the HUD's scale "found already" was cut to "found alr..." and the
+  average row's two halves drew over each other. Every column is now measured each frame and the panel grows to fit.
+- New layout: run number and clock in the header, a per-crystal progress bar, crystal dots in their colours, the
+  running area highlighted with its step, and Bal / ETA / AVG as three cells (Bal's respawn as a filling bar), with
+  best, runs per hour and run count on a footer line. The background is near opaque so HUDs under it don't show through.
+
 ## 2026-10-20: Divan stands beside chests below the floor guess, never on them (user)
 
 ### Fixed

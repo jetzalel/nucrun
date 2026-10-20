@@ -222,19 +222,23 @@ on("tick", () => {
 });
 
 const COLORS = {
-  bg: 0xE00B0F1A | 0,
-  line: 0x33FFFFFF | 0,
+  bg: 0xF20B0F1A | 0,
+  edge: 0x1FFFFFFF | 0,
+  track: 0x26FFFFFF | 0,
   title: 0xFFFFFFFF | 0,
   text: 0xFFD0D4DC | 0,
   dim: 0xFF6B7280 | 0,
+  faint: 0xFF4B5563 | 0,
   done: 0xFF55FF55 | 0,
   current: 0xFFFFD75E | 0,
+  currentBg: 0x1FFFD75E | 0,
   bad: 0xFFFF5555 | 0,
   due: 0xFFFFAA00 | 0,
 };
 const CRYSTAL_COLORS = { Amethyst: 0xFFAA55FF | 0, Sapphire: 0xFF55FFFF | 0, Amber: 0xFFFFAA00 | 0, Jade: 0xFF55FF55 | 0, Topaz: 0xFFFFFF55 | 0 };
 const AREA_NAMES = { jungle: "Jungle", precursor: "Precursor", goblin: "Goblin", divan: "Divan", bal: "Bal" };
-const PANEL_W = 230, PAD = 8, BODY = "BODY_SMALL", LABEL = "LABEL_SMALL";
+const PAD = 10, GAP = 8, DOT = 3.5, MIN_W = 220, STEP_MAX_W = 120;
+const BODY = "BODY_SMALL", LABEL = "LABEL_SMALL", TINY = "LABEL_TINY", BIG = "BODY_MEDIUM";
 
 function clock(s) {
   s = Math.max(0, Math.round(s));
@@ -242,75 +246,152 @@ function clock(s) {
   return `${m}:${String(s % 60).padStart(2, "0")}`;
 }
 
-function crystalRow(c, st) {
-  if (c.state === "current") return { icon: "▶", color: COLORS.current, right: `${st.step} · ${clock(st.taskS)}` };
-  if (c.state === "done") return { icon: "✔", color: COLORS.done, right: c.seconds ? clock(c.seconds) : "done" };
-  if (c.state === "placed") return { icon: "✔", color: COLORS.dim, right: "placed already" };
-  if (c.state === "found") return { icon: "✔", color: COLORS.dim, right: "found already" };
-  if (c.state === "skipped") return { icon: "✖", color: COLORS.bad, right: "skipped" };
-  return { icon: "·", color: COLORS.dim, right: "" };
+function withAlpha(color, a) {
+  return ((Math.round(a * 255) << 24) | (color & 0xFFFFFF)) | 0;
 }
 
-function balColor(bal) {
-  if (bal.state === "up") return COLORS.done;
-  if (bal.state === "unknown") return COLORS.dim;
-  return /due/.test(bal.text) ? COLORS.due : COLORS.text;
+// mixed font sizes on one row only line up when each is centred on the row, not top-aligned
+function textMid(text, x, rowY, rowH, size, color) {
+  render.drawText(text, x, rowY + (rowH - render.getTextHeight(size)) / 2, size, color, false);
+}
+function textMidRight(text, x, rowY, rowH, size, color) {
+  render.drawTextRight(text, x, rowY + (rowH - render.getTextHeight(size)) / 2, size, color, false);
+}
+
+function rowRight(c, st) {
+  if (c.state === "current") return { text: clock(st.taskS), color: COLORS.current };
+  if (c.state === "done") return { text: c.seconds ? clock(c.seconds) : "done", color: COLORS.done };
+  if (c.state === "placed") return { text: "placed", color: COLORS.dim };
+  if (c.state === "found") return { text: "found", color: COLORS.dim };
+  if (c.state === "skipped") return { text: "skipped", color: COLORS.bad };
+  return { text: "", color: COLORS.dim };
+}
+
+function balCell(bal) {
+  if (bal.state === "unknown") return { value: "?", color: COLORS.dim, frac: 0 };
+  if (bal.state === "up") return { value: `up ${clock(bal.upS)}`, color: COLORS.done, frac: 1 };
+  if (bal.leftS > 0) return { value: clock(bal.leftS), color: COLORS.text, frac: 1 - bal.leftS / 60 };
+  return { value: "due", color: COLORS.due, frac: 1 };
 }
 
 const panel = gui.hud({
   id: "nuc_run_panel",
-  width: PANEL_W,
-  height: 160,
+  width: MIN_W,
+  height: 180,
   x: 20,
   y: 220,
   visible: () => showPanel.value && governor.running(),
   onDraw: () => {
     const st = governor.status();
     if (!st) return;
-    const lh = render.getTextHeight(BODY) + 4;
-    let y = PAD;
-    const rows = st.crystals.length + (st.task === "placer" ? 1 : 0);
-    const h = PAD + lh + 4 + lh * rows + 3 + lh * 3 + PAD;
-    render.drawRectRounded(0, 0, PANEL_W, h, COLORS.bg, 8);
+    const tw = (t, s) => render.getTextWidth(t, s);
+    const rowH = render.getTextHeight(BODY) + 6;
+    const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 250);
 
-    render.drawText("Nuc Run", PAD, y, "LABEL_MEDIUM", COLORS.title, false);
-    render.drawTextRight(`run ${st.run} · ${clock(st.runS)}`, PANEL_W - PAD, y, BODY, COLORS.text, false);
-    y += lh + 4;
-    render.drawRect(PAD, y - 3, PANEL_W - PAD * 2, 1, COLORS.line);
+    // size every column from what it holds this frame, so nothing is trimmed or overlaps at any hud scale
+    const rows = st.crystals.map((c) => ({ c, name: AREA_NAMES[c.key], right: rowRight(c, st) }));
+    if (st.task === "placer") rows.push({ c: { key: "placer", state: "current" }, name: "Placing", right: rowRight({ state: "current" }, st) });
+    const nameW = Math.max(...rows.map((r) => tw(r.name, BODY)));
+    const crystalW = Math.max(...st.crystals.map((c) => tw(c.crystal, LABEL)));
+    const step = st.step ? String(st.step) : "";
+    const stepW = Math.min(STEP_MAX_W, tw(step, LABEL));
+    const rightW = Math.max(...rows.map((r) => tw(r.right.text, BODY) + (r.c.state === "current" && step ? stepW + 6 : 0)));
+    const nameX = PAD + DOT * 2 + 8;
+    const crystalX = nameX + nameW + 6;
 
-    for (const c of st.crystals) {
-      const r = crystalRow(c, st);
-      render.drawText(r.icon, PAD, y, BODY, r.color, false);
-      const name = AREA_NAMES[c.key];
-      render.drawText(name, PAD + 14, y, BODY, c.state === "left" || c.state === "current" ? COLORS.text : COLORS.dim, false);
-      render.drawText(c.crystal, PAD + 14 + render.getTextWidth(name, BODY) + 5, y + 1, LABEL, CRYSTAL_COLORS[c.crystal], false);
-      if (r.right) render.drawTextRight(render.trimToWidth(r.right, 80, BODY), PANEL_W - PAD, y, BODY, r.color, false);
-      y += lh;
-    }
-    if (st.task === "placer") {
-      render.drawText("▶", PAD, y, BODY, COLORS.current, false);
-      render.drawText("Placing", PAD + 14, y, BODY, COLORS.text, false);
-      render.drawTextRight(`${st.step} · ${clock(st.taskS)}`, PANEL_W - PAD, y, BODY, COLORS.current, false);
-      y += lh;
-    }
-
-    y += 3;
-    render.drawRect(PAD, y - 3, PANEL_W - PAD * 2, 1, COLORS.line);
-    render.drawText("Bal", PAD, y, BODY, COLORS.text, false);
-    render.drawTextRight(st.bal.text.replace(/^Bal /, ""), PANEL_W - PAD, y, BODY, balColor(st.bal), false);
-    y += lh;
-    render.drawText("ETA", PAD, y, BODY, COLORS.text, false);
-    render.drawTextRight(st.etaS ? `~${clock(st.etaS)} left` : "-", PANEL_W - PAD, y, BODY, COLORS.text, false);
-    y += lh;
-
-    // run averages only mean something once a full run is in
     const avg = st.session.runs ? st.session : st.allTime;
-    if (avg.runs) {
-      render.drawText(st.session.runs ? `avg (${avg.runs} this session)` : `avg (${avg.runs} all time)`, PAD, y, BODY, COLORS.text, false);
-      render.drawTextRight(`${clock(avg.avgS)} · best ${clock(avg.bestS)} · ${(3600 / avg.avgS).toFixed(1)}/h`, PANEL_W - PAD, y, BODY, COLORS.text, false);
-    } else render.drawText("avg after the first full run", PAD, y, BODY, COLORS.dim, false);
-    y += lh;
-    panel.setSize(PANEL_W, h);
+    const sub = avg.runs
+      ? `best ${clock(avg.bestS)}  ·  ${(3600 / avg.avgS).toFixed(1)}/h  ·  ${avg.runs} run${avg.runs === 1 ? "" : "s"} ${st.session.runs ? "this session" : "all time"}`
+      : "averages after the first full run";
+    const bal = balCell(st.bal);
+    const cells = [
+      { label: "BAL", value: bal.value, color: bal.color },
+      { label: "ETA", value: st.etaS ? clock(st.etaS) : "-", color: COLORS.text },
+      { label: "AVG", value: avg.runs ? clock(avg.avgS) : "-", color: COLORS.text },
+    ];
+    const cellW = Math.max(...cells.map((c) => Math.max(tw(c.label, TINY), tw(c.value, BODY)))) + GAP * 2;
+
+    const W = Math.ceil(Math.max(
+      MIN_W,
+      crystalX + crystalW + GAP * 2 + rightW + PAD,
+      tw("NUC RUN", LABEL) + tw(`#${st.run}`, TINY) + tw(clock(st.runS), BIG) + 40 + PAD * 2,
+      cellW * 3 + PAD * 2,
+      tw(sub, TINY) + PAD * 2,
+    ));
+    const headH = render.getTextHeight(BIG) + 4;
+    const cellH = render.getTextHeight(TINY) + render.getTextHeight(BODY) + 12;
+    const H = Math.ceil(PAD + headH + 10 + rowH * rows.length + 8 + cellH + 4 + render.getTextHeight(TINY) + PAD);
+
+    render.drawRectRounded(0, 0, W, H, COLORS.bg, 8);
+    render.drawHollowRectRounded(0, 0, W, H, 1, COLORS.edge, 8);
+
+    // header: title + run number left, run clock right
+    let y = PAD;
+    textMid("NUC RUN", PAD, y, headH, LABEL, COLORS.title);
+    const pillX = PAD + tw("NUC RUN", LABEL) + 6, pillW = tw(`#${st.run}`, TINY) + 8, pillH = render.getTextHeight(TINY) + 4;
+    render.drawRectRounded(pillX, y + (headH - pillH) / 2, pillW, pillH, COLORS.track, pillH / 2);
+    textMid(`#${st.run}`, pillX + 4, y, headH, TINY, COLORS.text);
+    textMidRight(clock(st.runS), W - PAD, y, headH, BIG, COLORS.title);
+    y += headH + 4;
+
+    // one segment per crystal, filled in its colour once it's in
+    const segGap = 3, segW = (W - PAD * 2 - segGap * (st.crystals.length - 1)) / st.crystals.length;
+    st.crystals.forEach((c, i) => {
+      const x = PAD + i * (segW + segGap);
+      const col = CRYSTAL_COLORS[c.crystal];
+      let fill = COLORS.track;
+      if (c.state === "done") fill = col;
+      else if (c.state === "found" || c.state === "placed") fill = withAlpha(col, 0.4);
+      else if (c.state === "current") fill = withAlpha(col, pulse);
+      else if (c.state === "skipped") fill = withAlpha(COLORS.bad, 0.5);
+      render.drawRectRounded(x, y, segW, 3, fill, 1.5);
+    });
+    y += 3 + 6;
+
+    for (const r of rows) {
+      const c = r.c;
+      const current = c.state === "current";
+      if (current) render.drawRectRounded(PAD - 4, y, W - PAD * 2 + 8, rowH, COLORS.currentBg, 4);
+      const col = c.crystal ? CRYSTAL_COLORS[c.crystal] : COLORS.current;
+      const cx = PAD + DOT, cy = y + rowH / 2;
+      if (c.state === "done") render.drawCircle(cx, cy, DOT, col);
+      else if (c.state === "found" || c.state === "placed") render.drawCircle(cx, cy, DOT, withAlpha(col, 0.4));
+      else if (current) render.drawCircle(cx, cy, DOT, withAlpha(col, pulse));
+      else if (c.state === "skipped") textMid("✖", PAD, y, rowH, TINY, COLORS.bad);
+      else render.drawCircleOutline(cx, cy, DOT, 1, COLORS.faint);
+
+      const settled = c.state === "found" || c.state === "placed" || c.state === "skipped";
+      textMid(r.name, nameX, y, rowH, BODY, current ? COLORS.title : settled ? COLORS.dim : COLORS.text);
+      if (c.crystal) textMid(c.crystal, crystalX, y, rowH, LABEL, settled ? withAlpha(col, 0.45) : col);
+      textMidRight(r.right.text, W - PAD, y, rowH, BODY, r.right.color);
+      if (current && step) {
+        const stepX = W - PAD - tw(r.right.text, BODY) - 6;
+        textMidRight(render.trimToWidth(step, STEP_MAX_W, LABEL), stepX, y, rowH, LABEL, withAlpha(COLORS.current, 0.75));
+      }
+      y += rowH;
+    }
+
+    y += 4;
+    render.drawRect(PAD, y, W - PAD * 2, 1, COLORS.track);
+    y += 5;
+
+    // bal / eta / avg as three equal cells so long values never run into each other
+    const colW = (W - PAD * 2) / 3;
+    cells.forEach((cell, i) => {
+      const x = PAD + colW * i;
+      render.drawText(cell.label, x, y, TINY, COLORS.dim, false);
+      render.drawText(cell.value, x, y + render.getTextHeight(TINY) + 3, BODY, cell.color, false);
+    });
+    // bal's respawn as a bar under its cell: fills over the 60s, full when he's up
+    if (st.bal.state !== "unknown") {
+      const barY = y + cellH - 2, barW = colW - GAP * 2;
+      render.drawRectRounded(PAD, barY, barW, 2, COLORS.track, 1);
+      render.drawRectRounded(PAD, barY, Math.max(2, barW * Math.min(1, bal.frac)), 2, bal.color, 1);
+    }
+    y += cellH + 4;
+    render.drawText(sub, PAD, y, TINY, COLORS.dim, false);
+
+    panel.setSize(W, H);
   },
 });
 

@@ -10,6 +10,8 @@ const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: () => null, set() {}, remove() {} };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS" };
+// shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 // CLICK_UNCOLLECTED=1 turns on the run's test switch
 global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && process.env.CLICK_UNCOLLECTED ? true : v });

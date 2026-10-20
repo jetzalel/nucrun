@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-20: travel keeps out of the Goblin Queen's Den; Goblin etherwarps the end of the den trip (user)
+
+### Changed
+- Shared travel (every module): trips not going there keep out of the Goblin Queen's Den, a 40-block circle around
+  the scanner's "Goblin Queen" point (her throne; the sidebar showed the den from 35 blocks off it). Hop spots inside
+  it, or whose line crosses it, are dropped; spots past its edge on either side are added; a whole-way walking route
+  with a node in it is turned down. If the sidebar still says "Goblin Queen's Den" mid-trip, the walk stops and
+  replans, and the spot is remembered for the rest of the script run. The 02:21 and 02:37 king trips walked through it
+  and one stalled at (400, 124, 571).
+- Goblin's trip to the crystal is the one allowed in (it's in the den).
+- Goblin: the planned den route is only walked until 60 blocks from the claim spot; the shared travel etherwarps the
+  rest, like the other scripts' endings.
+
 ## 2026-10-20: every saved spot survives a script reload (user)
 
 ### Changed

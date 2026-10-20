@@ -94,6 +94,9 @@ const ETHER_S = 0.6;
 const NUC_MARGIN_S = 1.5;
 // at the den step, wait this long at most for a plan still running
 const PLAN_WAIT_MS = 1500;
+// the planned den route is walked only this far in; from here the shared travel takes over and etherwarps onto the
+// claim spot, like the other scripts' endings (user)
+const DEN_ETHER_RANGE = 60;
 const FOLLOW_SETTLE_MS = 400;
 // walking speed samples: moving on the ground this fast or faster counts
 const SPEED_MIN_BPS = 2;
@@ -600,6 +603,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         return enter("toSpot");
       }
       if (Date.now() - run.followAt < FOLLOW_SETTLE_MS) return;
+      const left = flatDist(player.pos(), run.claim);
+      if (player.etherwarpSlot() >= 0 && left <= DEN_ETHER_RANGE && left > DEN_ARRIVAL) {
+        tracer.log("DEN", `${left.toFixed(1)} from the claim spot on the planned route, etherwarping the rest`);
+        nav.stop();
+        return enter("toDen");
+      }
       if (nav.failed() || nav.finished() || elapsed() > DEN_TRAVEL_TIMEOUT_MS) {
         tracer.log("WARN", `planned route ${nav.failed() ? "failed" : nav.finished() ? "ended" : "timed out"} ${flatDist(player.pos(), run.claim).toFixed(1)} from the claim spot at ${fmt(player.pos())}, shared travel from here`);
         nav.stop();
@@ -619,6 +628,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
           log: tracer.log,
           walk: { x: c.x, y: c.y, z: c.z },
           walkRange: DEN_ARRIVAL - 0.5,
+          // the claim is in the queen's den, so this trip is the one allowed in
+          allowQueenDen: true,
           landing: () => run.denTarget,
           distance: () => flatDist(player.pos(), run.claim),
           arrived: () => player.onGround() && near(),

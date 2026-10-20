@@ -68,6 +68,22 @@ const ETHER_HOP_TRIES = 3;
 const NO_WARP = /you cannot use this item here/i;
 const NO_WARP_GAIN = 8;
 
+// the goblin queen's den: walks through it stalled (02:37, stuck at 400 124 571 on the way to the king), so trips
+// that aren't going there keep out. the scanner's "Goblin Queen" point is her throne; the sidebar showed the den from
+// 35 blocks off it. pathfinding can't be told to avoid a region, so hops and routes into it are dropped instead
+const AVOID_AREA = /goblin queen'?s den/i;
+const AVOID_STRUCTURE = /queen/i;
+const AVOID_RADIUS = 40;
+// spots where the sidebar said we walked in anyway (the scanner may not have the queen yet); kept for the script run
+const LEARNED_RADIUS = 15;
+const learnedZones = [];
+// detour spots this far past the den's edge, on either side of the straight line
+const DETOUR_MARGIN = 12;
+const AREA_CHECK_TICKS = 10;
+const AVOID_RECHECK_MS = 3000;
+// a whole-way route that went through the den isn't asked for again until we've moved this far
+const WHOLE_AVOID_MOVE = 30;
+
 // distance at which the planner gets its next try after a miss (or a refused warp) `gain` blocks out
 const retryDistance = (d, gain) => (d > 2 * gain ? d - gain : Infinity);
 
@@ -85,6 +101,31 @@ on("chatReceive", (message) => {
   if (NO_WARP.test(util.stripColor(message || ""))) noWarpAt = Date.now();
 });
 
+function sidebarArea() {
+  const side = Array.from(skyblock.scoreboard() || []).find((l) => /⏣|ф/.test(l));
+  return (side || skyblock.area() || "").trim();
+}
+
+// the den around the scanner's queen plus any learned spots, minus one the goal is in (goblin's own claim is there)
+function avoidZones(goal) {
+  const zones = learnedZones.slice();
+  for (const st of Array.from(skyblock.chStructures() || [])) {
+    if (AVOID_STRUCTURE.test(st.name || "")) zones.push({ x: st.x, z: st.z, r: AVOID_RADIUS, name: "the Goblin Queen's Den" });
+  }
+  return zones.filter((zn) => Math.hypot(goal.x - zn.x, goal.z - zn.z) > zn.r);
+}
+const zoneAt = (p, zones) => zones.find((zn) => Math.hypot(p.x - zn.x, p.z - zn.z) <= zn.r) || null;
+// the straight line a -> b passes through a zone; one a is already in doesn't count, walking out of it is fine
+function zoneCrossed(a, b, zones) {
+  for (const zn of zones) {
+    if (Math.hypot(a.x - zn.x, a.z - zn.z) <= zn.r) continue;
+    const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz || 1;
+    const k = Math.max(0, Math.min(1, ((zn.x - a.x) * dx + (zn.z - a.z) * dz) / len2));
+    if (Math.hypot(a.x + dx * k - zn.x, a.z + dz * k - zn.z) <= zn.r) return zn;
+  }
+  return null;
+}
+
 const floorAt = (x, y, z) => isFloor(world.blockAt(x, y, z)) && isAir(world.blockAt(x, y + 1, z)) && isAir(world.blockAt(x, y + 2, z));
 
 // open floor in the column with feet closest to y0 (searching outward, first hit wins), never below minFeet
@@ -100,7 +141,8 @@ function openFloor(x, z, y0, minFeet, windowY) {
 
 // opts: log(kind, msg), walk {x,y,z} feet spot nav ends on, walkRange, landing() -> block the planner aims for,
 // distance() for progress, arrived() once there, optional nextLanding() -> true if it switched landing() to another
-// block worth a planner try, optional noEtherwarp to walk the whole trip; tick() returns "moving", "arrived" or a
+// block worth a planner try, optional noEtherwarp to walk the whole trip, optional allowQueenDen for a trip into the
+// goblin queen's den (otherwise it's kept out of); tick() returns "moving", "arrived" or a
 // failure reason string
 module.exports = function createTravel(opts) {
   const { log } = opts;
@@ -136,7 +178,7 @@ module.exports = function createTravel(opts) {
     });
     const direct = cands.filter((c) => c.cost >= 0 && c.gain > 0 && c.cost <= c.gain * MAX_COST_PER_GAIN);
     // spots walking can't reach may still be a warp away, tried once no walkable hop is left
-    t.etherCands = cands.filter((c) => c.cost < 0 && c.gain >= MIN_ETHER_HOP_GAIN).sort((a, b) => b.gain - a.gain).slice(0, ETHER_HOP_TRIES);
+    t.etherCands = cands.filter((c) => c.cost < 0 && c.gain >= MIN_ETHER_HOP_GAIN && !zoneAt(c, t.zones || [])).sort((a, b) => b.gain - a.gain).slice(0, ETHER_HOP_TRIES);
     const shown = cands.filter((c) => c.cost >= 0).slice(0, 8);
     log("TRAVEL", `hop prices (${cands.length - shown.length} unreachable or not shown): ${shown.map((c) => `${c.label}: cost ${c.cost.toFixed(0)} for ${c.gain.toFixed(0)} closer`).join(", ") || "none reachable"}`);
     if (direct.length) return direct.sort((a, b) => b.gain - a.gain);
@@ -158,11 +200,24 @@ module.exports = function createTravel(opts) {
       const y0 = p.y + (s.y - p.y) * (along / flat);
       for (const side of laterals) tasks.push({ x: p.x + ux * along - uz * side, z: p.z + uz * along + ux * side, y0, label: `${along} out${side ? ` ${side > 0 ? "+" : ""}${side}` : ""}` });
     }
+    // the den in the way: spots past its edge on either side, level with the line there
+    t.zones = opts.allowQueenDen ? [] : avoidZones(s);
+    const blocking = zoneCrossed(p, s, t.zones);
+    if (blocking) {
+      const k = Math.max(0, Math.min(1, ((blocking.x - p.x) * ux + (blocking.z - p.z) * uz) / flat));
+      const y0 = p.y + (s.y - p.y) * k;
+      for (const side of [-1, 1]) {
+        for (const extra of [0, DETOUR_MARGIN]) {
+          const off = blocking.r + DETOUR_MARGIN + extra;
+          tasks.push({ x: blocking.x - uz * side * off, z: blocking.z + ux * side * off, y0, label: `around ${blocking.name} ${side > 0 ? "+" : "-"}${off}` });
+        }
+      }
+    }
     for (const r of rings) {
       if (flat <= r + 2 * HOP_HANDOFF) continue;
       for (let a = 0; a < 8; a++) tasks.push({ x: s.x + Math.cos(a * Math.PI / 4) * r, z: s.z + Math.sin(a * Math.PI / 4) * r, y0: s.y, label: `goal ring ${r}` });
     }
-    t.plan = { tasks, i: 0, found: [], from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
+    t.plan = { tasks, i: 0, found: [], avoided: 0, from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
     if (wide) log("TRAVEL", `rescan #${t.widen} from ${fmt(p)}, wider: ${tasks.length} columns`);
   }
 
@@ -175,6 +230,10 @@ module.exports = function createTravel(opts) {
       const spot = openFloor(Math.floor(c.x), Math.floor(c.z), Math.floor(c.y0), pl.minFeet, pl.windowY);
       // a hop ending right beside the goal is just the goal with an extra stop
       if (!spot || flatToGoal(spot) < 2 * HOP_HANDOFF || pl.found.some((f) => Math.hypot(f.x - spot.x, f.z - spot.z) < SAME_SPOT)) continue;
+      if (zoneAt(spot, t.zones) || zoneCrossed(pl.from, spot, t.zones)) {
+        pl.avoided++;
+        continue;
+      }
       pl.found.push({ x: spot.x, y: spot.y, z: spot.z, label: c.label, guess: pl.flat - flatToGoal(spot) });
     }
     pl.workMs += Date.now() - sliceStart;
@@ -183,18 +242,20 @@ module.exports = function createTravel(opts) {
     const sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
     t.etherCands = [];
     const out = priceHops(sampled, pl.flat).slice(0, MAX_HOPS);
-    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking`);
+    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking${pl.avoided ? `, ${pl.avoided} dropped for going into the Goblin Queen's Den` : ""}`);
     const p = player.pos();
     // a bare point is only a guess for when nothing ahead is loaded; with open spots scanned and none walkable, nav
     // can't walk to a bare point either (it froze ~150ms and failed every time)
-    if (!out.length && !pl.found.length && pl.flat > BARE_HOP) {
+    const bare = pl.flat > BARE_HOP && { x: p.x + (s.x - p.x) * (BARE_HOP / pl.flat), z: p.z + (s.z - p.z) * (BARE_HOP / pl.flat) };
+    if (!out.length && !pl.found.length && bare && !zoneCrossed(p, bare, t.zones)) {
       const k = BARE_HOP / pl.flat;
       out.push({ x: p.x + (s.x - p.x) * k, y: p.y, z: p.z + (s.z - p.z) * k, label: "bare 100 hop" });
     }
     const whole = { x: s.x, y: s.y, z: s.z, label: "whole way", final: true };
     const wholeFailedHere = t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START;
-    t.queue = pl.flat <= WHOLE_WAY_DIRECT && !wholeFailedHere ? [whole, ...out] : out;
-    if (pl.flat > WHOLE_WAY_DIRECT && !t.wholeQuery) {
+    const wholeAvoidedHere = t.wholeAvoidedFrom && Math.hypot(p.x - t.wholeAvoidedFrom.x, p.z - t.wholeAvoidedFrom.z) < WHOLE_AVOID_MOVE;
+    t.queue = pl.flat <= WHOLE_WAY_DIRECT && !wholeFailedHere && !zoneCrossed(p, s, t.zones) ? [whole, ...out] : out;
+    if (pl.flat > WHOLE_WAY_DIRECT && !t.wholeQuery && !wholeAvoidedHere) {
       t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !opts.noEtherwarp });
       t.wholeQueryAt = Date.now();
     }
@@ -226,7 +287,15 @@ module.exports = function createTravel(opts) {
       return;
     }
     if (t.target && t.target.final) return;
-    log("TRAVEL", `walking route the whole way found in ${ms}ms (${(q.result() || []).length} nodes), taking it`);
+    const nodes = q.result() || [];
+    const through = (t.zones || []).length ? nodes.find((n) => zoneAt(n, t.zones)) : null;
+    if (through) {
+      const p = player.pos();
+      t.wholeAvoidedFrom = { x: p.x, z: p.z };
+      log("TRAVEL", `walking route the whole way (${nodes.length} nodes) goes through ${zoneAt(through, t.zones).name} at ${fmt(through)}, hopping around it instead`);
+      return;
+    }
+    log("TRAVEL", `walking route the whole way found in ${ms}ms (${nodes.length} nodes), taking it`);
     t.stuck = false;
     t.rescanAt = 0;
     t.queue = [];
@@ -357,6 +426,23 @@ module.exports = function createTravel(opts) {
     return "moving";
   }
 
+  // walked into the den anyway (no scanner point, or nav's walk cut through): remember the spot, stop and replan from
+  // here, which keeps every new hop out of it
+  function checkAvoided() {
+    if (opts.allowQueenDen || Date.now() - t.avoidedAt < AVOID_RECHECK_MS) return;
+    const area = sidebarArea();
+    if (!AVOID_AREA.test(area)) return;
+    const p = player.pos();
+    if (zoneAt(opts.walk, [{ x: p.x, z: p.z, r: AVOID_RADIUS }])) return;
+    t.avoidedAt = Date.now();
+    if (!zoneAt(p, avoidZones(opts.walk))) learnedZones.push({ x: p.x, z: p.z, r: LEARNED_RADIUS, name: "the Goblin Queen's Den" });
+    log("WARN", `in ${area} at ${fmt(p)} on the way to ${fmt(opts.walk)}, replanning to keep out of it`);
+    if (t.mode !== "bridge") return;
+    nav.stop();
+    t.wholeAvoidedFrom = { x: p.x, z: p.z };
+    toBridge();
+  }
+
   function toPlanner(why) {
     release();
     t.mode = "planner";
@@ -451,7 +537,7 @@ module.exports = function createTravel(opts) {
   return {
     begin() {
       release();
-      t = { mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
+      t = { zones: [], avoidedAt: 0, wholeAvoidedFrom: null, mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
       const d = opts.distance();
       log("TRAVEL", `${t.mode} toward ${fmt(opts.walk)} from ${fmt(player.pos())}, ${d.toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}`);
     },
@@ -466,6 +552,7 @@ module.exports = function createTravel(opts) {
         log("TRAVEL", `arrived at ${fmt(player.pos())} after ${((Date.now() - t.startedAt) / 1000).toFixed(2)}s`);
         return "arrived";
       }
+      if (t.ticks % AREA_CHECK_TICKS === 0) checkAvoided();
       const res = t.mode === "bridge" ? bridgeTick(d) : plannerTick(d);
       if (res !== "moving") return res;
       if (d < t.bestD - PROGRESS) {

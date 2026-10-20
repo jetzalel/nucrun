@@ -8,6 +8,8 @@ global.on = () => {};
 const store = {};
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: (k) => (k in store ? store[k] : null), set: (k, v) => { store[k] = String(v); } };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+// shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 const inv = Array(36).fill(null);
 inv[1] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
 inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };

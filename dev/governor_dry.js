@@ -110,7 +110,7 @@ function run(scenario) {
     store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
     modules,
     balTimer: timer,
-    loop: () => false,
+    loop: () => scenario === "loopstats",
     onStop: (ok) => out.push(`==> stopped ok=${ok}`),
   });
 
@@ -123,6 +123,7 @@ function run(scenario) {
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
   if (scenario === "baldormant") pos = { x: 690, y: 45, z: 670 };
 
+  let midShown = false;
   gov.start();
   for (let i = 0; i < 20 * 900 && gov.running(); i++) {
     now += 50;
@@ -130,8 +131,20 @@ function run(scenario) {
     for (const m of Object.values(modules)) m.tick();
     while (chatQ.length) timer.onChat(chatQ.shift());
     gov.tick();
+    // two full runs back to back, then the panel's numbers
+    const mid = scenario === "loopstats" && !midShown && gov.status();
+    if (mid && mid.crystals.filter((c) => c.state === "done").length === 2 && mid.task) {
+      midShown = true;
+      out.push(`MID ${mid.crystals.map((c) => `${c.key}=${c.state}${c.seconds ? `(${c.seconds.toFixed(0)}s)` : ""}`).join(" ")} eta ${mid.etaS.toFixed(0)}s`);
+    }
+    if (scenario === "loopstats" && gov.status() && gov.status().session.runs === 2) {
+      const st = gov.status();
+      out.push(`STATUS run ${st.run}, session ${st.session.runs} runs avg ${st.session.avgS.toFixed(1)}s best ${st.session.bestS.toFixed(1)}s, all time ${st.allTime.runs}, crystals ${st.crystals.map((c) => `${c.key}=${c.state}`).join(" ")}`);
+      break;
+    }
   }
   out.push(`model ${store.model}`);
+  out.push(`runStats ${store.runStats}`);
   console.log(out.join("\n"));
 }
 
@@ -143,6 +156,7 @@ function mount() {
   // anything not stubbed below answers every property and call with itself
   const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "length" ? 0 : any), apply: () => any });
   // SEED: store keys from before a "reload" (JSON), to check saved spots come back
+  const huds = [], enableFns = [];
   const store = JSON.parse(process.env.SEED || "{}");
   const chats = [];
   const g = {
@@ -152,9 +166,11 @@ function mount() {
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
     skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [], tablist: () => [], scoreboard: () => [] },
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
-    macro: { create: (cfg) => { created.push(`macro ${cfg.name}`); return new Proxy({}, { get: () => () => {} }); }, get: () => null, export() {} },
-    packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, render: any, scan: any, mining: any, routes: any, client: any, inventory: any,
+    macro: { create: (cfg) => { created.push(`macro ${cfg.name}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
+    packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; } }),
+    render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
+    gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
     TextSetting: (n) => ({ name: n }), DropdownSetting: (n) => ({ name: n }), ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
@@ -174,7 +190,12 @@ function mount() {
     return m.exports;
   }
   load("main.js");
+  for (const fn of enableFns) fn();
+  const drawn = [];
+  g.render.drawText = g.render.drawTextRight = (t) => { drawn.push(t); };
+  for (const h of huds) if (h.visible()) h.onDraw();
   console.log(created.join("\n"));
+  console.log(`panel: ${drawn.join(" | ")}`);
   console.log(`exported gate: ${exported}`);
   console.log(`hooks: ${Object.entries(hooks).map(([k, v]) => `${k} x${v.length}`).join(", ")}`);
   const keys = Object.keys(store);

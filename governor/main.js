@@ -15,6 +15,7 @@ function toggleNucRun() {
 
 // the macro's own settings only show under Macros, so they live on the gate, where the script's settings are
 const loop = BooleanSetting("Loop", "Start another run in the same lobby after placing all five. Stops when an item runs out", true);
+const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 const startStop = ButtonSetting("Start / Stop", "Starts the Nuc Run macro, or stops it if it's running. Bind it to a key: Toggle Nuc Run in the Polinex keybinds list", toggleNucRun);
 
 // hooks only run while the first module (the gate) is on, so it's made before any mounted module makes its own
@@ -23,7 +24,7 @@ const gate = module.create({
   description: "Nuc Run's settings. Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
   category: CATEGORY,
   subcategory: SUBCATEGORY,
-  settings: [loop, startStop],
+  settings: [loop, showPanel, startStop],
 });
 module.export(gate);
 
@@ -220,8 +221,96 @@ on("tick", () => {
   if (!paused) governor.tick();
 });
 
-on("render2d", () => {
-  const text = governor.hud();
-  if (!text) return;
-  render.drawTextCentered(render.trimToWidth(text, render.getScaledWidth() - 20, "BODY_SMALL"), render.getScaledWidth() / 2, 18, "BODY_SMALL", 0xFFFFAA00 | 0, true);
+const COLORS = {
+  bg: 0xE00B0F1A | 0,
+  line: 0x33FFFFFF | 0,
+  title: 0xFFFFFFFF | 0,
+  text: 0xFFD0D4DC | 0,
+  dim: 0xFF6B7280 | 0,
+  done: 0xFF55FF55 | 0,
+  current: 0xFFFFD75E | 0,
+  bad: 0xFFFF5555 | 0,
+  due: 0xFFFFAA00 | 0,
+};
+const CRYSTAL_COLORS = { Amethyst: 0xFFAA55FF | 0, Sapphire: 0xFF55FFFF | 0, Amber: 0xFFFFAA00 | 0, Jade: 0xFF55FF55 | 0, Topaz: 0xFFFFFF55 | 0 };
+const AREA_NAMES = { jungle: "Jungle", precursor: "Precursor", goblin: "Goblin", divan: "Divan", bal: "Bal" };
+const PANEL_W = 230, PAD = 8, BODY = "BODY_SMALL", LABEL = "LABEL_SMALL";
+
+function clock(s) {
+  s = Math.max(0, Math.round(s));
+  const m = Math.floor(s / 60);
+  return `${m}:${String(s % 60).padStart(2, "0")}`;
+}
+
+function crystalRow(c, st) {
+  if (c.state === "current") return { icon: "▶", color: COLORS.current, right: `${st.step} · ${clock(st.taskS)}` };
+  if (c.state === "done") return { icon: "✔", color: COLORS.done, right: c.seconds ? clock(c.seconds) : "done" };
+  if (c.state === "placed") return { icon: "✔", color: COLORS.dim, right: "placed already" };
+  if (c.state === "found") return { icon: "✔", color: COLORS.dim, right: "found already" };
+  if (c.state === "skipped") return { icon: "✖", color: COLORS.bad, right: "skipped" };
+  return { icon: "·", color: COLORS.dim, right: "" };
+}
+
+function balColor(bal) {
+  if (bal.state === "up") return COLORS.done;
+  if (bal.state === "unknown") return COLORS.dim;
+  return /due/.test(bal.text) ? COLORS.due : COLORS.text;
+}
+
+const panel = gui.hud({
+  id: "nuc_run_panel",
+  width: PANEL_W,
+  height: 160,
+  x: 20,
+  y: 220,
+  visible: () => showPanel.value && governor.running(),
+  onDraw: () => {
+    const st = governor.status();
+    if (!st) return;
+    const lh = render.getTextHeight(BODY) + 4;
+    let y = PAD;
+    const rows = st.crystals.length + (st.task === "placer" ? 1 : 0);
+    const h = PAD + lh + 4 + lh * rows + 3 + lh * 3 + PAD;
+    render.drawRectRounded(0, 0, PANEL_W, h, COLORS.bg, 8);
+
+    render.drawText("Nuc Run", PAD, y, "LABEL_MEDIUM", COLORS.title, false);
+    render.drawTextRight(`run ${st.run} · ${clock(st.runS)}`, PANEL_W - PAD, y, BODY, COLORS.text, false);
+    y += lh + 4;
+    render.drawRect(PAD, y - 3, PANEL_W - PAD * 2, 1, COLORS.line);
+
+    for (const c of st.crystals) {
+      const r = crystalRow(c, st);
+      render.drawText(r.icon, PAD, y, BODY, r.color, false);
+      const name = AREA_NAMES[c.key];
+      render.drawText(name, PAD + 14, y, BODY, c.state === "left" || c.state === "current" ? COLORS.text : COLORS.dim, false);
+      render.drawText(c.crystal, PAD + 14 + render.getTextWidth(name, BODY) + 5, y + 1, LABEL, CRYSTAL_COLORS[c.crystal], false);
+      if (r.right) render.drawTextRight(render.trimToWidth(r.right, 80, BODY), PANEL_W - PAD, y, BODY, r.color, false);
+      y += lh;
+    }
+    if (st.task === "placer") {
+      render.drawText("▶", PAD, y, BODY, COLORS.current, false);
+      render.drawText("Placing", PAD + 14, y, BODY, COLORS.text, false);
+      render.drawTextRight(`${st.step} · ${clock(st.taskS)}`, PANEL_W - PAD, y, BODY, COLORS.current, false);
+      y += lh;
+    }
+
+    y += 3;
+    render.drawRect(PAD, y - 3, PANEL_W - PAD * 2, 1, COLORS.line);
+    render.drawText("Bal", PAD, y, BODY, COLORS.text, false);
+    render.drawTextRight(st.bal.text.replace(/^Bal /, ""), PANEL_W - PAD, y, BODY, balColor(st.bal), false);
+    y += lh;
+    render.drawText("ETA", PAD, y, BODY, COLORS.text, false);
+    render.drawTextRight(st.etaS ? `~${clock(st.etaS)} left` : "-", PANEL_W - PAD, y, BODY, COLORS.text, false);
+    y += lh;
+
+    // run averages only mean something once a full run is in
+    const avg = st.session.runs ? st.session : st.allTime;
+    if (avg.runs) {
+      render.drawText(st.session.runs ? `avg (${avg.runs} this session)` : `avg (${avg.runs} all time)`, PAD, y, BODY, COLORS.text, false);
+      render.drawTextRight(`${clock(avg.avgS)} · best ${clock(avg.bestS)} · ${(3600 / avg.avgS).toFixed(1)}/h`, PANEL_W - PAD, y, BODY, COLORS.text, false);
+    } else render.drawText("avg after the first full run", PAD, y, BODY, COLORS.dim, false);
+    y += lh;
+    panel.setSize(PANEL_W, h);
+  },
 });
+

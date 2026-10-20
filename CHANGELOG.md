@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-20: Nuc Run HUD panel (user)
+
+### Added
+- **HUD Panel** (Nuc Run Watchers, on by default): a draggable panel while the macro runs with every area's state
+  and time, the current step, Bal's timer, the plan's ETA, and after a full run the average, best and runs per hour
+  (session, or all time from `gov.runStats`). It replaces the orange status line at the top of the screen.
+- `RUN` log line with each run's time. Runs that started with crystals already found aren't counted in the averages.
+
+### Changed
+- The macro card's line is shorter: task, step, how many left, Bal, run number.
+
 ## 2026-10-20: Crystal Placer reads the tab list (user)
 
 ### Changed

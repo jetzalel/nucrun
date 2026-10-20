@@ -25,6 +25,17 @@ the first lobby re-learns them like the first run did.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 
+## HUD
+
+The macro card shows one line: task, step, crystals left, Bal, run number. The **HUD Panel** (on by default,
+setting on Nuc Run Watchers; move it in the HUD editor) shows while the macro runs:
+
+- each area with its crystal: `▶` running (step and time in it), `✔` done this run (its time), dim `✔` found or
+  placed already per the tab list, `✖` skipped, `·` still to do. A `Placing` row while the placer runs.
+- Bal's timer, and the plan's estimate of what's left (ETA).
+- after a full run: average and best run time and runs per hour, this session's, or all time (`gov.runStats` in the
+  store) until this session has one. Only runs that started with all five to do count; a `RUN` log line has each time.
+
 ## Bal timer
 
 From Mado's Nucleus Utilities (`BalTimer`, `ChatLines`): 60 s from `looks weak and tired` / `retreats into the lava`

@@ -48,7 +48,39 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 module.exports = function createGovernor(env) {
   const log = env.log;
   const model = loadModel();
+  const allTime = loadRunStats();
   let g = null;
+  // the session survives stopping and starting the macro, not a script reload
+  const session = { runTimes: [] };
+
+  function loadRunStats() {
+    try {
+      return { count: 0, totalS: 0, bestS: 0, ...JSON.parse(env.store.get("runStats") || "{}") };
+    } catch (e) {
+      return { count: 0, totalS: 0, bestS: 0 };
+    }
+  }
+
+  // only runs that went for all five count: one that started with crystals already found would drag the average down
+  function recordRun() {
+    const s = (Date.now() - g.runStartedAt) / 1000;
+    if (g.runTasks !== TASK_KEYS.length) return log("RUN", `run took ${s.toFixed(1)}s (started with ${g.runTasks} left, not counted)`);
+    session.runTimes.push(s);
+    allTime.count++;
+    allTime.totalS += s;
+    allTime.bestS = allTime.bestS ? Math.min(allTime.bestS, s) : s;
+    env.store.set("runStats", JSON.stringify(allTime));
+    log("RUN", `run took ${s.toFixed(1)}s; session avg ${(session.runTimes.reduce((a, b) => a + b, 0) / session.runTimes.length).toFixed(1)}s over ${session.runTimes.length}`);
+  }
+
+  let tabCache = null, tabAt = 0;
+  function tabCached() {
+    if (Date.now() - tabAt > 1000) {
+      tabCache = tabCrystals();
+      tabAt = Date.now();
+    }
+    return tabCache;
+  }
 
   function loadModel() {
     const m = { ...GUESS, workS: { ...WORK_GUESS_S } };
@@ -138,11 +170,15 @@ module.exports = function createGovernor(env) {
     const forceWarp = g.forceWarp || inJungleZone();
     const bal = tasks.find((t) => t.key === "bal");
     const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
+    if (g.runTasks === undefined) g.runTasks = tasks.length;
     const p = plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs)) });
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}`);
     g.task = p.next.key;
+    g.lastStep = null;
+    g.planTotalS = p.totalS;
+    g.planAt = Date.now();
     g.legFrom = l.warp ? NUCLEUS : env.pos();
     g.legTo = p.next.start;
     g.forceWarp = false;
@@ -279,6 +315,7 @@ module.exports = function createGovernor(env) {
         g.result = null;
         if (!r.ok) return failed(r.reason);
         log("DONE", `${key}: ${r.reason}`);
+        g.taskS[key] = (Date.now() - g.taskAt) / 1000;
         if (key === "placer") return placed(r.reason);
         learn(key);
         g.done[key] = true;
@@ -310,12 +347,16 @@ module.exports = function createGovernor(env) {
   };
 
   function placed(reason) {
+    recordRun();
     if (env.loop()) {
       log("LOOP", `placed (${reason}), starting the next run`);
       g.done = {};
       g.attempts = {};
       g.tabLogged = false;
       g.runs++;
+      g.runStartedAt = Date.now();
+      g.runTasks = undefined;
+      g.taskS = {};
       g.loopAt = Date.now();
       g.task = null;
       return enter("plan");
@@ -332,7 +373,7 @@ module.exports = function createGovernor(env) {
         return;
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
-        live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0 };
+        live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0 };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },
@@ -371,7 +412,35 @@ module.exports = function createGovernor(env) {
     hud() {
       if (!g) return null;
       const left = needed();
-      return `Nuc Run: ${g.task || "planning"} · ${g.state} · left ${left.join(" ") || "none"} · ${env.balTimer.describe()}${g.runs ? ` · run ${g.runs + 1}` : ""}`;
+      return `${g.task || "planning"} · ${g.lastStep || g.state} · ${left.length} left · ${env.balTimer.describe()} · run ${g.runs + 1}`;
+    },
+
+    // everything the hud panel draws; null while stopped
+    status() {
+      if (!g) return null;
+      const now = Date.now();
+      const tab = tabCached() || {};
+      const crystals = TASK_KEYS.map((k) => {
+        let state = "left";
+        if (g.task === k) state = "current";
+        else if (g.done[k]) state = "done";
+        else if (g.skipped[k]) state = "skipped";
+        else if (tab[k] === "found" || tab[k] === "placed") state = tab[k];
+        return { key: k, crystal: AREAS[k].crystal, state, seconds: g.taskS[k], reason: g.skipped[k] };
+      });
+      const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
+      return {
+        task: g.task,
+        step: g.lastStep || g.state,
+        taskS: g.task && g.taskAt ? (now - g.taskAt) / 1000 : 0,
+        crystals,
+        bal: { state: env.balTimer.state(), text: env.balTimer.describe() },
+        run: g.runs + 1,
+        runS: (now - g.runStartedAt) / 1000,
+        etaS: g.planAt ? Math.max(0, g.planTotalS - (now - g.planAt) / 1000) : 0,
+        session: { runs: session.runTimes.length, avgS: avg(session.runTimes), bestS: session.runTimes.length ? Math.min(...session.runTimes) : 0 },
+        allTime: { runs: allTime.count, avgS: allTime.count ? allTime.totalS / allTime.count : 0, bestS: allTime.bestS },
+      };
     },
   };
 };

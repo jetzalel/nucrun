@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-20: Divan stands beside chests below the floor guess, never on them (user)
+
+### Fixed
+- 04:26: the floor guess (centre - 21 = 70) was above the treasure chest at y 69, so every spot level with it, the
+  only ones with a clear line to it, was thrown out. It stood on a ledge 4.5 blocks off, couldn't reach the chest,
+  stepped down to 69.8, took that for "below the floor" and went back to the same ledge, five times. A treasure chest
+  only spawns inside the mines, so a seen chest now lowers the floor to its y (unless that y was proven outside), and
+  if that happens while approaching, the stand spot is picked again.
+- Chests aren't stand spots any more: after a climb back in, the run picked the top of the treasure chest and four
+  etherwarps onto it timed out without moving.
+
 ## 2026-10-20: Crystal Placer no longer trusts the tab list's "Not Found" (user)
 
 ### Fixed

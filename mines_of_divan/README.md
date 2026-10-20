@@ -57,7 +57,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
    Found = chat `You found ... with your Metal Detector!`. 90 s per treasure.
    - **Area floor**: below the treasure floor you leave the Mines of Divan (detector silent, chests ignore
      clicks). The floor starts at centre −21 and drops to any height where a detector reading arrives after
-     0.7 s on the ground; standing outside the area marks that height bad and climbs back above it.
+     0.7 s on the ground, or to the y of a treasure chest it sees (chests only spawn inside); standing outside
+     the area marks that height bad and climbs back above it. Chests are never picked as stand spots.
    - **Stalls**: nav idle for 1.5 s short of its spot counts as arrived within 6 blocks of the treasure
      (walks the rest straight), else the spot is re-planned.
 4. **toKeeper / give**: walk to him, hold the item if it's in the hotbar, face + right click

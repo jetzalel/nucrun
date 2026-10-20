@@ -317,8 +317,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return { x: run.center.x, y: run.center.y + FLOOR_DY, z: run.center.z };
   }
 
+  // not a chest: 04:27 picked the treasure chest's top as a stand spot and four etherwarps onto it never went
   function standable(x, y, z) {
-    return world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y + 1, z }) && !world.isSolid({ x, y: y + 2, z });
+    return world.isSolid({ x, y, z }) && !/chest/.test(world.blockAt(x, y, z)) && !world.isSolid({ x, y: y + 1, z }) && !world.isSolid({ x, y: y + 2, z });
   }
 
   // a floor block near `point` with room to stand, closest to you; null if none is loaded
@@ -364,6 +365,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
   function readsHere() {
     const r = tracer.reading();
     return !!r && player.onGround() && Date.now() - r.ms <= INSIDE_READ_MS && (!r.pos || Math.abs(r.pos.y - player.y()) < 0.5);
+  }
+
+  // a treasure chest only spawns inside the mines, so feet level with it are in too. 04:26: floor 70 from the centre,
+  // chest at 69, every spot with sight of it was dropped and it stood on a ledge 4.5 off, out of reach, five times
+  function learnChestFloor(chest) {
+    if (!chest || chest.y <= run.badFloorY || chest.y >= minFeetY()) return false;
+    run.readFloorY = chest.y;
+    tracer.log("HUNT", `chest at ${fmtB(chest)}, floor now ${minFeetY()} (centre offset gave ${run.center.y + MIN_FEET_DY})`);
+    return true;
   }
 
   // the detector only reads inside the area, so a fresh reading on the ground proves that floor is in.
@@ -956,6 +966,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       h.approachTicks = 0;
       h.stall = 0;
       h.lastPos = at;
+      // the chest loaded on the way in and sits under the floor guess: the spot was picked without the ones beside it
+      if (learnChestFloor(nearbyChest(h.goal))) return moveTo(h, h.goal, "treasure", TREASURE_REACH);
       tracer.log("HUNT", `approaching ${fmtB(h.goal)}: block ${world.blockAt(h.goal.x, h.goal.y, h.goal.z)}, chest nearby ${nearbyChest(h.goal) ? fmtB(nearbyChest(h.goal)) : "none"}`);
     },
 
@@ -1212,6 +1224,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     h.goStill = 0;
     h.goLastPos = player.pos();
     releaseControls();
+    if (kind === "treasure") learnChestFloor(nearbyChest(b));
     // a walk this hunt already went under the floor: warp / planner only, except the short climbs back
     const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb");
     if (!plan) {

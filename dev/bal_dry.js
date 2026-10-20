@@ -18,13 +18,14 @@ const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y 
 global.world = { blockAt: (x, y, z) => (barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey() {}, etherwarpSlot: () => 1,
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
   // CLOAK=1: a wither cloak in slot 4 that toggles the creeper veil; CLOAK=lag: the first use gets no reply
-  useItem: (slot) => { uses.push(slot); if (slot !== 3) return; if (process.env.CLOAK === "lag" && uses.length === 1) return; veil = !veil; const t = veil ? "Creeper Veil Activated!" : "Creeper Veil De-activated!"; setTimeout0(() => emit("chatReceive", t)); },
-  yaw: () => yaw, pitch: () => pitch, rightClick: () => { shots++; return true; }, leftClick: () => { logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
+  useItem: (slot) => { if (useDown) logs.push("VIOLATION right click held during a cloak use"); uses.push(slot); if (slot !== 3) return; if (process.env.CLOAK === "lag" && uses.length === 1) return; veil = !veil; const t = veil ? "Creeper Veil Activated!" : "Creeper Veil De-activated!"; setTimeout0(() => emit("chatReceive", t)); },
+  yaw: () => yaw, pitch: () => pitch, rightClick: () => { logs.push("VIOLATION single right click"); return true; }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
 const later = []; const setTimeout0 = (f) => later.push(f);
-let shots = 0;
+// a held shortbow fires every tick the use key is down
+let shots = 0, useDown = false, heldTicks = 0;
 const uses = [];
 let veil = false;
 // LAG=n: the server ignores the first n claim clicks (skyblock lag)
@@ -56,6 +57,7 @@ for (let i = 0; i < 20 * (process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   if (shots >= 20 && bal.health === 576) bal.health = 529;
   later.splice(0).forEach((f) => f());
   emit("tick");
+  if (useDown) { shots++; heldTicks++; }
 }
-console.log(`uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(`uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown}`);
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

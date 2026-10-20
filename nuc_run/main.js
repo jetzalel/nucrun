@@ -7,13 +7,14 @@ const createBalTimer = require("./baltimer");
 // every module the bundle makes goes under one header instead of 13 loose cards in QOL
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
+// the macro list's island grouping has no api; sharing the native crystal hollows macros' subcategory is the only lever
+const MACRO_SUBCATEGORY = "Crystal Hollows";
 
 function toggleNucRun() {
   const ref = macro.get("Nuc Run");
   if (ref) ref.toggle();
 }
 
-// the macro's own settings only show under Macros, so they live on the gate, where the script's settings are
 const loop = BooleanSetting("Loop", "Start another run in the same lobby after placing all five. Stops when an item runs out", true);
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 const startStop = ButtonSetting("Start / Stop", "Starts the Nuc Run macro, or stops it if it's running. Bind it to a key: Toggle Nuc Run in the Polinex keybinds list", toggleNucRun);
@@ -21,10 +22,10 @@ const startStop = ButtonSetting("Start / Stop", "Starts the Nuc Run macro, or st
 // hooks only run while the first module (the gate) is on, so it's made before any mounted module makes its own
 const gate = module.create({
   name: "Nuc Run Watchers",
-  description: "Nuc Run's settings. Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
+  description: "Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
   category: CATEGORY,
   subcategory: SUBCATEGORY,
-  settings: [loop, showPanel, startStop],
+  settings: [startStop],
 });
 module.export(gate);
 
@@ -119,8 +120,9 @@ const balTimer = createBalTimer(log);
 
 const mac = macro.create({
   name: "Nuc Run",
-  description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five. Settings are on Nuc Run Watchers",
-  subcategory: SUBCATEGORY,
+  description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
+  subcategory: MACRO_SUBCATEGORY,
+  settings: [loop, showPanel],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick

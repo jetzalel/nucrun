@@ -2,7 +2,7 @@
 
 One folder script with every crystal module in it, run by the **Nuc Run** macro. Copy `nuc_run/` into
 `polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL, under the **Nuc Run** header with every other module
-it makes) and start the **Nuc Run** macro, or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
+it makes) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
 (unbound at first). Grep `latest.log` for `[GOV]`.
 
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
@@ -20,7 +20,7 @@ the first lobby re-learns them like the first run did.
 4. Bal goes first when he's up, or when his respawn shake will come before we'd get there (at least 5 s ahead).
    Otherwise his wait is part of the timing, so he's fitted in where the wait costs least.
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
-6. Once all five are in, it warps to the nucleus and runs the crystal placer. With **Loop** on (default, on Nuc Run Watchers), it starts
+6. Once all five are in, it warps to the nucleus and runs the crystal placer. With **Loop** on (default, in the Nuc Run macro's settings), it starts
    the next run in the same lobby, so the Bal timer from this run's kill carries over.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
@@ -28,7 +28,7 @@ Modules still do all their own travel; the governor only picks the order and the
 ## HUD
 
 The macro card shows one line: task, step, crystals left, Bal, run number. The **HUD Panel** (on by default,
-setting on Nuc Run Watchers; move it in the HUD editor) shows while the macro runs:
+in the Nuc Run macro's settings; move it in the HUD editor) shows while the macro runs:
 
 - a header with the run number and run clock, and a bar with one segment per crystal in its colour: solid once
   done, faded if found or placed already per the tab list, pulsing while that area runs.

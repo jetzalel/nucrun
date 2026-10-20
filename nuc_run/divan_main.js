@@ -15,8 +15,9 @@ const TRUSTED_SCORE = 8;
 const STRUCTURE_NAME = "Mines of Divan";
 const STRUCTURE_TO_CENTER = { x: 4, y: -5, z: 4 };
 // re-measured whenever the keepers give the centre and saved, so a lobby that disagrees corrects it for good;
-// the measured (4, -5, 4) above stands in until then
-const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset", fallback: STRUCTURE_TO_CENTER });
+// the measured (4, -5, 4) above stands in until then. the scanner's point jumped 7 blocks back and forth in one lobby
+// (z 445 / 452, 00:15), which threw the centre away as "another lobby" twice: 8 blocks of slack, like goblin's den
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset", fallback: STRUCTURE_TO_CENTER, slack: 8 });
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const KEEPER_COLOR = { diamond: 0x55FFFF, lapis: 0x5555FF, emerald: 0x55FF55, gold: 0xFFAA00 };
 const CENTER_COLOR = 0xFFFFFF;

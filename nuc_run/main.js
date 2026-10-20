@@ -144,11 +144,22 @@ on("chatReceive", (text) => {
   chat.push(strip(text));
 });
 
-// a lobby change shows as the scanner's fixed structures moving (bal's point drifts, so it's left out)
-let lobbySig = null;
-function lobbySignature() {
-  const pts = Array.from(skyblock.chStructures()).filter((s) => s.name !== "Bal").map((s) => `${s.name}@${Math.round(s.x)},${Math.round(s.z)}`).sort();
-  return pts.length ? pts.join(";") : null;
+// a lobby change shows as a structure seen before turning up far away (the scanner adds structures as you explore,
+// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out
+const LOBBY_MOVE = 40;
+let lobbySeen = new Map();
+function lobbyChanged() {
+  let moved = null;
+  const now = new Map();
+  for (const st of Array.from(skyblock.chStructures())) {
+    if (st.name === "Bal") continue;
+    now.set(st.name, st);
+    const was = lobbySeen.get(st.name);
+    if (was && Math.hypot(st.x - was.x, st.z - was.z) > LOBBY_MOVE) moved = `${st.name} moved ${Math.hypot(st.x - was.x, st.z - was.z).toFixed(0)} blocks`;
+  }
+  if (moved) lobbySeen = now;
+  else for (const [k, v] of now) lobbySeen.set(k, v);
+  return moved;
 }
 
 let tickNo = 0;
@@ -160,13 +171,12 @@ on("tick", () => {
     governor.onRunEvent(e.key, e.ev);
   }
   if (++tickNo % 20 === 0 && /CRYSTAL_(HOLLOWS|NUCLEUS)/.test(skyblock.location())) {
-    const sig = lobbySignature();
-    if (sig && lobbySig && sig !== lobbySig) {
-      log("LOBBY", "structures moved: new lobby, bal timer reset");
+    const moved = lobbyChanged();
+    if (moved) {
+      log("LOBBY", `${moved}: new lobby, bal timer reset`);
       balTimer.reset();
       if (governor.running()) governor.stop("lobby changed");
     }
-    if (sig) lobbySig = sig;
   }
   const ref = macro.get("Nuc Run");
   const paused = !!ref && ref.isPaused();

@@ -44,6 +44,15 @@ const CASES = [
   ["locate: goblin king offset learned, used next lobby", "locate_dry.js", [repo, "goblin"], {}, [/reached step approach[\s\S]*reached step approach/]],
   ["locate: divan centre from the scanner", "locate_dry.js", [repo, "divan"], {}, [/reached step hunt/]],
   ["locate: stale anchors replaced after an unseen lobby change", "locate_dry.js", [repo, "goblin"], { STALE: "1" }, [/another lobby/]],
+  ["governor: full run, warps after jungle, places at the end", "governor_dry.js", ["flow"], {}, [/PLAN next jungle/, /PLAN next \w+ via \/warp nucleus \(.*warp forced\)/, /START placer/, /nuc run done/, /==> stopped ok=true/]],
+  ["governor: starting inside the jungle temple warps out first", "governor_dry.js", ["startjungle"], {}, [/PLAN next jungle via \/warp nucleus \(.*warp forced\)/]],
+  ["governor: bal timer from the kill line, bal goes when his respawn beats the trip", "governor_dry.js", ["baldead"], {}, [/BAL kill \("Bal looks weak/, /PLAN next bal .*bal wait ~\d+s.*Bal 6s/, /==> stopped ok=true/]],
+  ["governor: bal up after a shake jumps the queue", "governor_dry.js", ["balup"], {}, [/BAL up \(ground shake\)/, /^0\.1s \[GOV\] PLAN next bal/m]],
+  ["governor: player chat never starts the bal timer", "governor_dry.js", ["playerchat"], {}, [/PLAN next jungle .*Bal \?\?\?/], [/BAL kill \("/]],
+  ["governor: tab list crystals already found or placed are skipped", "governor_dry.js", ["tab"], {}, [/TAB crystals: jungle found, precursor missing, goblin missing, divan placed, bal missing/, /done goblin, bal, precursor/], [/START jungle/, /START divan/]],
+  ["governor: a failed module warps to the nucleus and retries", "governor_dry.js", ["fail"], {}, [/RETRY precursor failed/, /PLAN next precursor via \/warp nucleus/, /==> stopped ok=true/]],
+  ["governor: dormant bal is left for later and come back to", "governor_dry.js", ["baldormant"], {}, [/doing the rest first/, /PLAN next precursor/, /PLAN next bal .*bal wait/, /done jungle, goblin, divan, precursor, bal/]],
+  ["governor: nuc_run/ mounts every module behind one gate", "governor_dry.js", ["mount"], {}, [/^module Nuc Run Watchers\n/, /exported gate: Nuc Run Watchers/, /module Jungle Temple Run/, /module Bal Starter/, /module Crystal Placer Run/, /macro Nuc Run/]],
 ];
 
 let failed = 0;

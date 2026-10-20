@@ -1,0 +1,376 @@
+// the nuc run governor: decides which crystal module runs next and whether to /warp nucleus before it, schedules bal
+// around his respawn timer, then places all five at the nucleus. modules travel on their own; the governor only picks
+// the order, the warps, and handles failures. everything it touches in the game comes in through `env` (dev harness)
+const { plan, chooseLeg } = require("./planner");
+
+const NUCLEUS = { x: 513.5, y: 106, z: 526.5 };
+const NUCLEUS_ARRIVAL = 6;
+const WARP_COMMAND = "warp nucleus";
+const WARP_TIMEOUT_MS = 10000;
+const WARP_RETRIES = 2;
+// first guesses, replaced by what runs measure (saved in the script store)
+const GUESS = { speed: 14, overheadS: 2, nucWarpS: 3.5 };
+const WORK_GUESS_S = { jungle: 30, precursor: 10, goblin: 25, divan: 60, bal: 30 };
+const EMA = 0.3;
+// steps that are the trip to the area, not the work there (their time teaches the travel speed)
+const TRAVEL_STEPS = /^(travel|toGuardian)$/;
+// a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
+const SILENT_END_MS = 1500;
+// bal still dormant after this long at his ledge with other crystals left: go do them and come back
+const BAL_IDLE_MS = 15000;
+// up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
+// kill him while we're elsewhere
+const BAL_LEAD_MS = 5000;
+const MAX_ATTEMPTS = 2;
+const LOOP_TAB_WAIT_MS = 15000;
+// failures a nucleus warp and a retry can't fix
+const HOPELESS = /hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner|not in the crystal hollows/i;
+
+// where each crystal is: scanner name, and the quadrant to fall back on when the scanner has nothing yet
+const AREAS = {
+  jungle: { crystal: "Amethyst", scan: /jungle temple/i, guess: { x: 300, y: 110, z: 300 }, nucAfter: true },
+  precursor: { crystal: "Sapphire", scan: /precursor/i, guess: { x: 720, y: 110, z: 720 } },
+  goblin: { crystal: "Amber", scan: /yolkar|goblin king|^king\b/i, endScan: /queen/i, guess: { x: 300, y: 110, z: 720 } },
+  divan: { crystal: "Jade", scan: /^mines of divan$/i, guess: { x: 720, y: 90, z: 300 } },
+  bal: { crystal: "Topaz", scan: /^bal$/i, guess: { x: 512, y: 50, z: 512 } },
+};
+const TASK_KEYS = ["jungle", "precursor", "goblin", "divan", "bal"];
+// the jungle temple's no-teleport zone reaches about this far from the scanner point
+const JUNGLE_ZONE = 40;
+
+const fmt = (p) => `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
+const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, loop }
+// modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
+module.exports = function createGovernor(env) {
+  const log = env.log;
+  const model = loadModel();
+  let g = null;
+
+  function loadModel() {
+    const m = { ...GUESS, workS: { ...WORK_GUESS_S } };
+    try {
+      Object.assign(m, JSON.parse(env.store.get("model") || "{}"));
+    } catch (e) {}
+    m.workS = { ...WORK_GUESS_S, ...m.workS };
+    m.nucleus = NUCLEUS;
+    return m;
+  }
+
+  function saveModel() {
+    env.store.set("model", JSON.stringify({ speed: model.speed, overheadS: model.overheadS, nucWarpS: model.nucWarpS, workS: model.workS }));
+  }
+
+  function enter(state) {
+    g.state = state;
+    g.stateAt = Date.now();
+    g.stateTicks = 0;
+    log("STATE", state + (g.task ? ` (${g.task})` : ""));
+  }
+
+  const elapsed = () => Date.now() - g.stateAt;
+
+  function structurePoint(re) {
+    for (const s of env.structures()) if (re.test(s.name)) return { x: s.x, y: s.y, z: s.z };
+    return null;
+  }
+
+  function areaOf(key) {
+    const a = AREAS[key];
+    const start = structurePoint(a.scan);
+    const end = a.endScan ? structurePoint(a.endScan) : null;
+    if (!start) log("WARN", `structure scanner has nothing for ${key}, planning with its quadrant ${fmt(a.guess)}`);
+    return { start: start || a.guess, end: end || start || a.guess, guessed: !start };
+  }
+
+  // crystals from the tab list's crystal widget: "Amethyst: ✖ Not Found" style lines. null when it shows none
+  function tabCrystals() {
+    const out = {};
+    let any = false;
+    for (const raw of env.tablist()) {
+      const line = String(raw);
+      for (const key of TASK_KEYS) {
+        const name = AREAS[key].crystal;
+        if (!new RegExp(`\\b${name}\\b`, "i").test(line)) continue;
+        any = true;
+        if (/not found|✖|❌/i.test(line)) out[key] = "missing";
+        else if (/placed/i.test(line)) out[key] = "placed";
+        else if (/found|✔|✓/i.test(line)) out[key] = "found";
+      }
+    }
+    return any ? out : null;
+  }
+
+  // the tasks still to do: not done this run, not skipped, and the tab list doesn't say it's found or placed
+  function needed() {
+    const tab = tabCrystals();
+    if (tab && !g.tabLogged) {
+      g.tabLogged = true;
+      log("TAB", `crystals: ${TASK_KEYS.map((k) => `${k} ${tab[k] || "?"}`).join(", ")}`);
+    }
+    return TASK_KEYS.filter((k) => !g.done[k] && !g.skipped[k] && !(tab && (tab[k] === "found" || tab[k] === "placed")));
+  }
+
+  function nextStep() {
+    const keys = needed();
+    if (!keys.length) {
+      // right after placing, the tab list can still say "placed" for a moment: wait for it before placing again
+      if (g.loopAt) {
+        if (Date.now() - g.loopAt < LOOP_TAB_WAIT_MS) return;
+        return stop(true, "the tab list still shows every crystal placed, nothing left to run");
+      }
+      const skipped = Object.keys(g.skipped);
+      if (skipped.length) return stop(false, `can't place: skipped ${skipped.map((k) => `${k} (${g.skipped[k]})`).join(", ")}`);
+      g.task = "placer";
+      return enter(dist(env.pos(), NUCLEUS) > 30 ? "warp" : "start");
+    }
+    g.loopAt = 0;
+    const tasks = keys.map((k) => {
+      const a = areaOf(k);
+      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter };
+      if (k === "bal") t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
+      return t;
+    });
+    const forceWarp = g.forceWarp || inJungleZone();
+    const bal = tasks.find((t) => t.key === "bal");
+    const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
+    const p = plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs)) });
+    const l = p.leg;
+    log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
+      + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}`);
+    g.task = p.next.key;
+    g.legFrom = l.warp ? NUCLEUS : env.pos();
+    g.legTo = p.next.start;
+    g.forceWarp = false;
+    enter(l.warp ? "warp" : "start");
+  }
+
+  function inJungleZone() {
+    const j = structurePoint(AREAS.jungle.scan);
+    return !!j && dist(env.pos(), j) < JUNGLE_ZONE;
+  }
+
+  function stop(ok, reason) {
+    if (!g) return;
+    const live = g.task && env.modules[g.task] && env.modules[g.task].enabled();
+    g.expectAbort = true;
+    if (live) env.modules[g.task].stop();
+    const secs = ((Date.now() - g.startedAt) / 1000).toFixed(1);
+    log("END", `${ok ? "ok" : "stopped"} after ${secs}s: ${reason}; done ${Object.keys(g.done).join(", ") || "none"}`);
+    env.say(ok ? `§a${reason} (${secs}s)` : `§c${reason}`);
+    g = null;
+    if (env.onStop) env.onStop(ok);
+  }
+
+  // one task failed for good or for now: hopeless reasons skip it, others retry once from the nucleus
+  function failed(reason) {
+    const key = g.task;
+    g.attempts[key] = (g.attempts[key] || 0) + 1;
+    if (key === "placer") return stop(false, `placing failed: ${reason}`);
+    if (HOPELESS.test(reason) || g.attempts[key] >= MAX_ATTEMPTS) {
+      g.skipped[key] = reason;
+      log("SKIP", `${key} skipped after ${g.attempts[key]} attempt(s): ${reason}`);
+      env.say(`§e${key} skipped: ${reason}`);
+    } else {
+      log("RETRY", `${key} failed (${reason}), warping to the nucleus to retry`);
+      g.forceWarp = true;
+    }
+    g.task = null;
+    enter("plan");
+  }
+
+  // a module's runstat events (begin/step/end), tagged with the task key whose files raised them
+  function onRunEvent(key, ev) {
+    if (key === "bal" && ev.type === "step") {
+      env.balTimer.onBalStep(ev.step, g && g.balPrevStep);
+      if (g) {
+        if (ev.step === "fight" && g.balWaitAt && env.balTimer.shakeAt() > g.balWaitAt) env.balTimer.learnGrow(Date.now() - env.balTimer.shakeAt());
+        g.balPrevStep = ev.step;
+        g.balWaitAt = ev.step === "wait" ? Date.now() : 0;
+      }
+    }
+    if (!g || key !== g.task) return;
+    if (ev.type === "begin") g.live++;
+    if (ev.type === "step") {
+      g.lastStep = ev.step;
+      if (!TRAVEL_STEPS.test(ev.step) && !g.arrivedAt) g.arrivedAt = Date.now();
+    }
+    if (ev.type !== "end") return;
+    g.live = Math.max(0, g.live - 1);
+    const mod = env.modules[key];
+    if (g.expectAbort) return;
+    if (!ev.ok) return g.result = { ok: false, reason: ev.reason };
+    // jungle's run hands over to its skip: only the skip's end finishes the task
+    if (ev.title === mod.title) g.result = { ok: true, reason: ev.reason };
+  }
+
+  function learn(key) {
+    const now = Date.now();
+    const arrived = g.arrivedAt || now;
+    const legS = (arrived - g.taskAt) / 1000;
+    const d = g.legFrom && g.legTo ? dist(g.legFrom, g.legTo) : 0;
+    if (d > 30 && legS > model.overheadS + 1) {
+      const v = Math.max(4, Math.min(40, d / (legS - model.overheadS)));
+      model.speed += (v - model.speed) * EMA;
+    }
+    const work = (now - arrived) / 1000;
+    if (work > 1 && work < 300) model.workS[key] += (work - model.workS[key]) * EMA;
+    log("LEARN", `${key}: leg ${legS.toFixed(1)}s over ${d.toFixed(0)} blocks, work ${work.toFixed(1)}s; speed now ${model.speed.toFixed(1)} b/s, ${key} work ~${model.workS[key].toFixed(1)}s`);
+    saveModel();
+  }
+
+  const STATES = {
+    plan() {
+      nextStep();
+    },
+
+    warp() {
+      if (g.stateTicks === 1) {
+        g.warpAt = Date.now();
+        log("WARP", `/${WARP_COMMAND} from ${fmt(env.pos())}`);
+        env.sendCommand(WARP_COMMAND);
+        return;
+      }
+      if (dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL && env.onGround()) {
+        const s = (Date.now() - g.warpAt) / 1000;
+        // command to standing at the nucleus, server lag included (that's the point)
+        model.nucWarpS = model.nucWarpS * (1 - EMA) + Math.max(1, s) * EMA;
+        saveModel();
+        log("WARP", `at the nucleus after ${s.toFixed(2)}s (estimate now ${model.nucWarpS.toFixed(1)}s)`);
+        g.warpTries = 0;
+        return enter("start");
+      }
+      if (elapsed() > WARP_TIMEOUT_MS) {
+        if (++g.warpTries > WARP_RETRIES) {
+          // the module travels from wherever it is anyway; only jungle's no-teleport zone makes this costly
+          log("WARN", `/${WARP_COMMAND} never landed, starting ${g.task} from ${fmt(env.pos())}`);
+          g.warpTries = 0;
+          return enter("start");
+        }
+        log("WARN", `/${WARP_COMMAND} didn't land in ${WARP_TIMEOUT_MS / 1000}s, again (${g.warpTries}/${WARP_RETRIES})`);
+        enter("warp");
+      }
+    },
+
+    start() {
+      const mod = env.modules[g.task];
+      g.result = null;
+      g.live = 0;
+      g.lastStep = null;
+      g.arrivedAt = 0;
+      g.expectAbort = false;
+      g.taskAt = Date.now();
+      if (g.task === "placer") g.legFrom = null;
+      log("START", `${g.task} from ${fmt(env.pos())}`);
+      env.say(`§f${g.task}`);
+      mod.start();
+      enter("running");
+    },
+
+    running() {
+      const key = g.task;
+      const mod = env.modules[key];
+      if (g.result) {
+        const r = g.result;
+        g.result = null;
+        if (!r.ok) return failed(r.reason);
+        log("DONE", `${key}: ${r.reason}`);
+        if (key === "placer") return placed(r.reason);
+        learn(key);
+        g.done[key] = true;
+        g.forceWarp = !!AREAS[key].nucAfter;
+        g.task = null;
+        return enter("plan");
+      }
+      if (!mod.enabled() && g.live === 0) {
+        if (!g.silentAt) g.silentAt = Date.now();
+        if (Date.now() - g.silentAt > SILENT_END_MS) {
+          g.silentAt = 0;
+          return failed(`${key} stopped without a result (it said why in chat)`);
+        }
+      } else g.silentAt = 0;
+      // dormant bal with other crystals left: leave and come back once he's due
+      if (key === "bal" && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS
+        && env.balTimer.state() !== "up" && needed().some((k) => k !== "bal")) {
+        env.balTimer.dormantSince(g.balWaitAt);
+        const left = (env.balTimer.fightableAt() - Date.now()) / 1000;
+        if (left <= BAL_IDLE_MS / 1000) return;
+        log("BAL", `dormant for ${((Date.now() - g.balWaitAt) / 1000).toFixed(0)}s, fightable in ~${left.toFixed(0)}s: doing the rest first`);
+        g.expectAbort = true;
+        mod.stop();
+        g.task = null;
+        return enter("plan");
+      }
+    },
+  };
+
+  function placed(reason) {
+    if (env.loop()) {
+      log("LOOP", `placed (${reason}), starting the next run`);
+      g.done = {};
+      g.attempts = {};
+      g.tabLogged = false;
+      g.runs++;
+      g.loopAt = Date.now();
+      g.task = null;
+      return enter("plan");
+    }
+    stop(true, `nuc run done: ${reason}`);
+  }
+
+  return {
+    start() {
+      if (g) return;
+      if (!env.inHollows()) {
+        env.say("§cnot in the Crystal Hollows");
+        if (env.onStop) env.onStop(false);
+        return;
+      }
+      g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
+        live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0 };
+      log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
+      enter("plan");
+    },
+
+    stop: (reason) => stop(false, reason),
+
+    // failsafe pause / death / world change: drop the module's run; resume() starts the same task again
+    interrupt(reason) {
+      if (!g) return;
+      log("PAUSE", `${reason}${g.task ? `, dropping ${g.task}` : ""}`);
+      if (g.task && env.modules[g.task] && env.modules[g.task].enabled()) {
+        g.expectAbort = true;
+        env.modules[g.task].stop();
+      }
+      g.paused = true;
+    },
+
+    resume() {
+      if (!g || !g.paused) return;
+      g.paused = false;
+      log("RESUME", g.task ? `starting ${g.task} again` : "planning");
+      g.task = null;
+      enter("plan");
+    },
+
+    tick() {
+      if (!g || g.paused) return;
+      if (!env.inHollows()) return stop(false, "left the Crystal Hollows");
+      g.stateTicks++;
+      STATES[g.state]();
+    },
+
+    onRunEvent,
+    running: () => !!g,
+
+    hud() {
+      if (!g) return null;
+      const left = needed();
+      return `Nuc Run: ${g.task || "planning"} · ${g.state} · left ${left.join(" ") || "none"} · ${env.balTimer.describe()}${g.runs ? ` · run ${g.runs + 1}` : ""}`;
+    },
+  };
+};
+
+module.exports.AREAS = AREAS;
+module.exports.NUCLEUS = NUCLEUS;

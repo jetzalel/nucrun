@@ -1,0 +1,175 @@
+// governor dry run: fake modules that "travel" to their area and finish after a while, a fake clock, the real
+// governor/planner/bal timer. usage: node dev/governor_dry.js <scenario> (see SCENARIOS at the bottom);
+// `mount` loads the built nuc_run/ folder with stub polinex globals instead
+const path = require("path");
+const fs = require("fs");
+
+const repo = path.join(__dirname, "..");
+let now = 1_000_000;
+Date.now = () => now;
+
+const createGovernor = require(path.join(repo, "governor/governor.js"));
+const createBalTimer = require(path.join(repo, "governor/baltimer.js"));
+
+const NUC = { x: 513.5, y: 106, z: 526.5 };
+const LOBBY = [
+  { name: "Jungle Temple", x: 300, y: 110, z: 300 },
+  { name: "Precursor City", x: 720, y: 110, z: 720 },
+  { name: "Mines of Divan", x: 690, y: 95, z: 330 },
+  { name: "King Yolkar", x: 320, y: 120, z: 700 },
+  { name: "Goblin Queen", x: 350, y: 115, z: 760 },
+  { name: "Bal", x: 690, y: 45, z: 670 },
+];
+const AREA = { jungle: LOBBY[0], precursor: LOBBY[1], divan: LOBBY[2], goblin: LOBBY[4], bal: LOBBY[5], placer: NUC };
+const SPEED = 14;
+
+function run(scenario) {
+  const out = [];
+  const log = (k, m) => out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`);
+  let pos = { ...NUC };
+  let tab = [];
+  const timer = createBalTimer(log);
+  const store = {};
+  const chatQ = [];
+  let gov = null;
+  const emit = (key, ev) => gov.onRunEvent(key, ev);
+
+  // a fake module: travels at SPEED to its area, works `work` seconds, ends ok (or as the scenario says)
+  function fakeModule(key, title, work) {
+    let live = null;
+    return {
+      title,
+      start() {
+        const start = now;
+        const d = Math.hypot(pos.x - AREA[key].x, pos.y - AREA[key].y, pos.z - AREA[key].z);
+        live = { key, start, arriveAt: start + (2 + d / SPEED) * 1000, work, step: null };
+        emit(key, { type: "begin", title });
+        live.step = "travel";
+        emit(key, { type: "step", title, step: "travel" });
+      },
+      stop() {
+        if (!live) return;
+        live = null;
+        emit(key, { type: "end", title, ok: false, reason: "toggled off" });
+      },
+      enabled: () => !!live,
+      tick() {
+        if (!live) return;
+        if (live.step === "travel" && now >= live.arriveAt) {
+          pos = { ...AREA[key] };
+          live.step = key === "bal" ? "wait" : "work";
+          live.workAt = now;
+          emit(key, { type: "step", title, step: live.step });
+        }
+        if (key === "bal" && live.step === "wait") {
+          if (now < timer.fightableAt() - 20000 || (scenario === "baldormant" && !live.fought && now - live.workAt < 40000)) return;
+          live.step = "fight";
+          live.workAt = now;
+          emit(key, { type: "step", title, step: "fight" });
+          return;
+        }
+        if (live.step !== "travel" && now - live.workAt >= live.work * 1000) {
+          if (key === "bal") emit(key, { type: "step", title, step: "claim" });
+          const fail = scenario === "fail" && key === "precursor" && !fakeModule.failedOnce;
+          if (fail) fakeModule.failedOnce = true;
+          live = null;
+          if (key === "jungle") {
+            emit(key, { type: "end", title: "Jungle Run", ok: true, reason: "handed to the skip" });
+            emit(key, { type: "begin", title: "Jungle Skip" });
+            emit(key, { type: "end", title: "Jungle Skip", ok: true, reason: "crystal claimed" });
+          } else emit(key, { type: "end", title, ok: !fail, reason: fail ? "the robot never took it" : "crystal claimed" });
+          if (key === "placer") tab = [];
+        }
+      },
+    };
+  }
+
+  const modules = {
+    jungle: fakeModule("jungle", "Jungle Skip", 30),
+    precursor: fakeModule("precursor", "Precursor", 10),
+    goblin: fakeModule("goblin", "Goblin", 25),
+    divan: fakeModule("divan", "Mines of Divan", 60),
+    bal: fakeModule("bal", "Bal", 20),
+    placer: fakeModule("placer", "Crystal Placer", 15),
+  };
+  let warpUntil = 0;
+  gov = createGovernor({
+    log,
+    say: (m) => out.push(`CHAT ${m}`),
+    pos: () => pos,
+    onGround: () => true,
+    inHollows: () => true,
+    structures: () => LOBBY,
+    tablist: () => tab,
+    sendCommand: (c) => { out.push(`FAKE /${c}`); warpUntil = now + 3000; },
+    store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
+    modules,
+    balTimer: timer,
+    loop: () => false,
+    onStop: (ok) => out.push(`==> stopped ok=${ok}`),
+  });
+
+  if (scenario === "baldead") timer.onChat("Bal looks weak and tired and retreats into the lava...");
+  if (scenario === "balup") timer.onChat("The ground starts to shake and the lava bubbles...");
+  if (scenario === "playerchat") timer.onChat("[MVP+] someone: Bal looks weak and tired");
+  if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
+  if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
+
+  gov.start();
+  for (let i = 0; i < 20 * 900 && gov.running(); i++) {
+    now += 50;
+    if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
+    for (const m of Object.values(modules)) m.tick();
+    while (chatQ.length) timer.onChat(chatQ.shift());
+    gov.tick();
+  }
+  out.push(`model ${store.model}`);
+  console.log(out.join("\n"));
+}
+
+// loads the built folder script with stub globals: every module mounts, the gate comes first, the macro is made
+function mount() {
+  const dir = path.join(repo, "nuc_run");
+  const created = [];
+  const hooks = {};
+  // anything not stubbed below answers every property and call with itself
+  const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "length" ? 0 : any), apply: () => any });
+  const store = {};
+  const g = {
+    on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
+    script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat() {}, get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
+      set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after() {}, every() {}, clearTimer() {}, readJson: () => null },
+    util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
+    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [], tablist: () => [], scoreboard: () => [] },
+    macro: { create: (cfg) => { created.push(`macro ${cfg.name}`); return new Proxy({}, { get: () => () => {} }); }, get: () => null, export() {} },
+    packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, render: any, scan: any, mining: any, routes: any, client: any, inventory: any,
+    BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; } }), ButtonSetting: (n) => ({ name: n }), SliderSetting: (n, d, a, b, v) => ({ name: n, value: v }),
+    TextSetting: (n) => ({ name: n }), DropdownSetting: (n) => ({ name: n }), ColorSetting: (n) => ({ name: n }),
+  };
+  let exported = null;
+  const moduleGlobal = {
+    create: (cfg) => { created.push(`module ${cfg.name}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
+    export: (h) => { exported = h.cfg.name; },
+    get: () => null,
+  };
+  const cache = {};
+  function load(file) {
+    if (cache[file]) return cache[file].exports;
+    const code = fs.readFileSync(path.join(dir, file), "utf8");
+    const m = file === "main.js" ? Object.assign(moduleGlobal, { exports: {} }) : { exports: {} };
+    cache[file] = m;
+    const names = Object.keys(g);
+    new Function("module", "exports", "require", ...names, code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js"), ...names.map((n) => g[n]));
+    return m.exports;
+  }
+  load("main.js");
+  console.log(created.join("\n"));
+  console.log(`exported gate: ${exported}`);
+  console.log(`hooks: ${Object.entries(hooks).map(([k, v]) => `${k} x${v.length}`).join(", ")}`);
+  const keys = Object.keys(store);
+  console.log(`store keys: ${keys.join(", ") || "none"}`);
+}
+
+const scenario = process.argv[2] || "flow";
+if (scenario === "mount") mount();
+else run(scenario);

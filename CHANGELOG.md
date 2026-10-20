@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-19: the governor (`nuc_run/`)
+
+### Added
+- `governor/` and the built `nuc_run/` folder script (`node dev/build_nuc_run.js`): every module in one script, run by
+  the **Nuc Run** macro. It times every order of the crystals left and runs the fastest, choosing per leg between
+  going straight on and `/warp nucleus` first (the nucleus must win by 1.5 s). After Jungle it always warps to the
+  nucleus (no teleports in the temple). Bal goes first when he's up or his respawn beats the trip there, otherwise
+  his wait is part of the timing. Failed modules retry once from the nucleus. Ends with the crystal placer, and
+  loops in the same lobby with **Loop** on.
+- Bal timer from Mado's Nucleus Utilities (60 s from the kill lines, player chat filtered, topaz fallback), plus our
+  Bal run's own kill/fight steps and the ground shake line. Unknown (`Bal ???`) until the first kill we see.
+- `runstat.js`: `listen()` for begin / step / end events (all six copies; nothing changes standalone).
+- `dev/governor_dry.js`: 9 scenarios (order, forced warp after Jungle, Bal timer, tab list, retry, dormant Bal,
+  mounting the built folder). `dev/run_all.js`: 41/41.
+
+### Not yet tested in game
+- All of it. `governor/README.md` lists what to check first.
+
 ## 2026-10-19: Bal wither cloak, Jungle high ping retry, Goblin den route planning (PR #14)
 
 ### Added

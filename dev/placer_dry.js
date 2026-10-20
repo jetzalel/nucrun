@@ -80,14 +80,16 @@ let mainH = null, mods = [];
 global.module = undefined;
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); } }; mods.push(mod); return mod; }, export: (h) => { mainH = h; } }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 load("main.js", {});
-mainH.toggle(true);
-const runMod = mods.find((m) => /Run$/.test(m.cfg.name));
-runMod.toggle(true);
+// RESTORED=1: the module comes on at load (polinex restoring a saved toggle) and must switch itself off
+const runMod = mods.find((m) => m.cfg.name === "Crystal Placer");
+if (process.env.RESTORED) { runMod.toggle(true); now += 50; emit("tick"); }
+else { now += 5000; runMod.toggle(true); }
 for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   now += 50;
   for (const c of chatLater.splice(0).filter((c) => { if (c.at <= now) return true; chatLater.push(c); return false; })) emit("chatReceive", c.text);
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 1) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   emit("tick");
 }
+logs.push(`module on: ${runMod.on}`);
 logs.push(`warps: ${warps.length}, ended at ${P.x.toFixed(1)} ${P.y} ${P.z.toFixed(1)}`);
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:|module on|saved as on/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));

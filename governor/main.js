@@ -96,7 +96,7 @@ const modules = {
   goblin: { title: "Goblin", ...toggleModule("Goblin Holdout Run") },
   divan: { title: "Mines of Divan", ...toggleModule("Mines of Divan Run") },
   bal: { title: "Bal", ...toggleModule("Bal Starter") },
-  placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer Run") },
+  placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer") },
 };
 
 const loop = BooleanSetting("Loop", "After placing all five, start the next run in the same lobby (stops when an item runs out)", true);

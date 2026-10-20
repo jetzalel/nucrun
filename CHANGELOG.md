@@ -8,6 +8,8 @@
   it), then the aim goes at the box's near face. With no etherwarp item, or a warp that fails, it walks there instead.
 - After all five are in, it walks onto the loot spot (513.5, 106, 551.5): picking some up claims the rest (user).
 - Removed the stand-column search, the standing spot 6.5 blocks in, and the label-column aim.
+- Crystal Placer and Crystal Placer Run are one module now, **Crystal Placer**, which runs the placer. The 02:38 test
+  never placed anything because only the old marker module (with a keybind) was turned on; it did nothing alone.
 
 ## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
 

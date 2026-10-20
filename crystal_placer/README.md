@@ -7,7 +7,7 @@ the Governor once all five are collected; for now it runs on its own.
 
 | File | What it is |
 | --- | --- |
-| `main.js` | **Crystal Placer** (marks the barrier being clicked) and **Crystal Placer Run** |
+| `main.js` | **Crystal Placer**: the one module, runs the placer and marks the barrier being clicked |
 | `run.js` | The run: travel → find → (warp or walk → click) per slot → loot → summary |
 | `trace.js` | `[NUC]` trace lines in `latest.log` |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
@@ -15,7 +15,7 @@ the Governor once all five are collected; for now it runs on its own.
 
 ## Using it
 
-Turn on **Crystal Placer**, then **Crystal Placer Run**. Start it anywhere in the Crystal Hollows: further than 30
+Turn on **Crystal Placer** (it turns itself off when done). Start it anywhere in the Crystal Hollows: further than 30
 blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 526.5) first.
 
 ## How it works
@@ -41,7 +41,7 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   Picking some up sends the rest to the inventory.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
 
-**Click Uncollected** (setting on Crystal Placer Run, off by default): a test switch that clicks slots whose crystal
+**Click Uncollected** (setting on Crystal Placer, off by default): a test switch that clicks slots whose crystal
 isn't collected yet too. The game answers `You have not found this Crystal yet!`, logged as `the click worked`, so
 the clicking can be checked in a lobby with nothing to place.
 

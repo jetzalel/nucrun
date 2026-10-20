@@ -32,6 +32,7 @@ const CASES = [
   ["placer: test switch clicks an uncollected slot too", "placer_dry.js", [mod("crystal_placer")], { CLICK_UNCOLLECTED: "1" }, [/CLICK Sapphire #1 left click ok=true on barrier/, /Sapphire: the click worked, the server answered "You have not found this Crystal yet!/, /not collected yet: Sapphire/]],
   ["placer: travels to the nucleus first", "placer_dry.js", [mod("crystal_placer"), "far"], {}, [/step travel/, /4\/5 placed/]],
   ["placer: all five in, walks onto the loot spot", "placer_dry.js", [mod("crystal_placer")], { ALL: "1" }, [/5\/5 placed/, /LOOT walking to the loot spot \(513\.50, 106\.00, 551\.50\)/, /LOOT on the loot spot/, /loot picked up/, /SUMMARY Crystal Placer: ok/]],
+  ["placer: saved as on at load, switches off instead of running", "placer_dry.js", [mod("crystal_placer")], { RESTORED: "1" }, [/saved as on, switched off/, /module on: false/, /warps: 0/], [/crystal placer started/]],
   ["placer: no etherwarp item, walks to each box instead", "placer_dry.js", [mod("crystal_placer")], { NO_ETHER: "1" }, [/WALK to Jade/, /4\/5 placed/, /warps: 0/], [/WARP to/]],
   ["bal: tag up, yog ruled out", "bal_dry.js", [mod("bal_starter")], {}, [/ruled out for this lobby/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
   ["bal: holds right click to shoot, lets go before the claim", "bal_dry.js", [mod("bal_starter")], {}, [/holding right click \(#1\)/, /STEP disengage[\s\S]*STEP claim/, /heldTicks=[1-9]\d* useDown=false/, /SUMMARY Bal: ok/], [/VIOLATION/]],
@@ -63,7 +64,7 @@ const CASES = [
   ["governor: a failed module warps to the nucleus and retries", "governor_dry.js", ["fail"], {}, [/RETRY precursor failed/, /PLAN next precursor via \/warp nucleus/, /==> stopped ok=true/]],
   ["governor: dormant bal is left for later and come back to", "governor_dry.js", ["baldormant"], {}, [/doing the rest first/, /PLAN next precursor/, /PLAN next bal .*bal wait/, /done jungle, goblin, divan, precursor, bal/]],
   ["governor: bal's loadout swap still counts as one kill", "governor_dry.js", ["balloadout"], {}, [/BAL kill \(our bal run saw him die\)/, /==> stopped ok=true/], [/BAL kill[^\n]*\n[\s\S]*BAL kill/]],
-  ["governor: nuc_run/ mounts every module behind one gate", "governor_dry.js", ["mount"], {}, [/^module Nuc Run Watchers\n/, /exported gate: Nuc Run Watchers/, /module Jungle Temple Run/, /module Bal Starter/, /module Crystal Placer Run/, /macro Nuc Run/]],
+  ["governor: nuc_run/ mounts every module behind one gate", "governor_dry.js", ["mount"], {}, [/^module Nuc Run Watchers\n/, /exported gate: Nuc Run Watchers/, /module Jungle Temple Run/, /module Bal Starter/, /module Crystal Placer\n/, /macro Nuc Run/], [/Crystal Placer Run/]],
 ];
 
 let failed = 0;

@@ -12,8 +12,8 @@ global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS" };
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
 global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [],
-  // TAB=1: the crystal widget as seen in game, agreeing with the stands (Jade placed, Sapphire not found)
-  tablist: () => (process.env.TAB ? ["Crystals:", " §aJade: §a✔ Placed", " §6Amber: §e✖ Not Placed", " §5Amethyst: §e✖ Not Placed", " §bSapphire: §c✖ Not Found", " §eTopaz: §e✖ Not Placed"] : []) }, global.skyblock || {});
+  // TAB=1: the crystal widget as seen in game: Jade placed, and a stale "Not Found" for Amber, which is placeable
+  tablist: () => (process.env.TAB ? ["Crystals:", " §aJade: §a✔ Placed", " §6Amber: §c✖ Not Found", " §5Amethyst: §e✖ Not Placed", " §bSapphire: §c✖ Not Found", " §eTopaz: §e✖ Not Placed"] : []) }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 // CLICK_UNCOLLECTED=1 turns on the run's test switch
 global.BooleanSetting = (n, d, v) => ({ n, value: n === "Click Uncollected" && process.env.CLICK_UNCOLLECTED ? true : v });

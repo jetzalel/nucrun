@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-20: Crystal Placer no longer trusts the tab list's "Not Found" (user)
+
+### Fixed
+- 03:54: the placer skipped Jade as not collected and the run stopped at 4/5. Divan had claimed Jade in the same tick
+  the placer started, and the tab widget still said `Jade: ✖ Not Found`. Only `✔ Placed` skips a slot now; unfound
+  slots are caught by their label up close, as before.
+
 ## 2026-10-20: Nuc Run HUD panel (user)
 
 ### Added

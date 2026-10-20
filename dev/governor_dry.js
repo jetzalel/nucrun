@@ -70,7 +70,8 @@ function run(scenario) {
         }
         if (live.step !== "travel" && now - live.workAt >= live.work * 1000) {
           if (key === "bal") {
-            // loadout swap on: his death goes to the return swap first, then the claim
+            emit(key, { type: "step", title, step: "disengage" });
+            // loadout swap on: the return swap comes between letting go and the claim
             if (scenario === "balloadout") emit(key, { type: "step", title, step: "returnLoadout" });
             emit(key, { type: "step", title, step: "claim" });
           }

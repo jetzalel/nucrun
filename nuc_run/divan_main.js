@@ -28,9 +28,6 @@ module.export(module.create({
   name: "Mines of Divan Waypoints",
   description: "Finds the Mines of Divan from its Keepers in the Crystal Hollows and marks the keepers and the metal detector solution",
   category: "QOL",
-  settings: [
-    ButtonSetting("Reset", "Forget the mines in this lobby and look for the keepers again", () => setCenter(null)),
-  ],
 }));
 
 const tracer = createTracer();

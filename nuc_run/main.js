@@ -90,18 +90,8 @@ function toggleModule(name) {
 }
 
 const modules = {
-  jungle: {
-    title: "Jungle Skip",
-    start: () => handles["Jungle Temple Run"].toggle(true),
-    stop() {
-      handles["Jungle Temple Run"].toggle(false);
-      // the run hands over to the skip and turns itself off; the skip module's off switch aborts a running skip
-      const s = handles["Jungle Temple Skip"];
-      if (!s.enabled()) s.toggle(true);
-      s.toggle(false);
-    },
-    enabled: () => handles["Jungle Temple Run"].enabled() || handles["Jungle Temple Skip"].enabled(),
-  },
+  // jungle's run stays on through the skip it hands over to; turning it off stops either
+  jungle: { title: "Jungle Skip", ...toggleModule("Jungle Temple Run") },
   precursor: { title: "Precursor", ...toggleModule("Precursor Run") },
   goblin: { title: "Goblin", ...toggleModule("Goblin Holdout Run") },
   divan: { title: "Mines of Divan", ...toggleModule("Mines of Divan Run") },

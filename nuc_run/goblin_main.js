@@ -49,10 +49,6 @@ module.export(module.create({
   name: "Goblin Holdout Waypoints",
   description: "Logs King Yolkar's spot and finds the Amber crystal from the blocks under it by block scan",
   category: "QOL",
-  settings: [
-    ButtonSetting("Find Throne Again", "Rescan for the Goblin Queen's throne and report it in chat", () => { den = null; stopScanner(); say("rescanning for the throne"); }),
-    ButtonSetting("Reset", "Forget King Yolkar and the found den, look for both again", () => { setKing(null); den = null; stopScanner(); }),
-  ],
 }));
 
 const tracer = createTracer();

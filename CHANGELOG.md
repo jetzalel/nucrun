@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-20: Bal holds right click, fewer buttons (user)
+
+### Changed
+- Bal: shoots by **holding right click** while the aim is on him (use a shortbow), instead of a click every Shot
+  Delay (the setting is gone). Right click is let go for every cloak use, whenever the aim is off, and the moment he
+  dies (new **disengage** step, before the veil goes off, the return loadout swap and the claim).
+- Jungle: the **Jungle Temple Skip** and **Jungle Skip Recorder** toggles are gone; Jungle Temple Run stays on through
+  the skip it hands over to, and turning it off stops either. **High Ping Retry** moved to Jungle Temple Run.
+
+### Removed
+- Buttons that new lobbies made pointless: Jungle's Place At My Feet and Reset, Goblin's Find Throne Again and Reset,
+  Divan's Reset. Debug tools: Bal's Mark Spot, the placer's Log Nucleus Entities and Crystal Placer Recorder.
+- The governor's Bal timer takes the disengage step as our kill.
+
+### Not yet tested in game
+- Holding right click with a shortbow (`player.setKey("use", true)`).
+
 ## 2026-10-19: the governor (`nuc_run/`)
 
 ### Added

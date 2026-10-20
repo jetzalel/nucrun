@@ -69,12 +69,12 @@ const NO_WARP = /you cannot use this item here/i;
 const NO_WARP_GAIN = 8;
 
 // the goblin queen's den: walks through it stalled (02:37, stuck at 400 124 571 on the way to the king), so trips
-// that aren't going there keep out. the scanner's "Goblin Queen" point is her throne; the sidebar showed the den from
-// 35 blocks off it. pathfinding can't be told to avoid a region, so hops and routes into it are dropped instead
+// that aren't going there keep out. the scanner's "Goblin Queen" point is her throne, ~3 blocks from the crystal.
+// user: only keep clear of the crystal, not the whole den. pathfinding can't avoid a region, so hops into it are dropped
 const AVOID_AREA = /goblin queen'?s den/i;
 const AVOID_STRUCTURE = /queen/i;
-const AVOID_RADIUS = 40;
-// spots where the sidebar said we walked in anyway (the scanner may not have the queen yet); kept for the script run
+const AVOID_RADIUS = 25;
+// spots where the sidebar said we walked in while the scanner had no queen point yet; kept for the script run
 const LEARNED_RADIUS = 15;
 const learnedZones = [];
 // detour spots this far past the den's edge, on either side of the straight line
@@ -107,11 +107,10 @@ function sidebarArea() {
 }
 
 // the den around the scanner's queen plus any learned spots, minus one the goal is in (goblin's own claim is there)
+const queenPoints = () => Array.from(skyblock.chStructures() || []).filter((st) => AVOID_STRUCTURE.test(st.name || ""));
 function avoidZones(goal) {
   const zones = learnedZones.slice();
-  for (const st of Array.from(skyblock.chStructures() || [])) {
-    if (AVOID_STRUCTURE.test(st.name || "")) zones.push({ x: st.x, z: st.z, r: AVOID_RADIUS, name: "the Goblin Queen's Den" });
-  }
+  for (const st of queenPoints()) zones.push({ x: st.x, z: st.z, r: AVOID_RADIUS, name: "the Goblin Queen's crystal" });
   return zones.filter((zn) => Math.hypot(goal.x - zn.x, goal.z - zn.z) > zn.r);
 }
 const zoneAt = (p, zones) => zones.find((zn) => Math.hypot(p.x - zn.x, p.z - zn.z) <= zn.r) || null;
@@ -242,7 +241,7 @@ module.exports = function createTravel(opts) {
     const sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
     t.etherCands = [];
     const out = priceHops(sampled, pl.flat).slice(0, MAX_HOPS);
-    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking${pl.avoided ? `, ${pl.avoided} dropped for going into the Goblin Queen's Den` : ""}`);
+    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking${pl.avoided ? `, ${pl.avoided} dropped for going near the Goblin Queen's crystal` : ""}`);
     const p = player.pos();
     // a bare point is only a guess for when nothing ahead is loaded; with open spots scanned and none walkable, nav
     // can't walk to a bare point either (it froze ~150ms and failed every time)
@@ -426,12 +425,12 @@ module.exports = function createTravel(opts) {
     return "moving";
   }
 
-  // walked into the den anyway (no scanner point, or nav's walk cut through): remember the spot, stop and replan from
-  // here, which keeps every new hop out of it
+  // the sidebar only matters while the scanner has no queen point: with one, the crystal radius alone keeps us out,
+  // and the rest of the den is fair game. without one, remember the spot, stop and replan from here
   function checkAvoided() {
     if (opts.allowQueenDen || Date.now() - t.avoidedAt < AVOID_RECHECK_MS) return;
     const area = sidebarArea();
-    if (!AVOID_AREA.test(area)) return;
+    if (!AVOID_AREA.test(area) || queenPoints().length) return;
     const p = player.pos();
     if (zoneAt(opts.walk, [{ x: p.x, z: p.z, r: AVOID_RADIUS }])) return;
     t.avoidedAt = Date.now();

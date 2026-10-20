@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-20: travel only keeps 25 blocks clear of the Goblin Queen's crystal, not the whole den (user)
+
+### Changed
+- Shared travel (every module): the keep-out circle is now 25 blocks around the scanner's "Goblin Queen" point (her
+  throne, ~3 blocks from the crystal), down from 40. The rest of the den can be walked and warped through.
+- The sidebar saying "Goblin Queen's Den" no longer stops the walk and replans while the scanner has the queen point;
+  it's only the fallback (remember the spot, replan) when the scanner hasn't found her yet.
+- travel dry run (queen): passes the queen at 26.1 blocks, inside the den's sidebar range, without a replan.
+
 ## 2026-10-20: Nuc Run HUD panel redesigned (user)
 
 ### Changed

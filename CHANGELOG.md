@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-20: Bal waits as long as it takes while Topaz is needed (user)
+
+### Changed
+- Bal: the 180 s "Bal's nametag never showed" limit on waiting only applies once the tab list says Topaz is found or
+  placed. While it's still needed (or the tab list doesn't show it) the wait has no limit, and logs once when it
+  passes 180 s. The 03:12 run had stopped on that limit.
+
 ## 2026-10-20: travel keeps out of the Goblin Queen's Den; Goblin etherwarps the end of the den trip (user)
 
 ### Changed

@@ -50,6 +50,8 @@ const CASES = [
   ["bal: loadout click unanswered once, clicked again", "bal_dry.js", [mod("bal_starter")], { LOADOUT: "lag" }, [/clicked loadout 3 \(menu slot 16\) #2/, /loadouts=3,3,1 /, /SUMMARY Bal: ok/]],
   ["bal: loadout never confirmed, carries on", "bal_dry.js", [mod("bal_starter")], { LOADOUT: "silent" }, [/no "equipped" line after 3 clicks on loadout 3/, /STEP fight/, /SUMMARY Bal: ok/]],
   ["bal: cloak off before the return swap", "bal_dry.js", [mod("bal_starter")], { LOADOUT: "1", CLOAK: "1" }, [/switching the creeper veil off[\s\S]*STEP returnLoadout/, /uses=3,3 /, /SUMMARY Bal: ok/]],
+  ["bal: no Bal past 180s, Topaz still needed, keeps waiting", "bal_dry.js", [mod("bal_starter")], { NOBAL: "1" }, [/WAIT past 180s with no Bal, still waiting: Topaz is still needed/, /running=true/], [/never showed/]],
+  ["bal: no Bal, Topaz already done, stops at 180s", "bal_dry.js", [mod("bal_starter")], { NOBAL: "1", TOPAZ: "done" }, [/stopped: Bal's nametag never showed \(Topaz already done\)/, /running=false/]],
   ["bal: only the yog loaded, never locked", "bal_dry.js", [mod("bal_starter")], { ONLYYOG: "1" }, [/ruled out for this lobby/], [/locked cube 179792/, /STEP fight/]],
   ["locate: jungle offset learned, used next lobby", "locate_dry.js", [repo, "jungle"], {}, [/reached step toGuardian[\s\S]*reached step toGuardian/]],
   ["locate: precursor offset learned", "locate_dry.js", [repo, "precursor"], {}, [/structureOffset=\{"x":9,"y":-4,"z":-12\}/]],

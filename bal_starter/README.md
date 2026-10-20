@@ -45,6 +45,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    one with 400+ max hp within 40 of it). A magma cube over 900 hp is never Bal (his max is 784): a Yog near his
    spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once his hp is above 1 and he's either off his spawn block
    (already fighting) or his hp hasn't changed for 2 s (done growing).
+   No time limit while the tab list says Topaz is still needed (or doesn't show it); once Topaz is found or placed,
+   it stops after 180 s with no Bal.
 3. **fight**: bow in hand, aim at him and hold right click while the aim is on him (within 6°), so a shortbow fires
    on its own. Right click is let go whenever the aim is off, for each cloak use, and the moment he dies
    (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when his hp drops to a whole size² below

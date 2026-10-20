@@ -26,6 +26,7 @@ const BIG_HP = 400;
 const BAL_MAX_HP = 900;
 const BAL_TAG = /\bbal\b/i;
 const MAGMA = /magma/i;
+// only once the topaz crystal is done: while it's still needed the wait has no limit (user)
 const WAIT_TIMEOUT_MS = 180000;
 // bal is one persistent magma cube whose vanilla hp is its size^2: 0.1 while dormant on his spawn block (tag still there),
 // grows to 676-784 after "the ground starts to shake", stays full all fight, then shrinks back to 0.1 on his spawn block when he dies
@@ -165,6 +166,14 @@ balSpawn = loadJson(SAVED_SPAWN_KEY);
 if (cage) {
   cage.restored = true;
   script.chat(`§cBal: §fcage restored from before the reload (${cage.x} ${cage.y} ${cage.z}), checking it against this lobby`);
+}
+
+// the tab list's crystal widget ("Topaz: ✖ Not Found"); with no topaz line it counts as needed, the run was asked for
+function topazNeeded() {
+  const line = Array.from(skyblock.tablist() || []).map(String).find((l) => /\btopaz\b/i.test(l));
+  if (!line) return true;
+  if (/not found|✖|❌/i.test(line)) return true;
+  return !/placed|found|✔|✓/i.test(line);
 }
 
 // a restored cage far from where bal is detected is from another lobby
@@ -666,7 +675,13 @@ const STEPS = {
       const cubes = Array.from(entity.near(BOSS_SEARCH)).filter((e) => MAGMA.test(e.type || ""));
       log("WAIT", `no Bal yet: tag=${!!tag}, spawn ${balSpawn ? fmt(balSpawn) : "unknown"}, magma cubes ${cubes.map((e) => `${e.id}@${fmt(e)} hp ${e.health}/${e.maxHealth}`).join(" ") || "none"}`);
     }
-    if (elapsed() > WAIT_TIMEOUT_MS) finish(false, "Bal's nametag never showed");
+    if (elapsed() > WAIT_TIMEOUT_MS) {
+      if (!topazNeeded()) return finish(false, "Bal's nametag never showed (Topaz already done)");
+      if (!run.waitPastLogged) {
+        run.waitPastLogged = true;
+        log("WAIT", `past ${WAIT_TIMEOUT_MS / 1000}s with no Bal, still waiting: Topaz is still needed`);
+      }
+    }
   },
 
   fight() {

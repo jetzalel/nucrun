@@ -5,9 +5,10 @@
 ### Changed
 - The Nuc Run macro moved from its own "Nuc Run" subcategory to "Crystal Hollows" (the macros tab). The Islands view
   still lists it under Anywhere: Polinex has no island setting for script macros.
-- Every setting moved onto the macro's own settings page (it only had "Show in main GUI"), with a **Section** dropdown:
-  Nuc Run (Loop, HUD Panel), Jungle Temple, Goblin Holdout, Bal, Crystal Placer. The bundled module cards have no
-  settings now; values reset to their defaults once. Start / Stop stays on Nuc Run Watchers.
+- Every setting moved onto the macro's own settings page (it only had "Show in main GUI"), under a header per area:
+  GENERAL (Loop, HUD Panel), JUNGLE TEMPLE, GOBLIN HOLDOUT, BAL, CRYSTAL PLACER. Each header is a toggle that folds its
+  section away (Polinex has no header row, and buttons can't be hidden). The bundled module cards have no settings
+  now; values reset to their defaults once. Start / Stop stays on Nuc Run Watchers.
 - Bal Starter reads its settings from the setting handles instead of `mod.setting(name)`, so they work wherever
   they're attached.
 

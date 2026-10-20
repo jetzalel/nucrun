@@ -3,6 +3,7 @@
 const solver = require("./solver");
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
+const { createStorageGrab, parseStorages } = require("./storage");
 
 // keeper type -> the scavenged item it takes (name or skyblock id, colour codes stripped)
 const ITEMS = {
@@ -178,9 +179,13 @@ const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
-module.exports = function createRunner(tracer, getCenter, onEnd) {
+// options: { fromStorage: () => bool, storages: () => "ec 5, bp 1" }, the Tools From Storage settings
+module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   let run = null;
+  // the Tool Storages text whose storages held none of the tools; later runs hunt without opening them until it changes
+  // (kept only while the script is loaded, like the stash script's full storages)
+  let emptyStorages = null;
 
   function say(msg) {
     script.chat(`§aMines Run: §f${msg}`);
@@ -242,6 +247,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
   function finish(ok, reason) {
     if (!run) return;
     if (!ok && recover(reason)) return;
+    if (run.fetch) run.fetch.stop();
     if (run.travel) run.travel.stop();
     releaseControls();
     etherwarp.stop();
@@ -543,7 +549,36 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
   }
 
   // ---------------------------------------------------------------------------------------------------------
+  // in the mines already: straight to deciding, else the trip in
+  function setOff() {
+    if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), run.center) <= ARRIVE_FLAT)) decide();
+    else enter("travel");
+  }
+
   const STEPS = {
+    // tools from storage instead of the hunt: whatever no storage has is still hunted for afterwards
+    fetch() {
+      if (!run.fetch) {
+        const storages = parseStorages(options.storages(), (m) => say(`§e${m}`));
+        if (!storages.length) {
+          say("§eTools From Storage is on but no Tool Storages are set, hunting instead");
+          return setOff();
+        }
+        releaseControls();
+        run.fetch = createStorageGrab({ log: tracer.log, storages, items: TYPES.map((t) => ({ label: ITEMS[t].label, match: ITEMS[t] })) });
+        run.fetch.begin();
+      }
+      const res = run.fetch.tick();
+      if (!res) return;
+      run.fetch.stop();
+      run.fetch = null;
+      if (res.empty) {
+        emptyStorages = options.storages();
+        say("§eno Scavenged tools in your storages, metal-detecting them; storages won't be checked again until Tool Storages changes or the script reloads");
+      } else if (res.missing.length) say(`§e${res.missing.join(", ")} not taken (${res.why}), hunting for ${res.missing.length === 1 ? "it" : "them"}`);
+      setOff();
+    },
+
     // shared nuc run travel (nav hops while far or unloaded, then the etherwarp planner) to a stand spot at keeper
     // level in the middle of the mines; the centre may still be the structure scanner's estimate at this point
     travel() {
@@ -1355,17 +1390,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       const items = TYPES.filter((t) => findItem(ITEMS[t]).anywhere > 0);
       tracer.log("SETUP", `centre=${JSON.stringify(center)} detectorSlot=${det.hotbar} detectorAnywhere=${det.anywhere} carrying=[${items.join(",")}] `
         + `from ${fmt(player.pos())}`);
-      if (det.anywhere > 0 && det.hotbar < 0) return finishEarly("move the Metal Detector into your hotbar");
+      // with the tools from storage the detector may never be needed; decide() still stops if the hunt needs it
+      if (det.anywhere > 0 && det.hotbar < 0 && !(options && options.fromStorage())) return finishEarly("move the Metal Detector into your hotbar");
       run = {
         step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
         keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
-        detectorSlot: det.hotbar, h: null, travel: null, crystal: null, claim: null, claimYaw: 0, claimPitch: 0, lookAt: 0,
+        detectorSlot: det.hotbar, h: null, fetch: null, crystal: null, claim: null, claimYaw: 0, claimPitch: 0, lookAt: 0,
         claimedAt: 0, clicks: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
       stats.begin();
-      if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), center) <= ARRIVE_FLAT)) decide();
-      else enter("travel");
+      const fetchOn = options && options.fromStorage() && items.length < TYPES.length;
+      if (fetchOn && emptyStorages === options.storages()) {
+        tracer.log("STORAGE", "skipped: the tool storages were empty last time");
+        setOff();
+      } else if (fetchOn) enter("fetch");
+      else setOff();
     },
 
     abort(reason) {

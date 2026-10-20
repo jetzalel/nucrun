@@ -6,7 +6,7 @@ it makes) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), o
 (unbound at first). Grep `latest.log` for `[GOV]`.
 
 Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows): pick a **Section** (Nuc Run, Jungle Temple,
-Goblin Holdout, Bal, Crystal Placer) to show that area's settings. The bundled module cards have none of their own.
+Goblin Holdout, Mines of Divan, Bal, Crystal Placer) to show that area's settings. The bundled module cards have none of their own.
 
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
 would watch and click at once. Their learned structure offsets don't carry over (each script has its own store), so

@@ -15,6 +15,7 @@ Keeper, claim the Jade crystal. The run ends at the crystal (the governor will o
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `trace.js` | `[MOD]` debug trace in `latest.log`, the chat buffer and the latest detector reading |
+| `storage.js` | Takes items out of `/ec` pages and `/bp` slots (Tools From Storage); shared, meant for the jungle key and apparatus next |
 
 Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.js <script dir> [noDetector|haveTwo] [seed]`.
 
@@ -27,6 +28,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 - **Mines of Divan Run**: start anywhere in the lobby once the mines have been logged. Needs the Metal
   Detector in the **hotbar** (it fetches one from the Keeper of Lapis if you have none) and an etherwarp
   item for the planner (falls back to walking).
+
+- **Tools From Storage** (off by default) and **Tool Storages** (e.g. `ec 5, ec 6, bp 1`): see step 0 below.
 
 ## Geometry (from NEU's CrystalMetalDetectorSolver, checked against SkyHanni's list)
 
@@ -41,6 +44,12 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 
 ## The run
 
+0. **fetch** (Tools From Storage on, and not all four tools already carried): opens each Tool Storage in order
+   (`/ec 1-9`, `/bp 1-20`) and shift-clicks out every Scavenged tool still missing, one of each, before opening the
+   next; the tools don't need to be in the hotbar. Anything no storage had is metal-detected as usual. If no
+   storage held any of them, later runs skip the storages (`STORAGE skipped`) until Tool Storages changes or the
+   script reloads. A full inventory stops the grab; a storage that never opens is skipped and doesn't count as
+   empty. The reverse of the Divan Tool Stash script (`polinex/scripts/divan_stash`).
 1. **travel**: shared `travel.js` (nav hops while far or unloaded, then the etherwarp planner) to a full block
    near the middle (keeper floors, centre, treasure floor, rotated per planner miss). Done once the sidebar says
    Mines of Divan. The centre falls back to `skyblock.chStructures()` "Mines of Divan" + the saved offset (`(4, -5, 4)` until one is
@@ -77,6 +86,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 - Whether the single right click ever opens a chest the left click didn't (`click #N (rightClick)`).
 - Whether Keepers take an item that isn't in the hotbar. The run clicks without holding it in that case
   (same as the goblin egg / precursor apparatus); move the Scavenged items to the hotbar if that fails.
+- Tools From Storage: ender chest titles (only backpack titles were seen by the stash script), and that a
+  shift-click out of `/ec` and `/bp` lands in the inventory (`STORAGE took ...` lines).
 - The exact `already restored` wording, and whether a Keeper you already gave an item to this cycle can
   drop again from treasure.
 - The y shift between a Keeper's nametag and the offsets: watch the `x/42 treasure spots check out` line.

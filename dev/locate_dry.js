@@ -2,6 +2,7 @@
 // usage: node locate_dry.js <repo dir> <jungle|precursor|goblin|divan>
 // lobby 1: no saved offset -> run started far away travels to the scanner's structure, npc loads, offset learned.
 // lobby 2: same store, structure moved -> anchor placed from the scanner alone before any npc loads.
+// DIVAN_STORAGE=empty|tools: Tools From Storage on with /ec 6 holding nothing, or all four tools
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -79,8 +80,19 @@ global.script = {
 global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-global.BooleanSetting = (n, d, v) => ({ n, value: v });
+const fetchOn = !!process.env.DIVAN_STORAGE;
+global.BooleanSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tools From Storage" ? true : v });
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: v, dependsOn() { return this; } });
+global.StringSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tool Storages" ? "ec 6" : v, dependsOn() { return this; } });
+const ec6 = {};
+if (process.env.DIVAN_STORAGE === "tools") ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"].forEach((t, i) => { ec6[i * 2] = { name: `Scavenged ${t}`, id: "", count: 1, lore: [] }; });
+let ecOpen = false;
+global.math = { randomInt: (a) => a };
+global.inventory = {
+  isOpen: () => ecOpen, name: () => (ecOpen ? "Ender Chest (6/9)" : ""), close() { ecOpen = false; },
+  openItems: () => Object.entries(ec6).map(([slot, it]) => ({ slot: +slot, ...it })),
+  clickSlot(slot) { const to = inv.indexOf(null); if (to < 0 || !ec6[slot]) return; inv[to] = ec6[slot]; delete ec6[slot]; logs.push(`FAKE took ${inv[to].name}`); },
+};
 global.esp = { blockOutline() {}, blockFill() {} };
 global.client = { tps: () => 20, fps: () => 120 };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });
@@ -96,6 +108,7 @@ global.player = {
   yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
   heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey() {}, isKeyDown: () => false,
   rightClick: () => true, leftClick: () => true, mouseOverBlock: () => null,
+  sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
 global.entity = {
@@ -163,7 +176,7 @@ function runLobby(label, sx, sz) {
     if (st && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/.test(st)) { lastStep = st; break; }
   }
   console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);
-  console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
+  console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped|STORAGE|FAKE/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
   console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "DID NOT reach the run's next step"}; saved store keys: ${Object.keys(store).filter((k) => /ffset/.test(k)).map((k) => `${k}=${store[k]}`).join(" ")}`);
   runMod.toggle(false);
   tick(5);

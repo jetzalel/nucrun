@@ -31,13 +31,18 @@ module.export(module.create({
   category: "QOL",
 }));
 
+const fromStorage = BooleanSetting("Tools From Storage", "Take the four Scavenged tools out of your storage before the run instead of metal-detecting them. Any not found are hunted", false);
+const toolStorages = StringSetting("Tool Storages", "Opened in order until all four are taken, e.g. ec 5, ec 6, bp 1", "").dependsOn(fromStorage);
+
 const tracer = createTracer();
-const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false));
+const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false),
+  { fromStorage: () => !!fromStorage.value, storages: () => toolStorages.value });
 
 const runModule = module.create({
   name: "Mines of Divan Run",
   description: "Metal-detects the four Scavenged items, hands each to its Keeper, and claims the Jade crystal",
   category: "QOL",
+  settings: [fromStorage, toolStorages],
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });

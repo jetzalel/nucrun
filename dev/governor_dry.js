@@ -44,8 +44,9 @@ function run(scenario) {
         const d = Math.hypot(pos.x - AREA[key].x, pos.y - AREA[key].y, pos.z - AREA[key].z);
         live = { key, start, arriveAt: start + (2 + d / SPEED) * 1000, work, step: null };
         emit(key, { type: "begin", title });
-        live.step = "travel";
-        emit(key, { type: "step", title, step: "travel" });
+        // divan taking its tools out of storage for 6s before it sets off
+        live.step = scenario === "divanfetch" && key === "divan" ? "fetch" : "travel";
+        emit(key, { type: "step", title, step: live.step });
       },
       stop() {
         if (!live) return;
@@ -55,6 +56,11 @@ function run(scenario) {
       enabled: () => !!live,
       tick() {
         if (!live) return;
+        if (live.step === "fetch" && now - live.start >= 6000) {
+          live.arriveAt += 6000;
+          live.step = "travel";
+          emit(key, { type: "step", title, step: "travel" });
+        }
         if (live.step === "travel" && now >= live.arriveAt) {
           pos = { ...AREA[key] };
           live.step = key === "bal" ? "wait" : "work";
@@ -170,6 +176,7 @@ function mount() {
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => ({ name: n, value: v, onChange() { return this; }, visibleWhen() { return this; } }), ButtonSetting: (n) => ({ name: n }),
     SliderSetting: (n, d, a, b, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
+    StringSetting: (n, d, v) => ({ name: n, value: v, dependsOn() { return this; }, visibleWhen() { return this; } }),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; } },
     TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => ({ name: `${n} (${opts.join("/")})`, value: v }), ColorSetting: (n) => ({ name: n }),

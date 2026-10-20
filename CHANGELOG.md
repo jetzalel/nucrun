@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-20: Divan takes the Scavenged tools out of storage instead of hunting them (user)
+
+### Added
+- Mines of Divan: **Tools From Storage** (off by default) and **Tool Storages** (`ec 5, ec 6, bp 1`), in the Mines
+  of Divan section of the Nuc Run macro. With it on, the run's first step (`fetch`) opens each storage in order and
+  shift-clicks out every tool still missing before moving on, the Divan Tool Stash in reverse. Whatever no storage
+  had is metal-detected as before. Storages that held none of them aren't opened again on later runs until the
+  setting changes or the script reloads.
+- `storage.js`, a shared file (in `SHARED` for the nuc_run build) so the jungle key and apparatus can reuse it.
+- Governor: a `fetch` step is kept out of the leg's travel time (it's added to the module's work time), so it
+  doesn't drag the learned travel speed down.
+- Dry runs: `storage_dry.js` (5 scenarios), Divan fetch/empty runs in `locate_dry.js`, a governor `divanfetch` case.
+
 ## 2026-10-20: Nuc Run macro under Crystal Hollows, every setting on the macro page (user)
 
 ### Changed

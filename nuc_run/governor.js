@@ -14,6 +14,8 @@ const WORK_GUESS_S = { jungle: 30, precursor: 10, goblin: 25, divan: 60, bal: 30
 const EMA = 0.3;
 // steps that are the trip to the area, not the work there (their time teaches the travel speed)
 const TRAVEL_STEPS = /^(travel|toGuardian)$/;
+// done standing where the module started (divan taking its tools out of storage): kept out of the leg's travel speed
+const PREP_STEPS = /^fetch$/;
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
 // bal still dormant after this long at his ledge with other crystals left: go do them and come back
@@ -232,8 +234,12 @@ module.exports = function createGovernor(env) {
     if (!g || key !== g.task) return;
     if (ev.type === "begin") g.live++;
     if (ev.type === "step") {
+      if (g.lastStep && PREP_STEPS.test(g.lastStep) && !g.arrivedAt) {
+        g.prepS += (Date.now() - g.legAt) / 1000;
+        g.legAt = Date.now();
+      }
       g.lastStep = ev.step;
-      if (!TRAVEL_STEPS.test(ev.step) && !g.arrivedAt) g.arrivedAt = Date.now();
+      if (!TRAVEL_STEPS.test(ev.step) && !PREP_STEPS.test(ev.step) && !g.arrivedAt) g.arrivedAt = Date.now();
     }
     if (ev.type !== "end") return;
     g.live = Math.max(0, g.live - 1);
@@ -247,13 +253,13 @@ module.exports = function createGovernor(env) {
   function learn(key) {
     const now = Date.now();
     const arrived = g.arrivedAt || now;
-    const legS = (arrived - g.taskAt) / 1000;
+    const legS = (arrived - g.legAt) / 1000;
     const d = g.legFrom && g.legTo ? dist(g.legFrom, g.legTo) : 0;
     if (d > 30 && legS > model.overheadS + 1) {
       const v = Math.max(4, Math.min(40, d / (legS - model.overheadS)));
       model.speed += (v - model.speed) * EMA;
     }
-    const work = (now - arrived) / 1000;
+    const work = (now - arrived) / 1000 + g.prepS;
     if (work > 1 && work < 300) model.workS[key] += (work - model.workS[key]) * EMA;
     log("LEARN", `${key}: leg ${legS.toFixed(1)}s over ${d.toFixed(0)} blocks, work ${work.toFixed(1)}s; speed now ${model.speed.toFixed(1)} b/s, ${key} work ~${model.workS[key].toFixed(1)}s`);
     saveModel();
@@ -300,6 +306,8 @@ module.exports = function createGovernor(env) {
       g.arrivedAt = 0;
       g.expectAbort = false;
       g.taskAt = Date.now();
+      g.legAt = g.taskAt;
+      g.prepS = 0;
       if (g.task === "placer") g.legFrom = null;
       log("START", `${g.task} from ${fmt(env.pos())}`);
       env.say(`§f${g.task}`);

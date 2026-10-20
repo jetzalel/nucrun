@@ -31,7 +31,9 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
   A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
-- **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away).
+- **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away). Setting **High Ping
+  Retry** (off by default): cornering or pushing on the armadillo without moving at all for 1.2 s, it holds sneak
+  to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
 - **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).
 
 ## Finding the temple

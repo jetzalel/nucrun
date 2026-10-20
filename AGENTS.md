@@ -132,7 +132,14 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
 - Before any planner phase, release everything (`nav.stop`, `rotation.generalStopRotation`,
   `rotation.pathFindStopRotation`, `player.resetWASD`). A leftover rotation fought the planner and no warp was cast.
-- `nav.followPath` throws ("is not an enum class") even with its own nodes. Use `nav.walkTo`.
+- `nav.followPath` threw ("is not an enum class") even with its own nodes in older builds. The docs now say it
+  runs 1-16384 planned nodes. Goblin's den route uses it inside try/catch with shared travel as the fallback;
+  check its `ROUTE`/`WARN` lines before relying on it elsewhere.
+- Planning without moving: `nav.findPathAsync(from|null, target, { allowEtherwarp })` returns a `PathQuery`
+  (`status()`: pending/found/no_path/unavailable/error/cancelled/stale, `result()`, `cancel()`). It plans off the
+  client thread, gives one route of `WALK`/`JUMP`/`ETHERWARP` nodes (`allowEtherwarp` defaults to true), up to 8
+  queries per script, and a world change makes them stale. There's no time estimate: estimate from the nodes (Goblin
+  uses its measured walking speed plus 0.6 s per warp). Poll `status()` from the tick; cancel what you no longer need.
 - `world.canWalkBetween` ignores height (a "straight" walk slid off a step and fell 8 blocks).
 - `world.raytraceFrom` called a line through a gold block clear. Sample the line with `world.isSolid` instead.
 - `nav.walkTo` on a long route it can't find freezes the game ~1.5 s per try; `etherwarp.scan` froze it ~7 s.
@@ -185,6 +192,11 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   The sidebar also reads "outside" for a moment when you arrive above the mines, so being out of the area only means
   "fell below" at or under the floor estimate. A fresh reading where you stand proves you're inside (a chest one
   block under the estimate went unclicked before that check).
+- `/warp nucleus` from anywhere in the Hollows is a possible shortcut; Goblin measures how long it takes
+  (command to landing) and only takes it when the route from the nucleus wins by 1.5 s. Whether the king's stench
+  survives the warp is unverified (the Nucleus Shortcut setting is there to switch it off).
+- Wither Cloak Sword: using it toggles the creeper veil (chat `Creeper Veil Activated!` / `De-activated!`, assumed
+  from the item; unverified in game). The veil gets around Bal's hit cooldown, so Bal's fight keeps it on.
 - Bal: one persistent magma cube per lobby, hp = size². Dormant 0.1, grows after "The ground starts to shake...",
   full hp all fight, shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
   shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal. Bal's hp tops out at 784

@@ -73,7 +73,36 @@ const WALK_RETRIES = 1;
 // times a run goes back to travel after landing out of reach (king or claim spot)
 const RETRAVELS = 2;
 
-module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
+// route to the den (user's friend): planned off-thread with polinex's blended planner (nav.findPathAsync with
+// allowEtherwarp: one route mixing walking and etherwarps, no movement) as soon as the den is known, while the run is
+// still travelling to the king and handing in the egg. two plans: from the king, and from where /warp nucleus lands.
+// once the stench is on, the faster one is taken (estimated: walk legs at your measured walking speed, ETHER_S per
+// etherwarp, plus the measured /warp time for the nucleus one) and followed with nav.followPath; shared travel stays
+// the fallback if a plan is missing or the follow fails
+const NUCLEUS_LANDING = { x: 513.5, y: 106, z: 526.5 };
+const NUCLEUS_SUPPORT = { x: 513, y: 105, z: 526 };
+const NUCLEUS_ARRIVAL = 6;
+const WARP_COMMAND = "warp nucleus";
+const WARP_TIMEOUT_MS = 10000;
+// first guesses, replaced by what the runs measure (script store keys walkBps / nucWarpMs)
+const WALK_BPS_GUESS = 8;
+const NUC_WARP_MS_GUESS = 3500;
+const ETHER_S = 0.6;
+// the nucleus route has to win by this much: a warp has more that can go wrong than a walk
+const NUC_MARGIN_S = 1.5;
+// at the den step, wait this long at most for a plan still running
+const PLAN_WAIT_MS = 1500;
+const FOLLOW_SETTLE_MS = 400;
+// walking speed samples: moving on the ground this fast or faster counts
+const SPEED_MIN_BPS = 2;
+const SPEED_EMA = 0.05;
+
+// opts.nucleusShortcut(): allow the /warp nucleus route to the den
+module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}) {
+  const loadNum = (k, d) => { const v = Number(script.get(k)); return v > 0 ? v : d; };
+  let walkBps = loadNum("walkBps", WALK_BPS_GUESS);
+  let nucWarpMs = loadNum("nucWarpMs", NUC_WARP_MS_GUESS);
+  let lastSpeedSave = 0;
   const stats = createRunStats({ tag: "[GBH]", title: "Goblin" });
   let run = null;
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
@@ -116,6 +145,9 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     give: { to: "approach", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null }) },
     findDen: { to: "findDen", reset: () => ({ walkAt: 0 }) },
     toDen: { to: "toDen", reset: () => ({ spotMode: null }) },
+    chooseRoute: { to: "toDen", reset: () => ({ spotMode: null }) },
+    warpNucleus: { to: "toDen", reset: () => ({ spotMode: null }) },
+    followDen: { to: "toDen", reset: () => ({ spotMode: null }) },
     toSpot: { to: "toDen", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
     look: { to: "toSpot", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
     // "haven't earned this Crystal": the stench wore off on the way, so back to the king for a fresh one
@@ -143,6 +175,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
   function finish(ok, reason) {
     if (!run) return;
     if (!ok && recover(reason)) return;
+    cancelPlans();
     if (run.trip) run.trip.stop();
     nav.stop();
     etherwarp.stop();
@@ -296,6 +329,87 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
     run.spotNavAt = Date.now();
   }
 
+  const supportOf = (c) => ({ x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) });
+
+  // seconds a planned route should take: walk/jump legs at the measured walking speed, ETHER_S per etherwarp
+  function routeSeconds(nodes) {
+    let t = 0;
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i];
+      t += b.type === "ETHERWARP" ? ETHER_S : Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / walkBps;
+    }
+    return t;
+  }
+
+  function describe(nodes) {
+    const warps = nodes.filter((n) => n.type === "ETHERWARP").length;
+    return `${nodes.length} nodes, ${warps} warp${warps === 1 ? "" : "s"}, ~${routeSeconds(nodes).toFixed(1)}s`;
+  }
+
+  // walking speed, sampled while moving on the ground (a run's travel has plenty), saved now and then
+  function sampleSpeed() {
+    if (!player.onGround()) return;
+    const v = Math.hypot(player.x() - player.prevX(), player.z() - player.prevZ()) * 20;
+    if (v < SPEED_MIN_BPS || v > 40) return;
+    walkBps += (v - walkBps) * SPEED_EMA;
+    if (Date.now() - lastSpeedSave > 10000) {
+      lastSpeedSave = Date.now();
+      script.set("walkBps", walkBps.toFixed(2));
+    }
+  }
+
+  // starts the plans once the den is known; polls them; logs each when it lands. runs every tick of the run
+  function planTick() {
+    const p = run.plan;
+    if (!p.started) {
+      const den = getDen();
+      if (!den) return;
+      p.target = supportOf(den.claim);
+      const ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
+      p.king = nav.findPathAsync(supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), p.target, ether);
+      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = nav.findPathAsync(NUCLEUS_SUPPORT, p.target, ether);
+      p.started = Date.now();
+      tracer.log("ROUTE", `planning the den route (${p.target.x}, ${p.target.y}, ${p.target.z}) from the king${p.nuc ? " and from the nucleus" : ""} in the background`);
+    }
+    for (const k of ["king", "here", "nuc"]) {
+      const q = p[k];
+      if (!q || p[k + "Done"]) continue;
+      const st = q.status();
+      if (st === "pending") continue;
+      p[k + "Done"] = true;
+      p[k + "Nodes"] = st === "found" ? (q.result() || []) : null;
+      tracer.log("ROUTE", `${k === "nuc" ? "from the nucleus" : k === "king" ? "from the king" : "from here"}: ${st}${p[k + "Nodes"] ? ` (${describe(p[k + "Nodes"])})` : ""} after ${((Date.now() - p.started) / 1000).toFixed(2)}s`);
+    }
+  }
+
+  // the plan from where you actually stand once at the king (the king one assumed his stand block)
+  function planFromHere() {
+    const p = run.plan;
+    if (!p.started || p.here) return;
+    p.here = nav.findPathAsync(null, p.target, { allowEtherwarp: player.etherwarpSlot() >= 0 });
+  }
+
+  function cancelPlans() {
+    const p = run && run.plan;
+    if (!p) return;
+    for (const k of ["king", "here", "nuc"]) if (p[k] && !p[k + "Done"]) p[k].cancel();
+  }
+
+  // starts following `nodes` with polinex's executor; false if it wouldn't take them
+  function follow(nodes, why) {
+    let ok = false;
+    try {
+      releaseControls();
+      ok = nav.followPath(nodes);
+    } catch (e) {
+      tracer.log("WARN", `nav.followPath threw (${e}), using shared travel instead`);
+      return false;
+    }
+    tracer.log("ROUTE", `following ${why} (${describe(nodes)}) started=${ok}`);
+    run.followAt = Date.now();
+    return ok;
+  }
+
   const STEPS = {
     // shared nuc run travel (travel.js) to a floor block beside him; the landing gets re-picked while his area loads
     travel() {
@@ -361,6 +475,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
 
     // hold the egg, face him, keep right clicking until the stench line; entity.interact if the crosshair won't land
     give() {
+      if (run.stepTicks === 1) planFromHere();
       if (run.clickedAt) {
         const stench = tracer.chatSince(run.firstClickAt, STENCH) || tracer.chatSince(run.firstClickAt, STENCH_ACTIVE);
         if (stench) {
@@ -424,7 +539,70 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       run.claimPitch = c.pitch + rand(-LOOK_JITTER_PITCH, LOOK_JITTER_PITCH);
       tracer.log("DEN", `crystal (${den.transform}) claim spot ${fmt(c)} on ${world.blockAt(run.denTarget.x, run.denTarget.y, run.denTarget.z)}, look ${run.claimYaw.toFixed(2)}/${run.claimPitch.toFixed(2)}`);
       releaseControls();
+      return enter("chooseRoute");
+    },
+
+    // the plans made in the background: take the faster, or shared travel when there's none
+    chooseRoute() {
+      const p = run.plan;
+      planFromHere();
+      const direct = p.hereDone ? p.hereNodes : null;
+      const waiting = (p.here && !p.hereDone) || (p.nuc && !p.nucDone);
+      if (waiting && elapsed() < PLAN_WAIT_MS) return;
+      const directNodes = direct || p.kingNodes;
+      const directS = directNodes ? routeSeconds(directNodes) : Infinity;
+      const nucS = p.nucNodes ? routeSeconds(p.nucNodes) + nucWarpMs / 1000 : Infinity;
+      tracer.log("ROUTE", `den route: from here ${directNodes ? `~${directS.toFixed(1)}s${direct ? "" : " (planned from the king)"}` : "none"}, via /warp nucleus ${p.nucNodes ? `~${nucS.toFixed(1)}s (warp ~${(nucWarpMs / 1000).toFixed(1)}s + ${routeSeconds(p.nucNodes).toFixed(1)}s)` : "none"}, walking ${walkBps.toFixed(1)} b/s`);
+      if (p.nucNodes && nucS + NUC_MARGIN_S < directS) {
+        run.route = "nucleus";
+        return enter("warpNucleus");
+      }
+      if (directNodes && follow(directNodes, `the planned route from ${direct ? "here" : "the king"}`)) {
+        run.route = "direct";
+        return enter("followDen");
+      }
+      run.route = "travel";
       return enter(player.etherwarpSlot() < 0 ? "toSpot" : "toDen");
+    },
+
+    // /warp nucleus, then the route planned from where it lands
+    warpNucleus() {
+      if (run.stepTicks === 1) {
+        releaseControls();
+        tracer.log("ROUTE", `/${WARP_COMMAND} from ${fmt(player.pos())}`);
+        player.sendCommand(WARP_COMMAND);
+        return;
+      }
+      if (flatDist(player.pos(), NUCLEUS_LANDING) <= NUCLEUS_ARRIVAL && player.onGround()) {
+        const ms = elapsed();
+        // the warp counts from the command to standing at the nucleus (server lag included, that's the point)
+        nucWarpMs = nucWarpMs * 0.7 + Math.max(ms, 1000) * 0.3;
+        script.set("nucWarpMs", String(Math.round(nucWarpMs)));
+        tracer.log("ROUTE", `at the nucleus after ${(ms / 1000).toFixed(2)}s (warp estimate now ${(nucWarpMs / 1000).toFixed(1)}s)`);
+        if (follow(run.plan.nucNodes, "the planned route from the nucleus")) return enter("followDen");
+        return enter("toDen");
+      }
+      if (elapsed() > WARP_TIMEOUT_MS) {
+        tracer.log("WARN", `/${WARP_COMMAND} didn't land in ${WARP_TIMEOUT_MS / 1000}s, travelling from ${fmt(player.pos())}`);
+        return enter("toDen");
+      }
+    },
+
+    // polinex follows the planned route; shared travel takes over if it stops short
+    followDen() {
+      const near = flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
+      if (near && player.onGround()) {
+        nav.stop();
+        tracer.log("DEN", `arrived along the planned route at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
+        run.spotMode = null;
+        return enter("toSpot");
+      }
+      if (Date.now() - run.followAt < FOLLOW_SETTLE_MS) return;
+      if (nav.failed() || nav.finished() || elapsed() > DEN_TRAVEL_TIMEOUT_MS) {
+        tracer.log("WARN", `planned route ${nav.failed() ? "failed" : nav.finished() ? "ended" : "timed out"} ${flatDist(player.pos(), run.claim).toFixed(1)} from the claim spot at ${fmt(player.pos())}, shared travel from here`);
+        nav.stop();
+        return enter("toDen");
+      }
     },
 
     // shared travel (walk hops, etherwarp planner once in range) to the claim spot's block; the den is ~170 blocks
@@ -616,7 +794,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
         step: null, origin, king, travelTarget, trip: null, approachWalk: false, eggSlot: egg.hotbar,
         clicks: 0, clickedAt: 0, firstClickAt: 0, nextClickAt: 0, aimedAt: 0, walkAt: 0,
         claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
-        claimYaw: 0, claimPitch: 0, retravels: 0,
+        claimYaw: 0, claimPitch: 0, retravels: 0, plan: { started: 0 }, route: null, followAt: 0,
       };
       stats.begin();
       // already beside him (the usual case after the previous crystal): skip the planner
@@ -649,6 +827,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd) {
       if (!run) return;
       run.stepTicks++;
       if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+      sampleSpeed();
+      planTick();
       STEPS[run.step]();
     },
   };

@@ -36,13 +36,15 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const skip = createSkip(tracer, () => skipModule.toggle(false));
+const highPing = BooleanSetting("High Ping Retry", "For high ping: on the armadillo but not moving at all, get off and mount again (up to 2 times)", false);
+const skip = createSkip(tracer, () => skipModule.toggle(false), { highPing: () => highPing.value });
 
 // both need the waypoints module on too, since its toggle gates every hook in this script
 const skipModule = module.create({
   name: "Jungle Temple Skip",
   description: "Start on the orange waypoint with your rod in the hotbar. Runs the armadillo clip into the temple, then turns itself off",
   category: "QOL",
+  settings: [highPing],
   onEnable: () => {
     const wp = waypoints();
     if (!wp) {

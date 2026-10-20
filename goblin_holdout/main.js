@@ -54,12 +54,14 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false));
+const nucleusShortcut = BooleanSetting("Nucleus Shortcut", "Take /warp nucleus to the den when the planned route from there is faster than from the king", true);
+const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false), { nucleusShortcut: () => nucleusShortcut.value });
 
 const runModule = module.create({
   name: "Goblin Holdout Run",
   description: "Gives King Yolkar a Goblin Egg until he covers you in his foul stench, then travels to the Amber crystal and claims it",
   category: "QOL",
+  settings: [nucleusShortcut],
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });

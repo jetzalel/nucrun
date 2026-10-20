@@ -127,7 +127,16 @@ const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
 const createRunStats = require("./runstat");
 
-module.exports = function createSkip(tracer, onEnd) {
+// high ping option (user's friend): on the armadillo but not moving at all, the mount hasn't reached the server yet.
+// with the option on, that cancels the step (sneak off the armadillo) and does the mount again, HP_RETRIES times
+const HP_STUCK_MS = 1200;
+const HP_MOVE = 0.15;
+const HP_RETRIES = 2;
+const DISMOUNT_TIMEOUT_MS = 2000;
+const DISMOUNT_CLEAR_TICKS = 2;
+
+// opts.highPing(): the option above
+module.exports = function createSkip(tracer, onEnd, opts = {}) {
   // no retries here: redoing a clip from inside the wall isn't safe, so this only times the steps
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
   let run = null;
@@ -403,7 +412,41 @@ module.exports = function createSkip(tracer, onEnd) {
     return true;
   }
 
+  // riding since this step began and hasn't moved: the high ping case
+  function stuckRiding() {
+    return !!(opts.highPing && opts.highPing()) && tracer.riding() && elapsed() > HP_STUCK_MS
+      && flatDist(player.pos(), run.stepStartPos) < HP_MOVE;
+  }
+
+  // cancel this step: sneak off the armadillo, then redo the mount step `back`
+  function retryMount(back) {
+    run.hpRetries = (run.hpRetries || 0) + 1;
+    const where = relRed(player.pos());
+    if (run.hpRetries > HP_RETRIES) return finish(false, `on the armadillo but not moving at ${where} after ${HP_RETRIES} high ping retries`);
+    tracer.log("HIGHPING", `${run.step}: riding but moved ${flatDist(player.pos(), run.stepStartPos).toFixed(2)} in ${(elapsed() / 1000).toFixed(1)}s at ${where}, getting off and mounting again (retry ${run.hpRetries}/${HP_RETRIES})`);
+    player.resetWASD();
+    player.setKey("jump", false);
+    run.dismountBack = back;
+    run.offTicks = 0;
+    enter("dismount");
+  }
+
   const STEPS = {
+    // high ping retry: sneak until the ride ends, then back to the mount step
+    dismount() {
+      player.setKey("sneak", true);
+      run.offTicks = tracer.riding() ? 0 : run.offTicks + 1;
+      if (run.offTicks >= DISMOUNT_CLEAR_TICKS) {
+        player.setKey("sneak", false);
+        tracer.log("HIGHPING", `off the armadillo at ${relRed(player.pos())}, back to ${run.dismountBack}`);
+        return enter(run.dismountBack);
+      }
+      if (elapsed() > DISMOUNT_TIMEOUT_MS) {
+        player.setKey("sneak", false);
+        finish(false, `couldn't get off the armadillo to retry, at ${relRed(player.pos())}`);
+      }
+    },
+
     // 1. mole out before walking
     mole() {
       if (petIs("mole")) return enter("walk");
@@ -521,6 +564,7 @@ module.exports = function createSkip(tracer, onEnd) {
 
     // 5. W + jump spam into the red block's north-west corner; jump spam keeps it working deeper in
     corner() {
+      if (stuckRiding()) return retryMount("mount");
       player.setKey("forward", true);
       tapJump();
       // only with no pet under the crosshair: a click on the armadillo being ridden would interact, not reel
@@ -630,6 +674,7 @@ module.exports = function createSkip(tracer, onEnd) {
 
     // 9. reel in like the manual run did, then hold W and spam space until it stops deep in the wall
     push() {
+      if (stuckRiding()) return retryMount("ride");
       player.setKey("forward", true);
       tapJump();
       if (run.reelAfterMount && Date.now() >= run.nextClick && !run.pendingClick) {

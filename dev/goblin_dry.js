@@ -5,12 +5,17 @@ const dir = path.resolve(process.argv[2]);
 let now = 1e6; Date.now = () => now;
 const logs = [], chat = [];
 global.on = () => {};
-global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")) };
+const store = {};
+global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: (k) => (k in store ? store[k] : null), set: (k, v) => { store[k] = String(v); } };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 const inv = Array(36).fill(null);
 inv[1] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
 inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
 let held = 0;
+// GOBLIN_ROUTE: unset = nav.followPath throws (as it used to), the den is reached by shared travel;
+// "follow" = followPath works; "nuc" = followPath works and the planned route from the king makes a long detour, so
+// /warp nucleus wins; "nucoff" = same, with the Nucleus Shortcut setting off
+const ROUTE = process.env.GOBLIN_ROUTE || "";
 // GOBLIN_SILENT=n: the king ignores the first n clicks (tests the give -> approach retry)
 const SILENT = Number(process.env.GOBLIN_SILENT || 0);
 let clicksSeen = 0;
@@ -32,7 +37,29 @@ global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOve
 global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
-  distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), findPathAsync: () => ({ status: () => "found", result: () => [1], error: () => null, cancel() {} }) };
+  distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3),
+  findPathAsync: (from, target, opts) => {
+    if (!opts || !("allowEtherwarp" in opts)) return { status: () => "found", result: () => [1], error: () => null, cancel() {} };
+    const start = from || { x: Math.floor(P.x), y: Math.floor(P.y) - 1, z: Math.floor(P.z) };
+    const nucleus = start.x === 513 && start.z === 526;
+    const legs = [start, ...(ROUTE.startsWith("nuc") && !nucleus ? [{ x: 450, y: 97, z: 720 }] : []), target];
+    const nodes = [{ ...start, type: "WALK" }];
+    for (let i = 1; i < legs.length; i++) {
+      const a = legs[i - 1], b = legs[i], n = Math.ceil(Math.hypot(b.x - a.x, b.z - a.z) / 5);
+      for (let k = 1; k <= n; k++) nodes.push({ x: Math.round(a.x + (b.x - a.x) * k / n), y: Math.round(a.y + (b.y - a.y) * k / n), z: Math.round(a.z + (b.z - a.z) * k / n), type: "WALK" });
+    }
+    const ready = now + 300;
+    return { status: () => (now < ready ? "pending" : "found"), result: () => (now < ready ? null : nodes), error: () => null, cancel() {} };
+  },
+  followPath: (nodes) => {
+    if (!ROUTE) throw new Error("is not an enum class");
+    const last = nodes[nodes.length - 1];
+    navT = { x: last.x + 0.5, z: last.z + 0.5 };
+    P.y = last.y + 1;
+    logs.push(`FAKE followPath ${nodes.length} nodes to (${last.x}, ${last.y}, ${last.z})`);
+    return true;
+  } };
+global.player.sendCommand = (c) => { logs.push(`FAKE /${c}`); if (c === "warp nucleus") { P.x = 513.5; P.y = 106; P.z = 526.5; navT = null; } };
 let w = null, plannerFailsLeft = 1;
 global.etherwarp = {
   pathfindTo(x, y, z) {
@@ -51,7 +78,7 @@ function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); cons
 const createRunner = load("run.js");
 const den = { claim: { x: 509.7, y: 123, z: 616.15, yaw: 270, pitch: -25 }, transform: "rot 0", aim: { x: 512.5, y: 126.5, z: 616.5 } };
 let ended = null;
-const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; });
+const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff" });
 r.start();
 for (let i = 0; i < 20 * 120 && r.running(); i++) {
   now += 50; P.px = P.x; P.pz = P.z;
@@ -59,5 +86,5 @@ for (let i = 0; i < 20 * 120 && r.running(); i++) {
   r.tick();
   if (logs.some((l) => /RUN step look|step claim/.test(l))) break;
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped/.test(l)).map((l) => l.slice(0, 190)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|ROUTE|FAKE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped/.test(l)).map((l) => l.slice(0, 190)).join("\n"));
 console.log(`=> ended=${ended} at (${P.x.toFixed(1)}, ${P.y.toFixed(1)}, ${P.z.toFixed(1)})`);

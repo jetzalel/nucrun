@@ -1,5 +1,31 @@
 # Changelog
 
+## 2026-10-19: Bal wither cloak, Jungle high ping retry, Goblin den route planning (PR #14)
+
+### Added
+- Bal: **Wither Cloak** setting on Bal Starter (on by default). Once Bal is up, the run uses the Wither Cloak Sword
+  in your hotbar to switch the creeper veil on (it gets around Bal's hit cooldown) and keeps it on for the fight,
+  using it again if the veil drops. It reads `Creeper Veil Activated/De-activated` from chat, tries 3 times if no
+  reply comes, and switches the veil off when the run ends. Turn it off if you don't have the cloak (with no cloak
+  in the hotbar it's skipped anyway).
+- Jungle: **High Ping Retry** setting on Jungle Temple Skip (off by default). While on the armadillo (cornering or
+  pushing), if you haven't moved at all for 1.2 s, it holds sneak to get off and mounts again, up to 2 times.
+- Goblin: the route to the den is planned in the background with Polinex's blended planner (`nav.findPathAsync`
+  with `allowEtherwarp`: walking and etherwarps in one route, no movement) as soon as the den is known, while
+  the run is still going to the king and handing in the egg. Two plans: from the king, and from where
+  `/warp nucleus` lands. After the stench, the faster one is taken and followed with `nav.followPath`. Shared travel
+  is the fallback if there's no plan or the follow fails.
+- Goblin: **Nucleus Shortcut** setting on Goblin Holdout Run (on by default). With it on, the run may `/warp nucleus`
+  to the den when that route is at least 1.5 s faster. Turn it off if the warp turns out to drop the stench.
+- Goblin: route times are estimates. Walking legs use your walking speed, measured on every run and saved as
+  `walkBps`; each etherwarp counts as 0.6 s; the `/warp nucleus` time is measured too (`nucWarpMs`). `ROUTE`
+  lines in the log show both plans and the choice.
+
+### Not yet tested in game
+- All three. The cloak chat lines are assumed (`Creeper Veil Activated!` / `De-activated!`); if the log shows
+  `CLOAK ... no reply`, send the real lines. `nav.followPath` used to throw ("is not an enum class"); the docs now say
+  it runs planned nodes. If it still throws, the log says so and shared travel takes over as before.
+
 ## 2026-10-18: Bal claim retries (PR #13)
 
 ### Fixed

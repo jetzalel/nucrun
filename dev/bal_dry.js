@@ -12,16 +12,21 @@ global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ name: "Bal", x: 699, y: 51, z: 469, bounds: null }] };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: v });
+global.BooleanSetting = (n, d, v) => ({ n, value: v });
 // cage anchor (700, 51, 466): barriers x 695..705 z 461..471 on two layers
 const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y === 51 || y === 52);
 global.world = { blockAt: (x, y, z) => (barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey() {}, etherwarpSlot: () => 1,
-  heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : null),
+  heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
+  // CLOAK=1: a wither cloak in slot 4 that toggles the creeper veil; CLOAK=lag: the first use gets no reply
+  useItem: (slot) => { uses.push(slot); if (slot !== 3) return; if (process.env.CLOAK === "lag" && uses.length === 1) return; veil = !veil; const t = veil ? "Creeper Veil Activated!" : "Creeper Veil De-activated!"; setTimeout0(() => emit("chatReceive", t)); },
   yaw: () => yaw, pitch: () => pitch, rightClick: () => { shots++; return true; }, leftClick: () => { logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
 const later = []; const setTimeout0 = (f) => later.push(f);
 let shots = 0;
+const uses = [];
+let veil = false;
 // LAG=n: the server ignores the first n claim clicks (skyblock lag)
 const IGNORED_CLICKS = Number(process.env.LAG || 0);
 let leftClicks = 0;
@@ -32,7 +37,7 @@ global.entity = { near: () => (process.env.ONLYYOG ? [yog] : process.env.NOTAG ?
 global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} }; global.etherwarp = { stop() {} };
 let mods = [];
-function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
+function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 load("main.js", {});
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
@@ -46,4 +51,5 @@ for (let i = 0; i < 20 * (process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   later.splice(0).forEach((f) => f());
   emit("tick");
 }
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(`uses=${uses.join(",")} veil=${veil}`);
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|stopped|claimed/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

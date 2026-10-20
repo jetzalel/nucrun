@@ -67,7 +67,7 @@ function storeFor(ns) {
 
 const SHARED = ["travel", "locate", "runstat"];
 const handles = {};
-// every module's settings go on the macro's page instead of their own cards, under a header per area
+// every module's settings go on the macro's page instead of their own cards, one section shown at a time
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
 const movedSettings = [];
 const runEvents = [];
@@ -124,26 +124,19 @@ const modules = {
 
 const balTimer = createBalTimer(log);
 
-// polinex has no header row; a toggle is the only always-shown row that can also fold its section away
-// (buttons ignore visibility, so they can't be folded)
-const sections = [{ title: "General", settings: [loop, showPanel] }];
-for (const m of movedSettings) {
-  let sec = sections.find((x) => x.title === m.section);
-  if (!sec) sections.push((sec = { title: m.section, settings: [] }));
-  sec.settings.push(m.setting);
-}
-const macroSettings = [];
-for (const sec of sections) {
-  const header = BooleanSetting(sec.title.toUpperCase(), `Show or hide the ${sec.title} settings below`, true);
-  for (const setting of sec.settings) setting.visibleWhen(() => header.value);
-  macroSettings.push(header, ...sec.settings);
-}
+const GENERAL = "Nuc Run";
+const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
+const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
+const shownIn = (name) => () => section.value === name;
+loop.visibleWhen(shownIn(GENERAL));
+showPanel.visibleWhen(shownIn(GENERAL));
+for (const m of movedSettings) m.setting.visibleWhen(shownIn(m.section));
 
 const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: macroSettings,
+  settings: [section, loop, showPanel, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick

@@ -24,6 +24,7 @@ const CASES = [
   ["precursor: already completed", "robot_dry.js", [mod("precursor_city"), "done"], {}, [/reached toCrystal/]],
   ["precursor: apparatus handed in", "robot_dry.js", [mod("precursor_city"), "give"], {}, [/reached toCrystal/]],
   ["precursor: nothing to hand in stops", "robot_dry.js", [mod("precursor_city"), "none"], {}, [/did NOT reach toCrystal \(ended=false\)/]],
+  ["precursor: claimed but unplaced crystal ends as done", "robot_dry.js", [mod("precursor_city"), "unplaced"], {}, [/did NOT reach toCrystal \(ended=true\)/, /already claimed, waiting to be placed/]],
   ["goblin: under the platform, stench already on, den by travel", "goblin_dry.js", [mod("goblin_holdout")], {}, [/RUN step give/, /accepted after/, /DEN arrived/, /=> ended=null at \(509\.5, 123\.0, 616\.5\)/]],
   ["goblin: silent king retries the approach", "goblin_dry.js", [mod("goblin_holdout")], { GOBLIN_SILENT: "12" }, [/RETRY 1\/2: give failed/, /accepted after/, /=> ended=null at \(509\.5, 123\.0, 616\.5\)/]],
   ["goblin: den route planned in the background and followed", "goblin_dry.js", [mod("goblin_holdout")], { GOBLIN_ROUTE: "follow" }, [/ROUTE from (here|the king): found/, /following the planned route from here/, /DEN [\d.]+ from the claim spot on the planned route, etherwarping the rest/, /DEN arrived at/, /RUN step look/], [/warp nucleus from/]],

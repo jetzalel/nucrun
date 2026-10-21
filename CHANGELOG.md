@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-21: Precursor stuck on the slab, unplaced Sapphire (user)
+
+### Fixed
+- The walk to the crystal slab counts as arrived once nav has parked within 0.6 of the stand point. Nav can go idle
+  there without reporting finished; the run stood 13s at 0.41 and timed out.
+- "You haven't placed the Sapphire Crystal yet!" / "Go to the Crystal Nucleus to place it!" after a click on the
+  robot ends the run as done (crystal already claimed), instead of three refused clicks and a retry. The tab list
+  can still say the crystal is missing right after a claim, so the governor may send the run back to the robot.
+
 ## 2026-10-21: item grabbers for Precursor, Goblin and Jungle (user)
 
 ### Added

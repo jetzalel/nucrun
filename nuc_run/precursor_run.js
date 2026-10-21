@@ -17,6 +17,8 @@ const PART_TAKEN = /professor robot.*thank(s| you) for bringing/i;
 // apparatus already handed in this lobby: "[NPC] Professor Robot: You've already completed the task! Go claim your
 // crystal!" (chat mods may append "(x3)"); counts as taken, and is the only way through without an apparatus
 const ALREADY_DONE = /professor robot.*(already completed the task|go claim your crystal)/i;
+// crystal claimed but not placed: he refuses the apparatus with "You haven't placed the Sapphire Crystal yet!" / "Go to the Crystal Nucleus to place it!"
+const CRYSTAL_UNPLACED = /professor robot.*(haven.t placed the|go to the crystal nucleus)/i;
 const ROBOT_REACH = 2.8;
 const APPROACH_TIMEOUT_MS = 8000;
 // the robot's block is taken by his hitbox, so the planner aims for a free floor block within this of him
@@ -34,6 +36,8 @@ const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
 const STALL_MOVE = 0.01;
 const CRYSTAL_ARRIVAL = 0.3;
+// nav can park on the slab without ever reporting finished (stood 13s at 0.41 once)
+const CRYSTAL_NAV_PARKED = 0.6;
 const CRYSTAL_STALL_TICKS = 10;
 const CRYSTAL_DIRECT_TIMEOUT_MS = 6000;
 const CRYSTAL_NAV_TIMEOUT_MS = 15000;
@@ -353,6 +357,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
           run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
+        const unplaced = tracer.chatSince(run.clickedAt, CRYSTAL_UNPLACED);
+        if (unplaced) return finish(true, `crystal already claimed, waiting to be placed: "${unplaced.text}"`);
         const part = tracer.chatSince(run.clickedAt, PART_TAKEN);
         if (part && !run.partLogged) {
           run.partLogged = true;
@@ -436,7 +442,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         if (walkFailed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
         if (nav.awaitingPath() || !walkSettled()) return;
         const released = coastRelease(target);
-        if (!released && !nav.finished() && d > CRYSTAL_ARRIVAL) {
+        const parked = d <= CRYSTAL_NAV_PARKED && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED;
+        if (!released && !nav.finished() && !parked && d > CRYSTAL_ARRIVAL) {
           if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) finish(false, `never reached the crystal slab (dist ${d.toFixed(2)})`);
           return;
         }

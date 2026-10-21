@@ -3,7 +3,7 @@
 // grep latest.log for "[GOV]"
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
-const { createStash, stateRows } = require("./stash");
+const { createStash, stateRows, itemCategories } = require("./stash");
 const createStashEditor = require("./stash_editor");
 
 const CATEGORY = "QOL";
@@ -20,8 +20,8 @@ const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left
 // the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const sellEvery = SliderSetting("Sell Every N Runs", "Run Polinex's Auto Sell helper (set it up in Polinex's helper settings) after every Nth run's loot pickup, then start the next run. 0 = never", 0, 20, 0, 1);
-const stashEvery = SliderSetting("Stash Every N Runs", "Put the items picked in Edit Stash Items into their ender chest page or backpack after every Nth run's loot pickup (before the auto sell). 0 = never", 0, 20, 0, 1);
-const stashEdit = ButtonSetting("Edit Stash Items", "Opens the stash list: tick the nucleus loot to keep, add your own items, and pick the /ec page or /bp slot each one goes in", () => openStashEditor());
+const stashEvery = SliderSetting("Stash Every N Runs", "After every Nth run's loot pickup (before the auto sell), put junk and save items into their storages from Edit Stash Items. 0 = never", 0, 20, 0, 1);
+const stashEdit = ButtonSetting("Edit Stash Items", "Opens the stash menu: list your junk and save storages (/ec pages, /bp slots, filled in order), then mark each item junk, save or ignore", () => openStashEditor());
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -216,16 +216,21 @@ function stashSaved() {
   } catch (e) {
     stashState = {};
   }
-  stashState = { presets: stashState.presets || {}, custom: stashState.custom || [], collapsed: stashState.collapsed || {} };
+  stashState = { junk: stashState.junk || [], save: stashState.save || [], presets: stashState.presets || {}, custom: stashState.custom || [], collapsed: stashState.collapsed || {} };
   return stashState;
 }
 const openStashEditor = createStashEditor({
   state: stashSaved,
   save: () => govStore.set("stash", JSON.stringify(stashSaved())),
   subtitle: () => {
-    const n = stateRows(stashSaved()).filter((r) => String(r.item || "").trim()).length;
-    if (!stashEvery.value) return { text: `${n} item${n === 1 ? "" : "s"} set, Stash Every N Runs is 0 so nothing is stashed yet`, warn: true };
-    return { text: `${n} item${n === 1 ? "" : "s"}, stashed after every ${stashEvery.value === 1 ? "run" : `${stashEvery.value} runs`}`, warn: false };
+    const state = stashSaved();
+    const marked = itemCategories(state).filter((x) => x.cat !== "ignore" && x.item.trim());
+    // a list with items but no storage would silently stash nothing
+    for (const cat of ["junk", "save"]) {
+      if (marked.some((x) => x.cat === cat) && !state[cat].length) return { text: `items marked ${cat} but no ${cat} storage yet`, warn: true };
+    }
+    if (!stashEvery.value) return { text: "Stash Every N Runs is 0, nothing is stashed yet", warn: true };
+    return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stashed after every ${stashEvery.value === 1 ? "run" : `${stashEvery.value} runs`}`, warn: false };
   },
 });
 const stash = createStash({ log, rows: () => stateRows(stashSaved()) });

@@ -1,6 +1,6 @@
 // puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. storages open in
-// list order and every matching stack is shift-clicked in; an item listed twice spills into its second storage once
-// the first is full. what didn't fit stays in the inventory and is reported back
+// list order and every matching stack is shift-clicked in; an item with several rows spills into the next storage once
+// one is full. what didn't fit stays in the inventory and is reported back
 const OPEN_TIMEOUT_MS = 6000;
 const MAX_OPEN_TRIES = 2;
 const MOVE_CONFIRM_MS = 700;
@@ -26,15 +26,28 @@ const NUCLEUS_LOOT = [
   "Dwarven O's Gemstone Grahams", "Treasurite", "Pickonimbus 2000",
 ];
 
-// saved editor state { presets: { name: { on, where, n } }, custom: [{ item, where, n }] } -> rows, presets first
-function stateRows(state) {
+const CATEGORIES = ["junk", "save", "ignore"];
+
+// what each item is: a preset's saved pick (ignore until set), a custom row's own
+function itemCategories(state) {
   const presets = (state && state.presets) || {};
+  const out = [];
+  for (const name of NUCLEUS_LOOT) out.push({ item: name, cat: CATEGORIES.includes(presets[name]) ? presets[name] : "ignore" });
+  for (const r of (state && state.custom) || []) out.push({ item: String((r && r.item) || ""), cat: CATEGORIES.includes(r && r.cat) ? r.cat : "ignore" });
+  return out;
+}
+
+// saved editor state { junk: [{ where, n }], save: [...], presets: { name: cat }, custom: [{ item, cat }] } -> one row
+// per item and storage of its list, storage by storage, so each list fills in order and spills into its next storage
+function stateRows(state) {
+  const items = itemCategories(state).filter((x) => x.cat !== "ignore" && x.item.trim());
   const rows = [];
-  for (const name of NUCLEUS_LOOT) {
-    const p = presets[name];
-    if (p && p.on) rows.push({ item: name, where: p.where, n: p.n });
+  for (const cat of ["junk", "save"]) {
+    for (const st of (state && state[cat]) || []) {
+      for (const x of items) if (x.cat === cat) rows.push({ item: x.item, where: st.where, n: st.n });
+    }
   }
-  return rows.concat((state && state.custom) || []);
+  return rows;
 }
 
 // rows -> [{ label, where, n, command }], blank or out of range rows dropped
@@ -253,4 +266,4 @@ function createStash(opts) {
   };
 }
 
-module.exports = { createStash, cleanRows, stateRows, NUCLEUS_LOOT, LIMITS };
+module.exports = { createStash, cleanRows, stateRows, itemCategories, NUCLEUS_LOOT, CATEGORIES, LIMITS };

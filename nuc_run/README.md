@@ -33,12 +33,12 @@ the first lobby re-learns them like the first run did.
    every Nth run (3 = after runs 3, 6, 9, ...; counted from the macro start): the macro sits in its HELPER state
    until the helper finishes, then the next run starts. Runs in between go straight to the next module. Set up what it sells in
    Polinex's own Auto Sell settings. A helper that hasn't started 5 s after the request is given up on.
-   With **Stash Every N Runs** above 0, the items picked in **Edit Stash Items** go into storage first, before the
-   sell, on their own count (`governor/stash.js`, editor in `stash_editor.js`). The editor has a prefilled Nucleus
-   Loot section (tick what to keep, flawless jasper and ruby left out) and a Custom section for typed names or
-   skyblock ids; each row picks an ender chest page or backpack slot. Storages open in list order and every matching
-   stack is shift-clicked in. An item listed twice spills into its second storage once the first is full; whatever
-   still doesn't fit stays in the inventory and is said in chat.
+   With **Stash Every N Runs** above 0, junk and save items go into storage first, before the sell, on their own
+   count (`governor/stash.js`, editor **Edit Stash Items** in `stash_editor.js`). The editor holds a Junk Storages and
+   a Save Storages list (`/ec` pages and `/bp` slots, filled in order: the next one takes over once one is full), then
+   every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper and ruby left out) and a
+   Custom Items section for typed names or skyblock ids. Matching stacks are shift-clicked in; whatever doesn't fit
+   anywhere in its list stays in the inventory and is said in chat.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

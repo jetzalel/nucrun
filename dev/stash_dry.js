@@ -104,19 +104,24 @@ function load(file) {
 const { createStash, stateRows, NUCLEUS_LOOT } = load("stash.js");
 
 if (which === "rows") {
-  const state = { presets: { "Helix Fossil": { on: true, where: "ec", n: 2 }, "Treasurite": { on: false, where: "bp", n: 3 }, "Flawless Jade Gemstone": { on: true, where: "bp", n: 6 } }, custom: [{ item: "Sludge Juice", where: "ec", n: 9 }] };
+  const state = {
+    junk: [{ where: "ec", n: 6 }, { where: "ec", n: 7 }],
+    save: [{ where: "bp", n: 1 }],
+    presets: { "Helix Fossil": "save", "Treasurite": "junk", "Jaderald": "ignore", "Quick Claw": { on: true, where: "ec", n: 2 } },
+    custom: [{ item: "Sludge Juice", cat: "junk" }, { item: "  ", cat: "save" }, { item: "Old Row", where: "ec", n: 3 }],
+  };
   console.log(`rows: ${stateRows(state).map((r) => `${r.item}=${r.where} ${r.n}`).join(", ")}`);
   console.log(`loot: ${NUCLEUS_LOOT.length} items, ${NUCLEUS_LOOT.filter((n) => /jasper|ruby/i.test(n)).length} jasper/ruby`);
   process.exit(0);
 }
 
 if (which === "editor") {
-  const state = { presets: {}, custom: [], collapsed: {} };
+  const state = { junk: [], save: [], presets: {}, custom: [], collapsed: {} };
   let saves = 0, panelCfg = null, opened = false;
   const W = 1920, H = 1080;
   const rects = [];
   global.render = {
-    createColor: () => 0, getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 6, trimToWidth: (t) => t, getWrappedHeight: () => 9,
+    createColor: () => 0, getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 6, trimToWidth: (t) => t,
     drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawLine() {}, pushScissor() {}, popScissor() {},
     drawText: (t, x, y) => rects.push({ t: String(t), x, y }), drawTextRight: (t, x, y) => rects.push({ t: String(t), x, y }),
     drawTextCenteredXY: (t, x, y) => rects.push({ t: String(t), x, y }),
@@ -126,30 +131,45 @@ if (which === "editor") {
   const openEditor = createEditor({ state: () => state, save: () => { saves++; }, subtitle: () => ({ text: "sub", warn: false }) });
   openEditor();
   const draw = () => { rects.length = 0; panelCfg.onDraw(0, 0, 0); };
-  const at = (t, nth = 0) => { draw(); const r = rects.filter((x) => x.t === t)[nth]; if (!r) throw new Error(`no "${t}" drawn`); return r; };
-  const clickText = (t, dx = 0, nth = 0) => { const r = at(t, nth); panelCfg.onClick(r.x + dx, r.y + 4, 0); };
+  const all = (t) => { draw(); return rects.filter((x) => x.t === t); };
+  // scrolls from the top until the text is drawn, like a player would
+  const find = (t) => {
+    for (let i = 0; i < 60; i++) panelCfg.onScroll(960, 540, 1, 0);
+    let last = null;
+    for (let i = 0; i < 60; i++) {
+      const hit = all(t);
+      // keep scrolling until it sits in the middle of the screen or the list ends
+      if (hit.length && (hit[0].y <= H / 2 || hit[0].y === last)) return hit;
+      if (hit.length) last = hit[0].y;
+      panelCfg.onScroll(960, 540, -1, 0);
+    }
+    throw new Error(`"${t}" never drawn`);
+  };
+  const click = (r, dx = 0) => panelCfg.onClick(r.x + dx, r.y + 4, 0);
+  const sameRow = (t, y) => all(t).find((r) => Math.abs(r.y - y) < 20);
   draw();
-  console.log(`drawn: ${["Stash Items", "Nucleus Loot", "Custom", "Helix Fossil", "+ Add item", "Nothing to stash yet"].map((t) => `${t}=${rects.some((r) => r.t === t)}`).join(" ")}`);
-  // tick helix fossil by clicking its name, then send it to backpack 3
-  clickText("Helix Fossil", 5);
-  const helixY = at("Helix Fossil").y;
-  const bp = rects.filter((r) => r.t === "Backpack").find((r) => Math.abs(r.y - helixY) < 20);
-  panelCfg.onClick(bp.x, bp.y, 0);
-  const num = rects.filter((r) => r.t === "/ec 1").find((r) => Math.abs(r.y - helixY) < 20);
-  for (let i = 0; i < 2; i++) panelCfg.onClick(num.x + 136 / 2 - 10, num.y, 0);
-  panelCfg.onScroll(num.x, num.y, 1, 0);
-  // add a custom row and type into it
-  panelCfg.onScroll(960, 540, -1, 0);
-  for (let i = 0; i < 40; i++) panelCfg.onScroll(960, 540, -1, 0);
-  clickText("+ Add item");
+  console.log(`drawn: ${["Stash", "Junk Storages", "Save Storages", "Nucleus Loot", "Helix Fossil", "+ Add junk storage", "+ Add save storage"].map((t) => `${t}=${rects.some((r) => r.t === t)}`).join(" ")}`);
+  // junk: ec 6 then ec 7 (the second add steps one past the first)
+  click(all("+ Add junk storage")[0]);
+  const first = all("/ec 1")[0];
+  for (let i = 0; i < 5; i++) panelCfg.onClick(first.x + 136 / 2 - 10, first.y, 0);
+  click(all("+ Add junk storage")[0]);
+  // save: backpack 1
+  click(all("+ Add save storage")[0]);
+  const saveRow = all("/ec 1")[0];
+  click(sameRow("Backpack", saveRow.y));
+  // mark loot: helix save, treasurite junk, then treasurite back to ignore and to junk again
+  click(sameRow("Save", find("Helix Fossil")[0].y));
+  click(sameRow("Ignore", find("Treasurite")[0].y));
+  click(sameRow("Junk", find("Treasurite")[0].y));
+  // a custom junk item, typed
+  click(find("+ Add item")[0]);
   for (const ch of "Sludge Juicx") panelCfg.onChar(ch);
   panelCfg.onKey(259, 0, 0);
   panelCfg.onChar("e");
   panelCfg.onKey(257, 0, 0);
-  // collapse the loot section
-  panelCfg.onScroll(960, 540, 1, 0);
-  for (let i = 0; i < 40; i++) panelCfg.onScroll(960, 540, 1, 0);
-  clickText("Nucleus Loot");
+  console.log(`custom section drawn: ${find("Custom Items").length > 0}`);
+  click(find("Nucleus Loot")[0]);
   draw();
   console.log(`collapsed shows helix: ${rects.some((r) => r.t === "Helix Fossil")}`);
   console.log(`state: ${JSON.stringify(state)}`);

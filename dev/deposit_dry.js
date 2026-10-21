@@ -1,6 +1,6 @@
-// dry run of governor/stash.js (putting listed items into /ec and /bp) and governor/stash_editor.js with a fake
+// dry run of governor/deposit.js (putting listed items into /ec and /bp) and governor/deposit_editor.js with a fake
 // inventory, fake storage menus and fake panel clicks.
-// usage: node stash_dry.js <governor dir> <spread|full|unread|none|rows|editor>
+// usage: node deposit_dry.js <governor dir> <spread|full|unread|none|rows|editor>
 const fs = require("fs");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);
@@ -101,7 +101,7 @@ function load(file) {
   new Function("module", "exports", "require", fs.readFileSync(path.join(dir, file), "utf8"))(m, m.exports, (p) => load(p.replace("./", "") + ".js"));
   return m.exports;
 }
-const { createStash, stateRows, NUCLEUS_LOOT } = load("stash.js");
+const { createDeposit, stateRows, NUCLEUS_LOOT } = load("deposit.js");
 
 if (which === "rows") {
   const state = {
@@ -127,7 +127,7 @@ if (which === "editor") {
     drawTextCenteredXY: (t, x, y) => rects.push({ t: String(t), x, y }),
   };
   global.gui = { panel: (cfg) => { panelCfg = cfg; return { open: () => { opened = true; }, close: () => { opened = false; cfg.onClose(); }, width: () => W, height: () => H }; } };
-  const createEditor = load("stash_editor.js");
+  const createEditor = load("deposit_editor.js");
   const openEditor = createEditor({ state: () => state, save: () => { saves++; }, subtitle: () => ({ text: "sub", warn: false }) });
   openEditor();
   const draw = () => { rects.length = 0; panelCfg.onDraw(0, 0, 0); };
@@ -148,7 +148,7 @@ if (which === "editor") {
   const click = (r, dx = 0) => panelCfg.onClick(r.x + dx, r.y + 4, 0);
   const sameRow = (t, y) => all(t).find((r) => Math.abs(r.y - y) < 20);
   draw();
-  console.log(`drawn: ${["Stash", "Junk Storages", "Save Storages", "Nucleus Loot", "Helix Fossil", "+ Add junk storage", "+ Add save storage"].map((t) => `${t}=${rects.some((r) => r.t === t)}`).join(" ")}`);
+  console.log(`drawn: ${["Storage", "Junk Storages", "Save Storages", "Nucleus Loot", "Helix Fossil", "+ Add junk storage", "+ Add save storage"].map((t) => `${t}=${rects.some((r) => r.t === t)}`).join(" ")}`);
   // junk: ec 6 then ec 7 (the second add steps one past the first)
   click(all("+ Add junk storage")[0]);
   const first = all("/ec 1")[0];
@@ -178,15 +178,15 @@ if (which === "editor") {
   process.exit(0);
 }
 
-const stash = createStash({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows });
-const started = stash.begin();
+const deposit = createDeposit({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows });
+const started = deposit.begin();
 let res = null;
 for (let i = 0; i < 4000 && !res; i++) {
   now += 50;
   if (opening && now >= opening.at) { open = opening.c; opening = null; }
-  res = stash.tick();
+  res = deposit.tick();
 }
-stash.stop();
+deposit.stop();
 for (const l of logs) console.log(l);
 console.log(`began: ${started}`);
 console.log(`commands: ${commands.join(" | ")}`);

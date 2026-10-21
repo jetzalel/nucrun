@@ -1,6 +1,6 @@
-// the stash editor: a junk list and a save list of storages (filled in order), then every item marked junk, save or
+// the storage editor: a junk list and a save list of storages (filled in order), then every item marked junk, save or
 // ignore. nucleus loot comes prefilled, custom items are typed in
-const { LIMITS, NUCLEUS_LOOT, CATEGORIES } = require("./stash");
+const { LIMITS, NUCLEUS_LOOT, CATEGORIES } = require("./deposit");
 
 const PANEL_W = 900;
 const PAD = 20;
@@ -38,7 +38,7 @@ const MOD_CTRL = 2;
 
 // store: { state() -> { junk: [{ where, n }], save: [...], presets: { name: cat }, custom: [{ item, cat }], collapsed: {} }
 // (edited in place), save(), subtitle() -> { text, warn } }
-module.exports = function createStashEditor(store) {
+module.exports = function createDepositEditor(store) {
   let colors = null;
   let focus = null;
   let scrollY = 0;
@@ -309,7 +309,7 @@ module.exports = function createStashEditor(store) {
     render.drawRect(0, 0, panel.width(), panel.height(), c.dim);
     render.drawRectRounded(x0, y0, PANEL_W, h, c.panel, 10);
     render.drawHollowRectRounded(x0, y0, PANEL_W, h, 1, c.border, 10);
-    render.drawText("Stash", x0 + PAD, centeredTextY(y0, HEADER_H, "HEADING_SMALL"), "HEADING_SMALL", c.text);
+    render.drawText("Storage", x0 + PAD, centeredTextY(y0, HEADER_H, "HEADING_SMALL"), "HEADING_SMALL", c.text);
     const sub = store.subtitle();
     render.drawText(render.trimToWidth(sub.text, PANEL_W - 110 - 3 * PAD - 100, SMALL), x0 + PAD + 100, centeredTextY(y0, HEADER_H, SMALL), SMALL, sub.warn ? c.warn : c.muted);
     const done = layout.doneBtn;

@@ -3,8 +3,8 @@
 // grep latest.log for "[GOV]"
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
-const { createStash, stateRows, itemCategories } = require("./stash");
-const createStashEditor = require("./stash_editor");
+const { createDeposit, stateRows, itemCategories } = require("./deposit");
+const createDepositEditor = require("./deposit_editor");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -19,11 +19,13 @@ function toggleNucRun() {
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 // the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
-const sellEvery = SliderSetting("Sell Every N Runs", "Run Polinex's Auto Sell helper (set it up in Polinex's helper settings) after every Nth run's loot pickup, then start the next run. 0 = never", 0, 20, 0, 1);
-const stashEvery = SliderSetting("Stash Every N Runs", "After every Nth run's loot pickup (before the auto sell), put junk and save items into their storages from Edit Stash Items. 0 = never", 0, 20, 0, 1);
+// one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
+const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
+const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
+const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
 // a toggle, not a ButtonSetting: native buttons ignore visibleWhen, and with one on the page every section's settings
 // showed at once (user, 2026-10-21)
-const stashEdit = BooleanSetting("Edit Stash Items", "Switch on to open the stash menu (it switches back off): your junk and save storages, then each item marked junk, save or ignore. Or type /nucstash", false);
+const storageEdit = BooleanSetting("Edit Storage Items", "Switch on to open the storage menu (it switches back off): your junk and save storages, then each item marked junk, save or ignore. Or type /nucstorage", false);
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -175,9 +177,10 @@ const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
 const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
 const shownIn = (name) => () => section.value === name;
 showPanel.visibleWhen(shownIn(GENERAL));
-sellEvery.visibleWhen(shownIn(GENERAL));
-stashEvery.visibleWhen(shownIn(GENERAL));
-stashEdit.visibleWhen(shownIn(GENERAL));
+betweenEvery.visibleWhen(shownIn(GENERAL));
+autoSell.visibleWhen(shownIn(GENERAL));
+storeItems.visibleWhen(shownIn(GENERAL));
+storageEdit.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
@@ -191,7 +194,7 @@ const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, sellEvery, stashEvery, stashEdit, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
@@ -210,52 +213,53 @@ mac.onHelperEnd(() => {
 });
 
 const govStore = storeFor("gov");
-let stashState = null;
-function stashSaved() {
-  if (stashState) return stashState;
+let depositState = null;
+function depositSaved() {
+  if (depositState) return depositState;
   try {
-    stashState = JSON.parse(govStore.get("stash") || "{}");
+    // saved as "stash" before the rename
+    depositState = JSON.parse(govStore.get("storage") || govStore.get("stash") || "{}");
   } catch (e) {
-    stashState = {};
+    depositState = {};
   }
-  stashState = { junk: stashState.junk || [], save: stashState.save || [], presets: stashState.presets || {}, custom: stashState.custom || [], collapsed: stashState.collapsed || {} };
-  return stashState;
+  depositState = { junk: depositState.junk || [], save: depositState.save || [], presets: depositState.presets || {}, custom: depositState.custom || [], collapsed: depositState.collapsed || {} };
+  return depositState;
 }
-const openStashEditor = createStashEditor({
-  state: stashSaved,
-  save: () => govStore.set("stash", JSON.stringify(stashSaved())),
+const openDepositEditor = createDepositEditor({
+  state: depositSaved,
+  save: () => govStore.set("storage", JSON.stringify(depositSaved())),
   subtitle: () => {
-    const state = stashSaved();
+    const state = depositSaved();
     const marked = itemCategories(state).filter((x) => x.cat !== "ignore" && x.item.trim());
-    // a list with items but no storage would silently stash nothing
+    // a list with items but no storage would silently store nothing
     for (const cat of ["junk", "save"]) {
       if (marked.some((x) => x.cat === cat) && !state[cat].length) return { text: `items marked ${cat} but no ${cat} storage yet`, warn: true };
     }
-    if (!stashEvery.value) return { text: "Stash Every N Runs is 0, nothing is stashed yet", warn: true };
-    return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stashed after every ${stashEvery.value === 1 ? "run" : `${stashEvery.value} runs`}`, warn: false };
+    if (!storeItems.value) return { text: "Store Items is off on the Nuc Run page, nothing is stored yet", warn: true };
+    return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stored after every ${betweenEvery.value === 1 ? "run" : `${betweenEvery.value} runs`}`, warn: false };
   },
 });
 // opened a moment later so the settings screen (or the chat box) finishes closing first and doesn't close the panel
-function openStashSoon() {
+function openDepositSoon() {
   script.after(150, () => {
     try {
-      openStashEditor();
+      openDepositEditor();
     } catch (e) {
-      script.error(`Nuc Run: the stash menu didn't open: ${e}`);
+      script.error(`Nuc Run: the storage menu didn't open: ${e}`);
     }
   });
 }
-stashEdit.onChange((on) => {
+storageEdit.onChange((on) => {
   if (!on) return;
-  stashEdit.set(false);
-  openStashSoon();
+  storageEdit.set(false);
+  openDepositSoon();
 });
 on("chatSend", (text, event) => {
-  if (!/^\/?nucstash\s*$/i.test(String(text || "").trim())) return;
+  if (!/^\/?nucstorage\s*$/i.test(String(text || "").trim())) return;
   event.cancel();
-  openStashSoon();
+  openDepositSoon();
 });
-const stash = createStash({ log, rows: () => stateRows(stashSaved()) });
+const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()) });
 
 governor = createGovernor({
   log,
@@ -269,17 +273,18 @@ governor = createGovernor({
   store: govStore,
   modules,
   balTimer,
+  betweenEvery: () => betweenEvery.value,
   sell: {
-    every: () => sellEvery.value,
+    on: () => autoSell.value,
     request: () => { sellWanted = true; },
     cancel: () => { sellWanted = false; },
     busy: () => helperRunning(),
   },
-  stash: {
-    every: () => stashEvery.value,
-    begin: () => stash.begin(),
-    tick: () => stash.tick(),
-    stop: () => stash.stop(),
+  deposit: {
+    on: () => storeItems.value,
+    begin: () => deposit.begin(),
+    tick: () => deposit.tick(),
+    stop: () => deposit.stop(),
   },
   onStop: () => {
     const ref = macro.get("Nuc Run");

@@ -1,22 +1,28 @@
 # Changelog
 
-## 2026-10-21: Stash every N runs (user)
+## 2026-10-21: Store items between runs, one timer with auto sell (user)
 
 ### Added
-- **Stash Every N Runs** (slider 0-20, 0 = never) and **Edit Stash Items** (Nuc Run section). After every Nth run's
-  loot pickup the governor shift-clicks junk and save items into their storages, then sells if a sell is due too.
-  Counted separately from the sell, from the macro start.
-- The editor is a table, not a text field. **Junk Storages** and **Save Storages** are ordered lists of `/ec` pages
-  and `/bp` slots (Ender Chest / Backpack picker plus a stepper, scroll over it to step; a new one starts one past the
-  last). The first takes items until it's full, then the next. Every item is marked **Junk**, **Save** or
-  **Ignore**: a collapsible **Nucleus Loot** section with every loot item no sack takes (flawless jasper and ruby
-  left out, and Treasurite, which the mining sack takes; all Ignore to start) and **Custom Items** for typed names or skyblock ids. "Enchanted Book" matches every
-  book. The header warns when items are marked for a list with no storage.
+- **Store Items** and **Edit Storage Items** (Nuc Run section). Junk and save items are shift-clicked into their
+  ender chest pages and backpacks between runs, before the sell. Called storage, not stash: Stash is SkyBlock's own.
+- The storage menu (the Edit Storage Items toggle, which switches back off, or `/nucstorage`) is a table, not a text
+  field. **Junk Storages** and **Save Storages** are ordered lists of `/ec` pages and `/bp` slots (Ender Chest /
+  Backpack picker plus a stepper, scroll over it to step; a new one starts one past the last). The first takes items
+  until it's full, then the next. Every item is marked **Junk**, **Save** or **Ignore**: a collapsible **Nucleus
+  Loot** section with every loot item no sack takes (flawless jasper and ruby left out, and Treasurite, which the
+  mining sack takes; all Ignore to start) and **Custom Items** for typed names or skyblock ids. "Enchanted Book"
+  matches every book. The header warns when items are marked for a list with no storage.
 - What doesn't fit anywhere in its list stays in the inventory and the full storages are said in chat; a page or
   backpack that never opens is skipped.
 
+### Changed
+- **Sell Every N Runs** is now **Sell / Store Every N Runs** (1-20) with an **Auto Sell** switch next to Store Items:
+  one count for both. The old slider value isn't carried over: switch Auto Sell on and set the slider again.
+
 ### Not yet tested in game
-- Everything: storage menus while the macro runs, the backpack size from its title, the editor panel.
+- Storing itself: storage menus while the macro runs, the backpack size from its title.
+- A `ButtonSetting` on the macro page made every section's settings show at once and never opened the menu (in
+  game), so the menu opens from a toggle or `/nucstorage` instead; the toggle version opened it in game.
 
 ## 2026-10-21: Auto sell every N runs instead of every run (user)
 

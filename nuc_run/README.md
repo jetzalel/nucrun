@@ -29,16 +29,17 @@ the first lobby re-learns them like the first run did.
 6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
    lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
    The next run's first leg starts straight from the loot spot, never through `/warp nucleus` (it lands 25 blocks
-   away). With **Sell Every N Runs** above 0 (Nuc Run section), Polinex's built-in Auto Sell helper runs first after
-   every Nth run (3 = after runs 3, 6, 9, ...; counted from the macro start): the macro sits in its HELPER state
-   until the helper finishes, then the next run starts. Runs in between go straight to the next module. Set up what it sells in
-   Polinex's own Auto Sell settings. A helper that hasn't started 5 s after the request is given up on.
-   With **Stash Every N Runs** above 0, junk and save items go into storage first, before the sell, on their own
-   count (`governor/stash.js`, editor **Edit Stash Items** in `stash_editor.js`). The editor holds a Junk Storages and
-   a Save Storages list (`/ec` pages and `/bp` slots, filled in order: the next one takes over once one is full), then
-   every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper and ruby left out) and a
-   Custom Items section for typed names or skyblock ids. Matching stacks are shift-clicked in; whatever doesn't fit
-   anywhere in its list stays in the inventory and is said in chat.
+   away). Between runs (Nuc Run section) one timer, **Sell / Store Every N Runs** (3 = after runs 3, 6, 9, ...;
+   counted from the macro start), drives two switches. **Store Items** goes first: junk and save items are
+   shift-clicked into their storages (`governor/deposit.js`). **Auto Sell** then hands over to Polinex's built-in Auto
+   Sell helper: the macro sits in its HELPER state until it finishes (set up what it sells in Polinex's own Auto Sell
+   settings; a helper that hasn't started 5 s after the request is given up on). Runs in between, or with both off, go
+   straight to the next module.
+   The storage menu (`deposit_editor.js`) opens from the **Edit Storage Items** toggle or `/nucstorage`. It holds a
+   Junk Storages and a Save Storages list (`/ec` pages and `/bp` slots, filled in order: the next one takes over once
+   one is full), then every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper, ruby
+   and treasurite left out) and a Custom Items section for typed names or skyblock ids. Whatever doesn't fit anywhere
+   in its list stays in the inventory and is said in chat. (Not "stash": that's SkyBlock's own item stash.)
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

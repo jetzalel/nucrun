@@ -6,7 +6,7 @@ const MAX_OPEN_TRIES = 2;
 const MOVE_CONFIRM_MS = 700;
 // a stack that doesn't shrink after two shift-clicks means the storage has no room left for it
 const MAX_CLICKS_PER_SLOT = 2;
-const STASH_TIMEOUT_MS = 90000;
+const DEPOSIT_TIMEOUT_MS = 90000;
 // backpack menus spend their top row on navigation, so the size follows the backpack tier
 const BACKPACK_SIZES = { small: 18, medium: 27, large: 36, greater: 45, jumbo: 54 };
 const ENDER_CHEST_SIZE = 54;
@@ -71,7 +71,7 @@ function matcher(label) {
 }
 
 // opts: { log, rows: () => [{ item, where, n }] }
-function createStash(opts) {
+function createDeposit(opts) {
   let s = null;
   const current = () => s.stops[s.index];
 
@@ -121,7 +121,7 @@ function createStash(opts) {
   const menuSlot = (slot) => (slot < 9 ? s.size + 27 + slot : s.size + slot - 9);
 
   function next(why) {
-    if (why) opts.log("STASH", `/${current().command}: ${why}`);
+    if (why) opts.log("STORE", `/${current().command}: ${why}`);
     closeGui();
     s.index++;
     s.opens = 0;
@@ -149,7 +149,7 @@ function createStash(opts) {
     }
     const stored = Object.entries(s.stored).map(([k, n]) => `${k} x${n}`);
     s.result = { stored, left, full: s.full.slice(), unread: s.unread.slice(), why: why || "" };
-    opts.log("STASH", `done: stored ${stored.length ? stored.join(", ") : "nothing"}`
+    opts.log("STORE", `done: stored ${stored.length ? stored.join(", ") : "nothing"}`
       + (left.length ? `; left ${left.join(", ")}` : "")
       + (s.full.length ? `; full ${s.full.join(", ")}` : "")
       + (s.unread.length ? `; couldn't open ${s.unread.join(", ")}` : "")
@@ -172,7 +172,7 @@ function createStash(opts) {
         delete s.clicks[slot];
         const what = `/${current().command}`;
         if (!s.full.includes(what)) s.full.push(what);
-        opts.log("STASH", `/${current().command} has no room for ${c.name}`);
+        opts.log("STORE", `/${current().command} has no room for ${c.name}`);
       }
     }
   }
@@ -205,7 +205,7 @@ function createStash(opts) {
           s.unread.push(`/${current().command}`);
           return next(`couldn't tell the size of "${inventory.name()}"`);
         }
-        opts.log("STASH", `opened "${inventory.name()}" (size ${s.size}) for ${current().items.map((it) => it.label).join(", ")}`);
+        opts.log("STORE", `opened "${inventory.name()}" (size ${s.size}) for ${current().items.map((it) => it.label).join(", ")}`);
         goTo("move", 0, 0);
         return;
       case "move": {
@@ -252,7 +252,7 @@ function createStash(opts) {
     // null while it works, then { stored: ["Helix Fossil -> /ec 2 x3"], left: ["Gemstone Mixture x12"], full, unread, why }
     tick() {
       if (!s) return null;
-      if (!s.result && Date.now() - s.startedAt > STASH_TIMEOUT_MS) end("timed out");
+      if (!s.result && Date.now() - s.startedAt > DEPOSIT_TIMEOUT_MS) end("timed out");
       if (s.result) return s.result;
       if (Date.now() < s.nextAt) return null;
       step();
@@ -266,4 +266,4 @@ function createStash(opts) {
   };
 }
 
-module.exports = { createStash, cleanRows, stateRows, itemCategories, NUCLEUS_LOOT, CATEGORIES, LIMITS };
+module.exports = { createDeposit, cleanRows, stateRows, itemCategories, NUCLEUS_LOOT, CATEGORIES, LIMITS };

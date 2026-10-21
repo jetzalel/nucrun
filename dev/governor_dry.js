@@ -156,19 +156,19 @@ function run(scenario) {
   let dropped = false;
   // sell: polinex's auto sell helper picks the request up a second later and sells for 4s; sellnone: it never starts;
   // sellevery2: sells every 2nd run only
-  // stash: stash and sell both every run, stash first; stashevery2: stash every 2nd run, no sell; stashnothing: nothing to put away
-  const stashScenario = scenario === "stash" || scenario === "stashevery2" || scenario === "stashnothing";
-  const sellScenario = scenario === "sell" || scenario === "sellnone" || scenario === "sellevery2" || stashScenario;
-  let stashTicks = -1;
-  const stash = {
-    every: () => (scenario === "stashevery2" ? 2 : stashScenario ? 1 : 0),
-    begin: () => { out.push("FAKE stash begin"); stashTicks = 0; return scenario !== "stashnothing"; },
-    tick: () => (++stashTicks >= 40 ? { stored: ["Helix Fossil -> /ec 2 x1"], left: ["Gemstone Mixture x3"], full: ["/bp 6"], unread: [], why: "" } : null),
-    stop: () => { out.push("FAKE stash stop"); },
+  // deposit: deposit and sell both every run, deposit first; depositevery2: deposit every 2nd run, no sell; depositnothing: nothing to put away
+  const storeScenario = scenario === "store" || scenario === "storeevery2" || scenario === "storenothing";
+  const sellScenario = scenario === "sell" || scenario === "sellnone" || scenario === "sellevery2" || scenario === "bothoff" || storeScenario;
+  let depositTicks = -1;
+  const deposit = {
+    on: () => storeScenario,
+    begin: () => { out.push("FAKE deposit begin"); depositTicks = 0; return scenario !== "storenothing"; },
+    tick: () => (++depositTicks >= 40 ? { stored: ["Helix Fossil -> /ec 2 x1"], left: ["Gemstone Mixture x3"], full: ["/bp 6"], unread: [], why: "" } : null),
+    stop: () => { out.push("FAKE deposit stop"); },
   };
   let sellWanted = false, sellAt = 0, selling = false;
   const sell = {
-    every: () => (scenario === "sellevery2" ? 2 : scenario === "stashevery2" ? 0 : sellScenario ? 1 : 0),
+    on: () => scenario !== "storeevery2" && scenario !== "bothoff",
     request: () => { sellWanted = true; sellAt = now; out.push("FAKE sell requested"); },
     cancel: () => { sellWanted = false; },
     busy: () => selling,
@@ -192,7 +192,8 @@ function run(scenario) {
     modules,
     balTimer: timer,
     sell,
-    stash,
+    deposit,
+    betweenEvery: () => (scenario === "sellevery2" || scenario === "storeevery2" ? 2 : sellScenario ? 1 : 0),
     onStop: (ok) => out.push(`==> stopped ok=${ok}`),
   });
 
@@ -236,7 +237,7 @@ function run(scenario) {
     // the governor always loops; one placed run is the whole scenario
     if (looped && scenario !== "loopstats" && !sellScenario) break;
     // sell scenarios: up to the next run's first task
-    if (sellScenario && restarted && loops >= (scenario === "sellevery2" || scenario === "stashevery2" ? 2 : 1)) break;
+    if (sellScenario && restarted && loops >= (scenario === "sellevery2" || scenario === "storeevery2" ? 2 : 1)) break;
     // two full runs back to back, then the panel's numbers
     const mid = scenario === "loopstats" && !midShown && gov.status();
     if (mid && mid.crystals.filter((c) => c.state === "done").length === 2 && mid.task) {
@@ -328,13 +329,13 @@ function mount(lobbyTest) {
   console.log(`store keys: ${keys.join(", ") || "none"}`);
   for (const c of chats) console.log(`CHAT ${c}`);
   const byName = (n) => allSettings.find((x) => x.name === n || x.name.startsWith(`${n} (`));
-  const edit = byName("Edit Stash Items");
+  const edit = byName("Edit Storage Items");
   edit.value = true;
   edit.change(true);
   let cancelled = 0;
-  for (const h of hooks.chatSend || []) h("/nucstash", { cancel: () => { cancelled++; } });
+  for (const h of hooks.chatSend || []) h("/nucstorage", { cancel: () => { cancelled++; } });
   for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
-  console.log(`stash menu opens: ${panelOpens}, toggle back off: ${edit.value === false}, commands cancelled: ${cancelled}`);
+  console.log(`storage menu opens: ${panelOpens}, toggle back off: ${edit.value === false}, commands cancelled: ${cancelled}`);
   const section = byName("Section");
   for (const toggles of [false, true]) {
     byName("Tools From Storage").value = toggles;

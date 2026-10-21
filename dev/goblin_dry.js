@@ -33,7 +33,7 @@ global.world = {
 const level = () => Math.abs(P.y - 97) < 2;
 global.player = { pos: () => ({ x: P.x, y: P.y, z: P.z }), x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionZ: () => 0, yaw: () => 270, pitch: () => 0,
   itemInfo: (s) => inv[s], etherwarpSlot: () => 1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, heldItemName: () => (inv[held] || {}).name || "",
-  rightClick: () => { if (level() && ++clicksSeen > SILENT) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; },
+  leftClick: () => { if (level() && ++clicksSeen > SILENT) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; },
   resetWASD() {}, setKey() {}, health: () => 40, onGround: () => true };
 global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOver: () => (level() ? K : null), visiblePointOn: () => ({ x: K.x, y: 98.4, z: K.z }), standingPosOf: () => null, interact: () => true };
 global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };

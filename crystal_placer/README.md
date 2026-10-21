@@ -41,8 +41,9 @@ blocks from the nucleus it travels to where `/warp nucleus` lands (513.5, 106, 5
   its barriers. Before clicking it checks the crosshair is on a barrier of that box, then sends a plain **left
   click**. Up to 3 clicks per slot until `✦ You placed the <name> Crystal!`. `already placed` counts as done;
   `You have not found this Crystal yet!` skips it. On screen, the barrier it's about to click gets a white fill.
-- **Loot**: once all five are in, it walks onto (513.5, 106, 551.5), where the bundle's loot lands, and stays 1.2 s.
-  Picking some up sends the rest to the inventory.
+- **Loot**: once all five are in, it etherwarps onto (513.5, 106, 551.5), where the bundle's loot lands, and stays
+  1.2 s. Picking some up sends the rest to the inventory. With no etherwarp item, or a warp that fails or takes over
+  6 s, it walks there instead.
 - **End**: `n/5 placed` with what was placed now, already placed, not collected yet, or skipped.
 
 ## Not verified in game yet

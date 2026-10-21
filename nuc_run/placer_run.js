@@ -45,6 +45,7 @@ const WALK_RETRIES = 1;
 // once all five are in, the bundle's loot lands on the floor south of the middle; walking onto it picks a few up and
 // the rest goes straight to the inventory (user, 2026-10-20: stood at 513.4, 106, 551.9)
 const LOOT_SPOT = { x: 513.5, y: 106, z: 551.5 };
+const LOOT_FLOOR = { x: 513, y: 105, z: 551 };
 const LOOT_ARRIVAL = 1.5;
 const LOOT_TIMEOUT_MS = 15000;
 const LOOT_LINGER_MS = 1200;
@@ -447,15 +448,31 @@ module.exports = function createRunner(tracer, onEnd) {
       if (Date.now() >= run.nextAt) enter("next");
     },
 
-    // all five in: walk onto the loot spot, picking some up claims the rest
+    // all five in: etherwarp onto the loot spot (walk without an etherwarp item or when the warp fails), picking some
+    // up claims the rest
     loot() {
       if (run.stepTicks === 1) {
-        const started = walk(LOOT_SPOT, { arrivalRange: LOOT_ARRIVAL - 0.5 });
-        tracer.log("LOOT", `walking to the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}, started=${started}`);
-        if (!started) return endRun("couldn't path to the loot spot");
+        run.walk = null;
+        if (player.etherwarpSlot() < 0) return lootWalk();
+        run.lootWarp = true;
+        tracer.log("LOOT", `etherwarping to the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}`);
         return;
       }
       const d = flatDist(player.pos(), LOOT_SPOT);
+      if (run.lootWarp) {
+        if (etherwarp.pathfindTo(LOOT_FLOOR.x, LOOT_FLOOR.y, LOOT_FLOOR.z)) {
+          etherwarp.stop();
+          run.lootWarp = false;
+          tracer.log("LOOT", `landed at ${fmt(player.pos())}`);
+          return;
+        }
+        const failed = etherwarp.failed() || etherwarp.pathfindFailed();
+        if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
+        etherwarp.stop();
+        run.lootWarp = false;
+        tracer.log("WARN", `etherwarp to the loot spot ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, walking instead`);
+        return lootWalk();
+      }
       if (d <= LOOT_ARRIVAL) {
         if (!run.lootAt) {
           run.lootAt = Date.now();
@@ -470,6 +487,12 @@ module.exports = function createRunner(tracer, onEnd) {
       if (elapsed() > LOOT_TIMEOUT_MS) endRun(`never reached the loot spot (${d.toFixed(1)} blocks away)`);
     },
   };
+
+  function lootWalk() {
+    const started = walk(LOOT_SPOT, { arrivalRange: LOOT_ARRIVAL - 0.5 });
+    tracer.log("LOOT", `walking to the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}, started=${started}`);
+    if (!started) endRun("couldn't path to the loot spot");
+  }
 
   // final: a crystal you haven't got, which a second pass can't fix
   function skip(why, final) {

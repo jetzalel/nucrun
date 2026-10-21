@@ -56,9 +56,12 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
-   With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run switches the creeper veil on once Bal is
-   up. The veil gets around his hit cooldown. The run follows the veil's on/off chat, uses the sword again if the
-   veil drops, tries 3 times if no reply comes, and switches it off when the run ends (`CLOAK` lines).
+   With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run switches the creeper veil on as soon as
+   it's on the ledge, before Bal is up. Switching it on costs no mana but has a 10 s cooldown. The veil gets around his
+   hit cooldown. The first arrow waits for the veil (5 s at most once he's up). The run follows the veil's on/off
+   chat. If the veil drops mid-fight (out of mana), the run lets go of right click and uses the sword again once
+   the 10 s cooldown is over. A cooldown reply waits out its seconds. With no reply, the run tries 3 times. Nothing
+   is used after he dies, and the veil is switched off when the run ends (`CLOAK` lines).
 4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done): up to
    3 clicks, the next 2.5 s after one goes unanswered (lag swallowed a first click once).
 
@@ -67,7 +70,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 - Holding right click with `player.setKey("use", true)`: whether a held shortbow keeps firing (the dry run assumes
   one arrow per tick held). `SHOOT holding right click` lines count the holds.
 - Loadout Swap: confirmation assumed from an `Equipped Loadout N` chat line; with none after 3 clicks it carries on.
-- The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`.
+- The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`, and a cooldown
+  line containing `on cooldown` (with its seconds, e.g. `3s`, if present).
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).
 

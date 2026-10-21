@@ -16,6 +16,7 @@ function toggleNucRun() {
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 // the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
+const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -61,6 +62,7 @@ function storeFor(ns) {
     every: (t, fn) => script.every(t, fn),
     clearTimer: (id) => script.clearTimer(id),
     grabMenu: () => grabMenu.value,
+    detailedTrace: () => detailedTrace.value,
   };
 }
 
@@ -151,6 +153,7 @@ const section = DropdownSetting("Section", "Which part of Nuc Run's settings to 
 const shownIn = (name) => () => section.value === name;
 showPanel.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
+detailedTrace.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
 // their dependencies over as shownWith and both go in one predicate
 for (const m of movedSettings) {
@@ -162,7 +165,7 @@ const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, grabMenu, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick

@@ -40,6 +40,9 @@ const SLICE_MS = 4;
 // nav.walkTo on a long route it can't find froze the game ~1.5s per try, so past this the whole way is only checked
 // off-thread (nav.findPathAsync) and taken once found; closer than this it's still tried first directly
 const WHOLE_WAY_DIRECT = 60;
+// pricing blocks the game (p50 143ms, up to ~1s) and the whole-way check usually answers in ~100ms with a route that
+// makes the hops moot, so pricing waits this long for it; once a check of this trip comes back empty it stops waiting
+const WHOLE_WAY_WAIT_MS = 1000;
 const MAX_HOPS = 5;
 // a floor far under the goal led into the area below the mines with no way back up
 const MAX_BELOW_GOAL = 20;
@@ -191,6 +194,21 @@ module.exports = function createTravel(opts) {
     return cands.filter((c) => c.cost >= 0 && c.gain > 0).sort((a, b) => a.cost / a.gain - b.cost / b.gain);
   }
 
+  function wholeDirect() {
+    const s = opts.walk, p = player.pos();
+    if (Math.hypot(s.x - p.x, s.z - p.z) > WHOLE_WAY_DIRECT) return false;
+    if (t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START) return false;
+    t.zones = opts.allowQueenDen ? [] : avoidZones(s);
+    return !zoneCrossed(p, s, t.zones);
+  }
+
+  function askWholeWay(p) {
+    const s = opts.walk;
+    if (t.wholeQuery || (t.wholeAvoidedFrom && Math.hypot(p.x - t.wholeAvoidedFrom.x, p.z - t.wholeAvoidedFrom.z) < WHOLE_AVOID_MOVE)) return;
+    t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !walkOnly() });
+    t.wholeQueryAt = Date.now();
+  }
+
   // the columns to look at from here: a fan along the way plus rings around the goal
   function startPlan() {
     const s = opts.walk, p = player.pos();
@@ -224,6 +242,7 @@ module.exports = function createTravel(opts) {
       for (let a = 0; a < 8; a++) tasks.push({ x: s.x + Math.cos(a * Math.PI / 4) * r, z: s.z + Math.sin(a * Math.PI / 4) * r, y0: s.y, label: `goal ring ${r}` });
     }
     t.plan = { tasks, i: 0, found: [], avoided: 0, from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
+    if (flat > WHOLE_WAY_DIRECT) askWholeWay(p);
     if (wide) log("TRAVEL", `rescan #${t.widen} from ${fmt(p)}, wider: ${tasks.length} columns`);
   }
 
@@ -244,6 +263,7 @@ module.exports = function createTravel(opts) {
     }
     pl.workMs += Date.now() - sliceStart;
     if (pl.i < pl.tasks.length) return false;
+    if (t.wholeQuery && !t.wholeMissed && Date.now() - t.wholeQueryAt < WHOLE_WAY_WAIT_MS) return false;
     const priceStart = Date.now();
     const sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
     t.etherCands = [];
@@ -259,12 +279,7 @@ module.exports = function createTravel(opts) {
     }
     const whole = { x: s.x, y: s.y, z: s.z, label: "whole way", final: true };
     const wholeFailedHere = t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START;
-    const wholeAvoidedHere = t.wholeAvoidedFrom && Math.hypot(p.x - t.wholeAvoidedFrom.x, p.z - t.wholeAvoidedFrom.z) < WHOLE_AVOID_MOVE;
     t.queue = pl.flat <= WHOLE_WAY_DIRECT && !wholeFailedHere && !zoneCrossed(p, s, t.zones) ? [whole, ...out] : out;
-    if (pl.flat > WHOLE_WAY_DIRECT && !t.wholeQuery && !wholeAvoidedHere) {
-      t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !walkOnly() });
-      t.wholeQueryAt = Date.now();
-    }
     t.queueFromHops = true;
     t.plan = null;
     log("TRAVEL", `hop candidates from ${fmt(p)}: ${t.queue.map((h) => `${h.label}->${fmt(h)}`).join(" ") || "none"}${t.wholeQuery ? " (whole way being checked in the background)" : ""}`);
@@ -276,6 +291,8 @@ module.exports = function createTravel(opts) {
   function nextTarget() {
     if (t.queue.length) return t.queue.shift();
     if (t.queueFromHops) return null;
+    // close enough to walk straight there: hops are only scanned and priced if that walk fails
+    if (!t.plan && wholeDirect()) return { ...opts.walk, label: "whole way", final: true };
     if (!t.plan) startPlan();
     return stepPlan() ? t.queue.shift() || null : PENDING;
   }
@@ -289,6 +306,7 @@ module.exports = function createTravel(opts) {
     t.wholeQuery = null;
     const ms = Date.now() - t.wholeQueryAt;
     if (status !== "found") {
+      t.wholeMissed = true;
       log("TRAVEL", `no walking route the whole way yet (${status}) after ${ms}ms, hopping on`);
       return;
     }
@@ -296,6 +314,7 @@ module.exports = function createTravel(opts) {
     const nodes = q.result() || [];
     const through = (t.zones || []).length ? nodes.find((n) => zoneAt(n, t.zones)) : null;
     if (through) {
+      t.wholeMissed = true;
       const p = player.pos();
       t.wholeAvoidedFrom = { x: p.x, z: p.z };
       log("TRAVEL", `walking route the whole way (${nodes.length} nodes) goes through ${zoneAt(through, t.zones).name} at ${fmt(through)}, hopping around it instead`);
@@ -383,6 +402,8 @@ module.exports = function createTravel(opts) {
     t.handoffAt = Math.min(HOP_HANDOFF_MAX, Math.max(HOP_HANDOFF, Math.hypot(target.x - p.x, target.z - p.z) * HOP_HANDOFF_SHARE));
     t.navStarted = started;
     t.navAt = t.ticks;
+    // a whole walk nav won't even start is asked again every tick otherwise, each a ~150ms freeze
+    if (!started && target.final) t.wholeFailedFrom = { x: p.x, z: p.z };
   }
 
   function bridgeTick(d) {
@@ -560,7 +581,7 @@ module.exports = function createTravel(opts) {
   return {
     begin() {
       release();
-      t = { zones: [], avoidedAt: 0, wholeAvoidedFrom: null, mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, walkOnly: walkOnly(), plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
+      t = { zones: [], avoidedAt: 0, wholeAvoidedFrom: null, mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, wholeMissed: false, walkOnly: walkOnly(), plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
       const d = opts.distance();
       log("TRAVEL", `${t.mode} toward ${fmt(opts.walk)} from ${fmt(player.pos())}, ${d.toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}`);
     },

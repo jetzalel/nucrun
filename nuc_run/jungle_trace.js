@@ -23,6 +23,8 @@ const FULL_LINE_EVERY = 10;
 
 const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
 const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
+const detailed = () => !script.detailedTrace || script.detailedTrace();
 
 module.exports = function createTracer() {
   let label = null;
@@ -162,7 +164,7 @@ module.exports = function createTracer() {
         const ev = queue.shift();
         if (label) script.log(`[JTS] ${((ev.ms - t0) / 1000).toFixed(2)}s #${tickNo} ${ev.kind} ${ev.msg}`);
       }
-      if (label) traceTick();
+      if (label && detailed()) traceTick();
     },
 
     onPacketSend(ev) {
@@ -187,7 +189,7 @@ module.exports = function createTracer() {
       } else if (ev.name === packet.SERVERBOUND_INTERACT) {
         interacts++;
       }
-      if (label && SENT_LOGGED.includes(ev.name)) {
+      if (label && detailed() && SENT_LOGGED.includes(ev.name)) {
         const rod = ev.name === packet.SERVERBOUND_USE_ITEM ? ` rod=${rodOut ? "cast" : "reeled"}` : "";
         queue.push({ ms: Date.now(), kind: "SEND", msg: `${ev.name} ${JSON.stringify(ev.data())}${rod}` });
       }
@@ -195,6 +197,7 @@ module.exports = function createTracer() {
 
     onPacketReceive(ev) {
       if (!label) return;
+      if (ev.name !== packet.CLIENTBOUND_PLAYER_POSITION && !detailed()) return;
       const d = ev.data();
       switch (ev.name) {
         case packet.CLIENTBOUND_SET_PASSENGERS:

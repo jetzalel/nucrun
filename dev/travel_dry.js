@@ -1,6 +1,8 @@
-// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp|queen|noprice|temple>
+// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp|queen|noprice|temple|whole|slowwhole|near|nearfail>
 // noprice: walkable but nav.distances gives nothing and no whole-way route, so every hop goes out unpriced
 // temple: all walkable, the temple's entry line lands mid-planner (noEtherwarp turns on): no warp after it, walks in
+// whole: all walkable, the whole-way check finds a route; slowwhole: same but it answers after 2s
+// near: all walkable, the goal 40 out; nearfail: the goal 40 out, nav fails the straight walk once
 // queen: all walkable, the goblin queen's den (scanner point) sits on the straight line and the whole-way route goes through it
 const fs = require("fs");
 const file = process.argv[2], mode = process.argv[3];
@@ -19,7 +21,8 @@ global.world = {
 };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => 0, resetWASD() {} };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {} };
-let navT = null, navWalkable = mode === "nowarp" || mode === "queen" || mode === "noprice" || mode === "temple", navFailAt = 0, farthestHop = 0;
+let navT = null, navWalkable = ["nowarp", "queen", "noprice", "temple", "whole", "slowwhole", "near", "nearfail"].includes(mode), navFailAt = 0, farthestHop = 0;
+let pricings = 0, wholeFails = mode === "nearfail" ? 1 : 0;
 const QUEEN = { name: "Goblin Queen", x: 150, y: FLOOR, z: 0 };
 let closestToQueen = Infinity;
 if (mode === "queen") {
@@ -27,13 +30,19 @@ if (mode === "queen") {
   global.skyblock.scoreboard = () => [Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z) <= 35 ? "⏣ Goblin Queen's Den" : "⏣ Goblin Holdout"];
 }
 global.nav = {
-  walkTo(t) { if (!t.final) farthestHop = Math.max(farthestHop, Math.hypot(t.x - P.x, t.z - P.z)); navT = { ...t }; navFailAt = navWalkable ? 0 : now + 100; return true; },
+  walkTo(t) {
+    if (!t.final) farthestHop = Math.max(farthestHop, Math.hypot(t.x - P.x, t.z - P.z));
+    navT = { ...t };
+    const fail = !navWalkable || (t.final && wholeFails > 0 && wholeFails--);
+    navFailAt = fail ? now + 100 : 0;
+    return true;
+  },
   retarget(t) { return this.walkTo(t); },
   finished: () => !navT, failed: () => navFailAt && now >= navFailAt, awaitingPath: () => false, remainingNodes: () => 0,
   stop() { navT = null; navFailAt = 0; },
-  distances: (from, ts) => mode === "noprice" ? null : ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
+  distances: (from, ts) => (pricings++, mode === "noprice") ? null : ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
   // the whole-way route is a straight line of nodes (through the den, in queen mode)
-  findPathAsync: (from, to) => ({ status: () => (navWalkable && mode !== "noprice" ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }),
+  findPathAsync: (from, to) => ((askedAt) => ({ status: () => (mode === "slowwhole" && now - askedAt < 2000 ? "pending" : navWalkable && mode !== "noprice" ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }))(now),
 };
 let warp = null, blockedUntilX = mode === "nowarp" ? 30 : -1;
 let inTemple = false, plannerCalls = 0, warpCallsInside = 0;
@@ -54,7 +63,7 @@ global.etherwarp = {
 const mod = { exports: {} };
 new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, () => ({}));
 const createTravel = mod.exports;
-const goal = mode === "nowarp" ? { x: 60.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
+const goal = mode === "nowarp" ? { x: 60.5, y: FLOOR, z: 0.5 } : /^near/.test(mode) ? { x: 40.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
 const logs = [];
 const trip = createTravel({
   log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`),
@@ -73,6 +82,7 @@ for (let i = 0; i < 20 * 60 && res === "moving"; i++) {
   closestToQueen = Math.min(closestToQueen, Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z));
 }
 console.log(logs.filter((l) => !/ NAV /.test(l)).map((l) => l.slice(0, 200)).join("\n"));
+console.log(`hop pricings: ${pricings}`);
 console.log(`==> ${mode}: ${res} at x=${P.x.toFixed(1)} after ${((now - 1e6) / 1000).toFixed(1)}s`);
 if (mode === "noprice") console.log(`farthest hop walked: ${farthestHop.toFixed(1)}`);
 if (mode === "temple") console.log(`planner calls before the temple: ${plannerCalls - warpCallsInside}, warp calls inside: ${warpCallsInside}`);

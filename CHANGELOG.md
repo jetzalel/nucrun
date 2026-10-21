@@ -1,5 +1,25 @@
 # Changelog
 
+## 2026-10-21: Travel only prices hops when it needs them (user)
+
+### Changed
+- Hop pricing (`nav.distances`) blocks the game: 119 pricings in one session froze it 21 s in total (median 143 ms,
+  up to 971 ms), including the 0.3-0.9 s hitch at the start of every trip from the nucleus. It's only done now when
+  the hops will actually be used:
+  - beyond 60 blocks the whole-way check (`nav.findPathAsync`) is asked first and pricing waits up to 1 s for it; a
+    route found means no pricing at all. Once a check of the trip comes back empty, pricing stops waiting.
+  - within 60 blocks the straight walk is tried first (it already was) and hops are only scanned and priced if it fails.
+- Hop choices and the cost cap are unchanged. A whole walk nav won't start now counts as failed from that spot, so it
+  isn't asked again every tick.
+
+## 2026-10-21: Per-tick trace off by default in the bundle (user)
+
+### Changed
+- New **Detailed Trace** setting on the Nuc Run page (off by default). With it off, the tracers skip their per-tick
+  `T`, `BLOCKS` and `ENTITIES` lines and Jungle's `SEND`/`RECV` packet lines: those were most of `latest.log` (9.7 MB
+  in 6 h) and garbage the game had to collect. Run events (`TRAVEL`, `WARN`, `CHAT`, `SETBACK`, `DETECTOR`,
+  `SUMMARY`, ...) are always logged. Standalone module folders keep the full trace.
+
 ## 2026-10-21: Precursor hands the apparatus over with a left click (user)
 
 ### Changed

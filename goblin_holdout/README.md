@@ -47,7 +47,7 @@ cauldron braziers either side, a cyan terracotta seat between them and clay behi
 
 1. **travel / approach**: shared `travel.js` to the king. In reach means within 2.8 flat **and** level with him
    (under 2 blocks of height); landing under or over his platform travels again (twice at most).
-2. **give**: left click him with the egg (a player standing on him is never taken for him), up to 12 clicks, until `/yolkar.*(well done|covering you in my foul stench)/`.
+2. **give**: right click him with the egg, up to 12 clicks, until `/yolkar.*(well done|covering you in my foul stench)/`.
    Lines seen: click 1 "Bring me a Goblin Egg of any type!", click 2 "I'm covering you in my foul stench as we
    speak..." (the real success). With stench already on: "You must hurry! ...before my stench escapes you!",
    which counts as accepted too. Out of reach before a click goes back to the approach instead of clicking.

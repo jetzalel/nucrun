@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-10-21: Goblin back to right clicking the king (user)
+
+### Fixed
+- The left click from the last change got no answer in game (user). Worse, the "never a player" check skipped the
+  king himself: his clickable body is a fake player with a random name ("29m0luqk43", 14:01, 12 misses in a row).
+  Both are reverted: right click, `entity.interact` when the crosshair won't land, any entity at his feet counts.
+- Every give click and every miss now logs what the crosshair was on (id, name, player or not), so a real player
+  standing on him shows up in the trace next time.
+
 ## 2026-10-21: Goblin hands the egg over with a left click, never through a player (user)
 
 ### Fixed

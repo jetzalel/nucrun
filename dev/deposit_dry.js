@@ -22,7 +22,7 @@ const STORAGES = {
 for (let s = 0; s < 36; s++) STORAGES["bp 6"].items[s] = JUNK();
 STORAGES["bp 6"].items[4] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 50);
 delete STORAGES["bp 6"].items[7];
-if (which === "full") for (let s = 0; s < 54; s++) STORAGES["ec 2"].items[s] = JUNK();
+if (which === "full" || which === "again") for (let s = 0; s < 54; s++) STORAGES["ec 2"].items[s] = JUNK();
 
 const inv = new Array(36).fill(null);
 inv[0] = stack("Aspect of the Void", "ASPECT_OF_THE_VOID", 1);
@@ -31,6 +31,7 @@ inv[13] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 64);
 inv[20] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 30);
 inv[3] = stack("Enchanted Book", "ENCHANTED_BOOK", 1);
 inv[30] = stack("Jaderald", "JADERALD", 1);
+inv[31] = { name: "§6⸕ Flawless Amber Gemstone", id: "FLAWLESS_AMBER_GEM", count: 1, lore: [] };
 
 let rows = [
   { item: "Helix Fossil", where: "ec", n: 2 },
@@ -38,6 +39,7 @@ let rows = [
   { item: "GEMSTONE_MIXTURE", where: "ec", n: 3 },
   { item: "  ", where: "ec", n: 4 },
   { item: "Jaderald", where: "bp", n: 21 },
+  { item: "Flawless Amber Gemstone", where: "ec", n: 3 },
 ];
 if (which === "unread") rows = [{ item: "Helix Fossil", where: "bp", n: 7 }, { item: "Jaderald", where: "ec", n: 3 }];
 if (which === "none") rows = [{ item: "Divan's Alloy", where: "ec", n: 2 }];
@@ -179,14 +181,34 @@ if (which === "editor") {
 }
 
 const deposit = createDeposit({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows });
-const started = deposit.begin();
-let res = null;
-for (let i = 0; i < 4000 && !res; i++) {
-  now += 50;
-  if (opening && now >= opening.at) { open = opening.c; opening = null; }
-  res = deposit.tick();
+function pass() {
+  const began = deposit.begin();
+  const t0 = now;
+  let out = null;
+  for (let i = 0; i < 4000 && !out; i++) {
+    now += 50;
+    if (opening && now >= opening.at) { open = opening.c; opening = null; }
+    out = deposit.tick();
+  }
+  deposit.stop();
+  logs.push(`pass took ${((now - t0) / 1000).toFixed(1)}s`);
+  return { began, out };
 }
-deposit.stop();
+let { began: started, out: res } = pass();
+// again: more loot comes in; the chest found full last pass isn't opened, until the macro starts over
+if (which === "again") {
+  inv[12] = stack("Helix Fossil", "HELIX", 1);
+  logs.push("-- second pass");
+  commands.length = 0;
+  res = pass().out;
+  logs.push(`second pass commands: ${commands.join(" | ")}`);
+  deposit.forget();
+  inv[12] = stack("Helix Fossil", "HELIX", 1);
+  logs.push("-- after the macro restarts");
+  commands.length = 0;
+  res = pass().out;
+  logs.push(`third pass commands: ${commands.join(" | ")}`);
+}
 for (const l of logs) console.log(l);
 console.log(`began: ${started}`);
 console.log(`commands: ${commands.join(" | ")}`);

@@ -14,6 +14,13 @@
 - What doesn't fit anywhere in its list stays in the inventory and the full storages are said in chat; a page or
   backpack that never opens is skipped.
 
+### Fixed (first in-game runs)
+- Flawless gemstones were never stored: their names start with the gem's symbol (`⸕ Flawless Amber Gemstone`) and
+  the id is `FLAWLESS_AMBER_GEM`, so neither matched. Leading symbols are ignored when matching now.
+- Full storages took ~1.5 s per item (two shift-clicks, 0.7 s each to see nothing moved; 16 s for a pass over two full
+  ender chests). The menu is read first: with no empty slot and no part stack of that item, nothing is clicked.
+  A storage left with no empty slot isn't opened again until the macro starts over.
+
 ### Changed
 - **Sell Every N Runs** is now **Sell / Store Every N Runs** (1-20) with an **Auto Sell** switch next to Store Items:
   one count for both. The old slider value isn't carried over: switch Auto Sell on and set the slider again.

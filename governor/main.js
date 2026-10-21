@@ -298,6 +298,7 @@ governor = createGovernor({
 
 mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
+  deposit.forget();
   mac.setState("NUC_RUN");
   governor.start();
 });

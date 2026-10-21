@@ -10,6 +10,7 @@ const DEPOSIT_TIMEOUT_MS = 90000;
 // backpack menus spend their top row on navigation, so the size follows the backpack tier
 const BACKPACK_SIZES = { small: 18, medium: 27, large: 36, greater: 45, jumbo: 54 };
 const ENDER_CHEST_SIZE = 54;
+const MAX_STACK = 64;
 const LIMITS = { ec: 9, bp: 20 };
 
 const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").trim().toLowerCase();
@@ -63,16 +64,21 @@ function cleanRows(rows) {
   return out;
 }
 
+// gemstones carry their symbol in the name ("⸕ Flawless Amber Gemstone"), so leading symbols never count
+const bare = (text) => norm(text).replace(/^[^a-z0-9]+/, "");
+
 // typed text matches the item's name, or its skyblock id ("gemstone mixture" or GEMSTONE_MIXTURE)
 function matcher(label) {
-  const name = norm(label);
+  const name = bare(label);
   const id = idOf(label);
-  return (item) => !!item && item.count > 0 && (norm(item.name) === name || (!!item.id && item.id.toUpperCase() === id));
+  return (item) => !!item && item.count > 0 && (bare(item.name) === name || (!!item.id && item.id.toUpperCase() === id));
 }
 
 // opts: { log, rows: () => [{ item, where, n }] }
 function createDeposit(opts) {
   let s = null;
+  // storages left with no empty slot aren't opened again until forget() (the macro starting over)
+  const knownFull = new Set();
   const current = () => s.stops[s.index];
 
   function closeGui() {
@@ -120,17 +126,38 @@ function createDeposit(opts) {
 
   const menuSlot = (slot) => (slot < 9 ? s.size + 27 + slot : s.size + slot - 9);
 
+  // the storage's own slots that hold something (empty ones are either unlisted or listed blank)
+  const filled = () => inventory.openItems().filter((m) => m.slot < s.size && m.count > 0 && norm(m.name));
+  const freeSlots = () => s.size - filled().length;
+
+  // read from the menu before clicking: a stack only goes in with an empty slot or a part stack of the same item
+  function fits(name) {
+    if (freeSlots() > 0) return true;
+    return filled().some((m) => bare(m.name) === bare(name) && m.count < MAX_STACK);
+  }
+
+  function noRoom(name, it) {
+    for (let slot = 0; slot < 36; slot++) if (it.match(player.itemInfo(slot))) s.stuck[slot] = true;
+    const what = `/${current().command}`;
+    if (!s.full.includes(what)) s.full.push(what);
+    opts.log("STORE", `${what} has no room for ${name}`);
+  }
+
   function next(why) {
     if (why) opts.log("STORE", `/${current().command}: ${why}`);
+    if (s.size > 0 && isTargetOpen() && freeSlots() <= 0) knownFull.add(current().command);
     closeGui();
     s.index++;
     s.opens = 0;
     s.size = -1;
     s.clicks = {};
     s.stuck = {};
-    while (s.index < s.stops.length && slotsFor(current().items).length === 0) s.index++;
+    while (s.index < s.stops.length && (knownFull.has(current().command) || slotsFor(current().items).length === 0)) {
+      if (knownFull.has(current().command) && !s.skipped.includes(`/${current().command}`)) s.skipped.push(`/${current().command}`);
+      s.index++;
+    }
     if (s.index >= s.stops.length) return end(null);
-    goTo("open", 500, 800);
+    goTo("open", 250, 400);
   }
 
   function end(why) {
@@ -148,11 +175,12 @@ function createDeposit(opts) {
       if (count > 0) left.push(`${name} x${count}`);
     }
     const stored = Object.entries(s.stored).map(([k, n]) => `${k} x${n}`);
-    s.result = { stored, left, full: s.full.slice(), unread: s.unread.slice(), why: why || "" };
+    s.result = { stored, left, full: [...s.full, ...s.skipped.filter((x) => !s.full.includes(x))], unread: s.unread.slice(), why: why || "" };
     opts.log("STORE", `done: stored ${stored.length ? stored.join(", ") : "nothing"}`
       + (left.length ? `; left ${left.join(", ")}` : "")
       + (s.full.length ? `; full ${s.full.join(", ")}` : "")
       + (s.unread.length ? `; couldn't open ${s.unread.join(", ")}` : "")
+      + (s.skipped.length ? `; skipped ${s.skipped.join(", ")} (full earlier this macro run)` : "")
       + (why ? ` (${why})` : ""));
   }
 
@@ -212,7 +240,16 @@ function createDeposit(opts) {
         if (!isTargetOpen()) return goTo("open", 300, 500);
         settle(now);
         const pending = Object.keys(s.clicks).map(Number);
-        const pick = slotsFor(current().items).find((x) => !pending.includes(x.slot) || now - s.clicks[x.slot].at >= MOVE_CONFIRM_MS);
+        let pick = null;
+        for (const x of slotsFor(current().items)) {
+          if (pending.includes(x.slot) && now - s.clicks[x.slot].at < MOVE_CONFIRM_MS) continue;
+          if (fits(x.name)) {
+            pick = x;
+            break;
+          }
+          delete s.clicks[x.slot];
+          noRoom(x.name, x.it);
+        }
         if (!pick) {
           if (pending.length) return;
           return next(null);
@@ -239,7 +276,7 @@ function createDeposit(opts) {
         if (!stop) stops.push((stop = { command: r.command, where: r.where, items: [] }));
         if (!stop.items.includes(it)) stop.items.push(it);
       }
-      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], result: null, startedAt: Date.now() };
+      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], skipped: [], result: null, startedAt: Date.now() };
       if (!rows.length) {
         end("no items set up");
         return false;
@@ -262,6 +299,10 @@ function createDeposit(opts) {
     stop() {
       if (s && !s.result) closeGui();
       s = null;
+    },
+
+    forget() {
+      knownFull.clear();
     },
   };
 }

@@ -21,7 +21,9 @@ const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const sellEvery = SliderSetting("Sell Every N Runs", "Run Polinex's Auto Sell helper (set it up in Polinex's helper settings) after every Nth run's loot pickup, then start the next run. 0 = never", 0, 20, 0, 1);
 const stashEvery = SliderSetting("Stash Every N Runs", "After every Nth run's loot pickup (before the auto sell), put junk and save items into their storages from Edit Stash Items. 0 = never", 0, 20, 0, 1);
-const stashEdit = ButtonSetting("Edit Stash Items", "Opens the stash menu: list your junk and save storages (/ec pages, /bp slots, filled in order), then mark each item junk, save or ignore", () => openStashEditor());
+// a toggle, not a ButtonSetting: native buttons ignore visibleWhen, and with one on the page every section's settings
+// showed at once (user, 2026-10-21)
+const stashEdit = BooleanSetting("Edit Stash Items", "Switch on to open the stash menu (it switches back off): your junk and save storages, then each item marked junk, save or ignore. Or type /nucstash", false);
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -232,6 +234,26 @@ const openStashEditor = createStashEditor({
     if (!stashEvery.value) return { text: "Stash Every N Runs is 0, nothing is stashed yet", warn: true };
     return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stashed after every ${stashEvery.value === 1 ? "run" : `${stashEvery.value} runs`}`, warn: false };
   },
+});
+// opened a moment later so the settings screen (or the chat box) finishes closing first and doesn't close the panel
+function openStashSoon() {
+  script.after(150, () => {
+    try {
+      openStashEditor();
+    } catch (e) {
+      script.error(`Nuc Run: the stash menu didn't open: ${e}`);
+    }
+  });
+}
+stashEdit.onChange((on) => {
+  if (!on) return;
+  stashEdit.set(false);
+  openStashSoon();
+});
+on("chatSend", (text, event) => {
+  if (!/^\/?nucstash\s*$/i.test(String(text || "").trim())) return;
+  event.cancel();
+  openStashSoon();
 });
 const stash = createStash({ log, rows: () => stateRows(stashSaved()) });
 

@@ -263,16 +263,17 @@ function mount(lobbyTest) {
   const any = new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => 0 : k === "length" ? 0 : any), apply: () => any });
   // SEED: store keys from before a "reload" (JSON), to check saved spots come back
   const huds = [], enableFns = [];
+  let panelOpens = 0;
   const store = JSON.parse(process.env.SEED || "{}");
   const chats = [];
   let structs = [];
   // records visibleWhen/dependsOn so which section shows what can be checked
   const allSettings = [];
-  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: 0, onChange() { return this; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn() { this.deps++; return this; } }; allSettings.push(x); return x; };
+  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: 0, onChange(fn) { this.change = fn; return this; }, set(v) { this.value = v; return true; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn() { this.deps++; return this; } }; allSettings.push(x); return x; };
   const g = {
     on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
     script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
-      set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after() {}, every() {}, clearTimer() {}, readJson: () => null },
+      set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after: (t, fn) => fn(), every() {}, clearTimer() {}, readJson: () => null },
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
     skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => structs, tablist: () => [], scoreboard: () => [] },
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
@@ -282,7 +283,7 @@ function mount(lobbyTest) {
     SliderSetting: (n, d, a, b, v) => setting(n, v),
     StringSetting: (n, d, v) => setting(n, v),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
-    gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; }, panel: () => any },
+    gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; }, panel: () => ({ open: () => { panelOpens++; }, close() {}, width: () => 1920, height: () => 1080 }) },
     TextSetting: (n) => ({ name: n }), DropdownSetting: (n, d, opts, v) => { const x = setting(`${n} (${opts.join("/")})`, v); x.options = opts; return x; }, ColorSetting: (n) => ({ name: n }),
   };
   let exported = null;
@@ -327,6 +328,13 @@ function mount(lobbyTest) {
   console.log(`store keys: ${keys.join(", ") || "none"}`);
   for (const c of chats) console.log(`CHAT ${c}`);
   const byName = (n) => allSettings.find((x) => x.name === n || x.name.startsWith(`${n} (`));
+  const edit = byName("Edit Stash Items");
+  edit.value = true;
+  edit.change(true);
+  let cancelled = 0;
+  for (const h of hooks.chatSend || []) h("/nucstash", { cancel: () => { cancelled++; } });
+  for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
+  console.log(`stash menu opens: ${panelOpens}, toggle back off: ${edit.value === false}, commands cancelled: ${cancelled}`);
   const section = byName("Section");
   for (const toggles of [false, true]) {
     byName("Tools From Storage").value = toggles;

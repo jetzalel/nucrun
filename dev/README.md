@@ -19,7 +19,8 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 
 | File | What it fakes |
 | --- | --- |
-| `travel_dry.js` | `travel.js` alone: nothing walkable, a dead end, and warps refused with "You cannot use this item here!" |
+| `travel_dry.js` | `travel.js` alone: nothing walkable, a dead end, warps refused with "You cannot use this item here!", walk only switched on mid-planner |
+| `temple_dry.js` | `jungle_temple/temple.js`: in on the entry line, out on the tablist speed rising, by distance, or a lobby change |
 | `warp_dry.js` | Jungle run: key hand-in, the 4-block step out, then the green warp refused until you've walked N blocks toward it |
 | `door_dry.js` | Jungle run: the guardian accepts the key, or says the door is already open |
 | `robot_dry.js` | Precursor run: Professor Robot takes the apparatus, says it's already done, or neither |

@@ -15,6 +15,7 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
+| `temple.js` | Are we inside the temple: the trips there use the planner until then and only walk inside |
 | `grab.js` | **Jungle Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 | `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
@@ -89,6 +90,11 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use). No key at all is
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
+Trips to the temple and the guardian use the full planner (walk + etherwarp + IT) until `temple.js` says we're
+inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant), or a trip
+starting within 40 of the scanner point. Out: the tablist `Speed:` rising again after its temple drop (it lags the
+real speed by a second or so), 60+ from the scanner point, or a world change. The guardian → green → orange warps
+and the orange → red walk don't use it.
 Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
 Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).

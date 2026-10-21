@@ -90,6 +90,9 @@ const res = trip.tick(); // "moving" | "arrived" | a failure reason string
 trip.stop();
 ```
 
+`noEtherwarp` is `true` or a function read every tick. When it turns on mid-trip, travel cancels its route checks,
+leaves the planner and walks from where it is (Jungle passes `temple.inside`).
+
 How it moves: while the target is far or its chunks are unloaded, `nav.walkTo` hops onto scanned standable blocks
 toward it (a fan of columns plus rings around the goal, priced together with `nav.distances`). Once the landing is
 loaded and within range, Polinex's full planner (`etherwarp.pathfindTo`: walk + etherwarp + Instant Transmission)

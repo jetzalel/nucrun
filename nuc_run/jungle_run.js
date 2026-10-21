@@ -6,6 +6,7 @@ const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
+const temple = require("./temple");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
 const GUARDIAN_NAME = /door guardian/i;
@@ -45,6 +46,7 @@ const WALK_RETRIES = 1;
 // opts.grab: { item, on(), amount(), slot() }, the Jungle Grabber settings
 module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
+  temple.attach(tracer.log);
   let run = null;
   // started before the guardians were logged: travelling to the structure scanner's temple until they are
   let locating = null;
@@ -194,6 +196,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         const o = run.origin;
         const target = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };
         tracer.log("GUARDIAN", `not in sight, travelling toward its spot ${fmt(target)}`);
+        temple.checkStart();
         run.trip = createTravel({
           log: tracer.log,
           walk: target,
@@ -201,8 +204,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
-          // walk only on the way to the guardian (user); the green/orange warps after the key are unaffected
-          noEtherwarp: true,
+          // planner until the temple's entry line, then walk only (user); the green/orange warps after the key are unaffected
+          noEtherwarp: temple.inside,
         });
         run.trip.begin();
       }
@@ -398,7 +401,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (!wp) {
         // check what the run will need before a trip across the lobby
         if (player.etherwarpSlot() < 0) return finishEarly("no etherwarp item in your hotbar");
-        const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "the Door Guardians", ready: () => getWaypoints() !== null, noEtherwarp: true });
+        temple.checkStart();
+        const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "the Door Guardians", ready: () => getWaypoints() !== null, noEtherwarp: temple.inside });
         if (!l.begin()) return finishEarly("no waypoints placed yet and Polinex's structure scanner hasn't found the Jungle Temple (turn its scanner on, or get near the guardians)");
         locating = l;
         say("guardians not logged yet, heading for the temple the structure scanner found");

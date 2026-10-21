@@ -188,7 +188,7 @@ function run(scenario) {
 }
 
 // loads the built folder script with stub globals: every module mounts, the gate comes first, the macro is made
-function mount() {
+function mount(lobbyTest) {
   const dir = path.join(repo, "nuc_run");
   const created = [];
   const hooks = {};
@@ -198,6 +198,7 @@ function mount() {
   const huds = [], enableFns = [];
   const store = JSON.parse(process.env.SEED || "{}");
   const chats = [];
+  let structs = [];
   // records visibleWhen/dependsOn so which section shows what can be checked
   const allSettings = [];
   const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: 0, onChange() { return this; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn() { this.deps++; return this; } }; allSettings.push(x); return x; };
@@ -206,7 +207,7 @@ function mount() {
     script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
       set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after() {}, every() {}, clearTimer() {}, readJson: () => null },
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
-    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [], tablist: () => [], scoreboard: () => [] },
+    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => structs, tablist: () => [], scoreboard: () => [] },
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
@@ -233,7 +234,20 @@ function mount() {
     new Function("module", "exports", "require", ...names, code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js"), ...names.map((n) => g[n]));
     return m.exports;
   }
+  if (lobbyTest) g.script.log = (m) => { if (/\[GOV\] LOBBY/.test(m)) console.log(m); };
   load("main.js");
+  if (lobbyTest) {
+    const S = (name, x, z) => ({ name, x, y: 100, z });
+    const phase = (label, list) => { console.log(`-- ${label}`); structs = list; for (let i = 0; i < 20; i++) for (const h of hooks.tick || []) h(); };
+    phase("lobby A", [S("Pete", 300, 600), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
+    // the scanner reports a second pete 153 away instead of the first (same lobby)
+    phase("second pete", [S("Pete", 446, 681), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
+    phase("both petes", [S("Pete", 300, 600), S("Pete", 446, 681), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
+    phase("lobby B", [S("Pete", 600, 300), S("Jungle Temple", 700, 700), S("Goblin King", 300, 300)]);
+    for (const h of hooks.worldLoad || []) h();
+    phase("after a world load", [S("Jungle Temple", 200, 200)]);
+    return;
+  }
   for (const fn of enableFns) fn();
   const drawn = [];
   g.render.drawText = g.render.drawTextRight = (t) => { drawn.push(t); };
@@ -261,4 +275,5 @@ function mount() {
 
 const scenario = process.argv[2] || "flow";
 if (scenario === "mount") mount();
+else if (scenario === "lobby") mount(true);
 else run(scenario);

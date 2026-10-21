@@ -1,15 +1,24 @@
 # Changelog
 
-## 2026-10-21: Bal isn't left mid-respawn (friend's log)
+## 2026-10-21: Bal timing read off his hp (friend's log, user)
 
 ### Fixed
-- The governor's 15 s dormant cutoff left a Bal that was growing in: a friend's run reached the ledge as he
-  respawned, watched his hp climb 1 -> 256 for 15 s, logged a fake kill and warped off about 10 s before he was
-  fightable. The fake kill also pushed the respawn timer a minute late, so later passes missed him too.
-- Bal's run now moves from `wait` to a new `grow` step as soon as his hp rises on his spawn block (same tracking,
-  fights once he's roaming or his hp is steady 2 s). The governor's cutoff only applies to `wait`, `grow` marks the
-  Bal timer up, and a shrink from `grow` back to `wait` counts as a kill. Dry tests: `bal: growing on his spawn
-  block...` and `governor: bal growing past the dormant cutoff...` (86/86).
+- The governor's 15 s dormant cutoff left a Bal that was growing in: two runs (a friend's and the user's) reached the
+  ledge as he respawned, watched his hp climb 1 -> 256/289 for 15 s, logged a fake kill and warped off ~10 s before
+  he was fightable. The fake kill also pushed the respawn timer late, so later passes missed him too.
+
+### Changed
+- Bal's run reads his phase off his hp on the spawn block and signals it (`runstat.js` `signal()`, new in every copy):
+  growing (full at size left × step time; the run is in a new `grow` step), shrinking (someone killed him: kill time
+  from sizes lost) or dormant on arrival (died between a respawn ago and ~25 s ago; the middle is used unless a known kill fits). Step time and full size are measured.
+- The governor replans on every reading instead of waiting 15 s, comparing staying with leaving the way its next plan
+  would (the first version left and then planned Bal first again from the nucleus): growing stays, a dead or dormant
+  Bal is pushed back by his fightable time when leaving is quicker. The 15 s rule only remains for no reading at all.
+- The Bal timer takes these readings, learns the respawn delay (kill to growth start) and growth time, and shows
+  `Bal grown in Ns` while he grows. The shake line sets his grown time too.
+- The fight starts the moment he reaches his full size (676 unless a fight showed otherwise) instead of 2 s after.
+- Dry tests 91/91: bal dormant/grow/full-size/shrink readings, governor growing stays, shrinking and dormant pushed
+  back at once.
 
 ## 2026-10-21: Precursor hands the apparatus over with a left click (user)
 

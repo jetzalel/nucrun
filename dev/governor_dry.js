@@ -68,14 +68,25 @@ function run(scenario) {
           live.workAt = now;
           emit(key, { type: "step", title, step: live.step });
         }
-        // balgrow: he starts growing 5s into the wait and takes 26s, past the governor's 15s dormant cutoff
+        // balgrow: he starts growing 5s into the wait and takes 26s (one size a second), past the old 15s cutoff
         if (scenario === "balgrow" && key === "bal" && live.step === "wait" && !live.fought) {
           if (now - live.workAt < 5000) return;
           live.step = "grow";
           emit(key, { type: "step", title, step: "grow" });
           return;
         }
+        // balshrink: someone killed him 10s before we got there; baldormantsig: he's dormant on arrival
+        if ((scenario === "balshrink" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
+          fakeModule.balRead = true;
+          emit(key, scenario === "balshrink" ? { type: "signal", title, bal: "dead", size: 16, killAt: now - 10000 }
+            : { type: "signal", title, bal: "dormant", killBy: now - 25000 });
+        }
         if (key === "bal" && live.step === "grow") {
+          const size = Math.min(26, Math.floor((now - live.workAt - 5000) / 1000) + 1);
+          if (size !== live.size) {
+            live.size = size;
+            emit(key, { type: "signal", title, bal: "grow", size, startAt: live.workAt + 5000, fullAt: live.workAt + 5000 + 25000 });
+          }
           if (now - live.workAt < 31000) return;
           live.step = "fight";
           live.fought = true;
@@ -142,7 +153,7 @@ function run(scenario) {
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (scenario === "baldormant" || scenario === "balgrow") pos = { x: 690, y: 45, z: 670 };
+  if (["baldormant", "balgrow", "balshrink", "baldormantsig"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();

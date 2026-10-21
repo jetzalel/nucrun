@@ -50,23 +50,28 @@ global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { m
   clickSlot: (slot) => { const n = Math.floor((slot - 14) / 9) * 3 + (slot - 14) % 9 + 1; loadouts.push(n); if (process.env.LOADOUT === "silent" || (process.env.LOADOUT === "lag" && ++menuClicks === 1)) return; setTimeout0(() => emit("chatReceive", `§aEquipped Loadout ${n}!`)); } };
 let mods = [];
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
-load("main.js", {});
+const cache = {};
+load("main.js", cache);
+cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
 starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
   const t = (now - 1e6) / 1000;
-  // GROW=1: he respawns on his spawn block one size a second (1 -> 576 over 24s) and only roams once grown
-  if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(24, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
+  // GROW=1: he respawns on his spawn block one size a second (1 -> 576 over 24s) and only roams once grown;
+  // GROW=26: grows to his usual full 676; SHRINK=1: someone else kills him as we arrive (676 down one size a second)
+  if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(process.env.GROW === "1" ? 24 : +process.env.GROW, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
+  else if (process.env.SHRINK) { const size = Math.max(1, 26 - Math.floor(t)); bal.health = size <= 1 ? 0.1 : size * size; }
   else {
     if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
     if (t > 6) { bal.x = 705; }
   }
-  if (shots >= 20 && bal.health === 576) bal.health = 529;
+  // 20 shots kill him: his hp drops a whole size step
+  if (shots >= 20 && !bal.killed) { bal.killed = true; const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); }
   later.splice(0).forEach((f) => f());
   emit("tick");
   if (useDown) { shots++; heldTicks++; }
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

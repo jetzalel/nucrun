@@ -1,11 +1,12 @@
 // bal respawn timer, ported from Mado's Nucleus Utilities (BalTimer + ChatLines) plus our own signals.
-// states: unknown (fresh lobby, nothing seen) -> dead (a kill was seen, respawn shake 60s later) -> up (shake seen or
-// our bal run saw him fighting). bal has no sign at a distance (boss bar names and particles never reach scripts, and
+// states: unknown (fresh lobby, nothing seen) -> dead (a kill was seen, respawn ~60s later) -> up (shake seen, or
+// our bal run saw him growing or fighting). bal has no sign at a distance (boss bar names and particles never reach scripts, and
 // the sidebar has no bal line), so a fresh lobby stays unknown until the first kill we see
 
+// kill to the start of his growth; replaced by what the bal run measures
 const RESPAWN_MS = 60000;
-// after the shake he grows for a while before the bal run will fight him; replaced by what runs measure
-const GROW_MS_GUESS = 20000;
+// 25 size steps at about 1s each; replaced by what runs measure
+const GROW_MS_GUESS = 25000;
 // the same kill can print its line more than once
 const DEBOUNCE_MS = 5000;
 const KILL_LINE = /looks weak and tired|retreats into the lava/i;
@@ -31,16 +32,24 @@ module.exports = function createBalTimer(log, opts = {}) {
   let upAt = 0;
   let shakeAt = 0;
   let growMs = opts.growMs || GROW_MS_GUESS;
+  let respawnMs = RESPAWN_MS;
+  // when he's grown, while up; 0 when he's already out (or nothing said)
+  let fullAt = 0;
+  // the kill time is a real reading, not the latest-possible bound from finding him dormant
+  let killExact = false;
 
-  function kill(how, at = Date.now()) {
-    if (state === "dead" && at - killAt < DEBOUNCE_MS) return;
+  function kill(how, at = Date.now(), exact = true) {
+    if (state === "dead" && Math.abs(at - killAt) < DEBOUNCE_MS) return;
     state = "dead";
     killAt = at;
+    killExact = exact;
     shakeAt = 0;
-    log("BAL", `kill (${how}), respawn shake due in ${((killAt + RESPAWN_MS - Date.now()) / 1000).toFixed(0)}s`);
+    fullAt = 0;
+    log("BAL", `kill (${how}), respawn due in ${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s`);
   }
 
-  function up(how) {
+  function up(how, full = 0) {
+    if (full) fullAt = full;
     if (state === "up") return;
     state = "up";
     upAt = Date.now();
@@ -56,7 +65,7 @@ module.exports = function createBalTimer(log, opts = {}) {
         shakeAt = Date.now();
         // the shake is the respawn: measure how long after the kill it came, for the log
         if (state === "dead") log("BAL", `respawn shake ${((shakeAt - killAt) / 1000).toFixed(1)}s after the kill`);
-        return up("ground shake");
+        return up("ground shake", shakeAt + growMs);
       }
       if (TOPAZ_LINE.test(line) && !PLACED_LINE.test(line) && state !== "dead") kill(`topaz line "${line.trim()}"`);
     },
@@ -65,10 +74,33 @@ module.exports = function createBalTimer(log, opts = {}) {
     // means someone else killed him before we shot
     onBalStep(step, prev) {
       if (step === "fight") up("bal run is fighting");
-      else if (step === "grow") up("bal run sees him growing");
       // the run lets go of right click (disengage) as soon as he dies, before any loadout swap or the claim
       else if (step === "disengage") kill("our bal run saw him die");
-      else if (step === "wait" && (prev === "fight" || prev === "grow")) kill("he died before we shot");
+      else if (step === "wait" && prev === "fight") kill("he died before we shot");
+    },
+
+    // the bal run's reading of his hp on the spawn block (bal_starter readPhase)
+    onBalSignal(sig) {
+      if (sig.bal === "grow") {
+        // his growth started at startAt: with a kill we really saw, that's the respawn delay
+        if (state === "dead" && killExact) {
+          const ms = sig.startAt - killAt;
+          if (ms >= 40000 && ms <= 100000) {
+            respawnMs = respawnMs * 0.7 + ms * 0.3;
+            log("BAL", `growing ${(ms / 1000).toFixed(1)}s after the kill, respawn delay now ~${(respawnMs / 1000).toFixed(1)}s`);
+          }
+        }
+        if (!fullAt && sig.fullAt - sig.startAt >= 3000) growMs = growMs * 0.7 + (sig.fullAt - sig.startAt) * 0.3;
+        return up(`growing, full in ${Math.max(0, (sig.fullAt - Date.now()) / 1000).toFixed(0)}s`, sig.fullAt);
+      }
+      if (sig.bal === "dead") return kill("seen shrinking", sig.killAt);
+      // dormant when we got there: he died between a respawn ago and killBy. a kill we already know of that fits beats
+      // the guess; otherwise the middle of that window (the latest would leave a bal about to grow)
+      if (sig.bal === "dormant") {
+        const earliest = Date.now() - respawnMs;
+        if (state === "dead" && killAt <= sig.killBy + DEBOUNCE_MS && killAt > earliest) return;
+        kill("dormant on arrival, middle of when he can have died", (earliest + sig.killBy) / 2, false);
+      }
     },
 
     // the bal run waited this long from the shake to a fight: that's the growth time
@@ -81,29 +113,30 @@ module.exports = function createBalTimer(log, opts = {}) {
     // the bal run found him dormant on his spawn block since `at`: he died at most 60s before that, so a kill at `at`
     // is the latest his respawn can be. a kill we already know about is better than that guess
     dormantSince(at) {
-      if (state === "dead" && killAt > at - RESPAWN_MS) return;
-      kill("dormant at his spawn, assuming the latest respawn", at);
+      if (state === "dead" && killAt > at - respawnMs) return;
+      kill("dormant at his spawn, assuming the latest respawn", at, false);
     },
 
     shakeAt: () => shakeAt,
     state: () => state,
 
     // up, or his respawn shake is at most leadMs away (README: bal jumps the queue within 5s of spawning)
-    due: (leadMs) => state === "up" || (state === "dead" && Date.now() >= killAt + RESPAWN_MS - leadMs),
+    due: (leadMs) => state === "up" || (state === "dead" && Date.now() >= killAt + respawnMs - leadMs),
 
-    // when the bal run could start fighting: now for up/unknown, else kill + 60s + growth
+    // when the bal run could start fighting: when he's grown while up, now when unknown, else kill + respawn + growth
     fightableAt() {
+      if (state === "up") return Math.max(Date.now(), fullAt);
       if (state !== "dead") return Date.now();
-      return killAt + RESPAWN_MS + growMs;
+      return killAt + respawnMs + growMs;
     },
 
     upForS: () => (state === "up" ? (Date.now() - upAt) / 1000 : 0),
-    respawnLeftS: () => (state === "dead" ? (killAt + RESPAWN_MS - Date.now()) / 1000 : 0),
+    respawnLeftS: () => (state === "dead" ? (killAt + respawnMs - Date.now()) / 1000 : 0),
 
     describe() {
       if (state === "unknown") return "Bal ???";
-      if (state === "up") return `Bal up ${((Date.now() - upAt) / 1000).toFixed(0)}s`;
-      const left = killAt + RESPAWN_MS - Date.now();
+      if (state === "up") return fullAt > Date.now() ? `Bal grown in ${Math.ceil((fullAt - Date.now()) / 1000)}s` : `Bal up ${((Date.now() - upAt) / 1000).toFixed(0)}s`;
+      const left = killAt + respawnMs - Date.now();
       return left > 0 ? `Bal ${Math.ceil(left / 1000)}s` : `Bal due (+${Math.floor(-left / 1000)}s)`;
     },
 
@@ -112,6 +145,8 @@ module.exports = function createBalTimer(log, opts = {}) {
       killAt = 0;
       upAt = 0;
       shakeAt = 0;
+      fullAt = 0;
+      killExact = false;
     },
   };
 };

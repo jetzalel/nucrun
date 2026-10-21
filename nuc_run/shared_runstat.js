@@ -59,6 +59,11 @@ module.exports = function createRunStats(opts) {
       if (live) live.note = text;
     },
 
+    // readings for the governor that aren't steps (bal's phase from his hp); no listener standalone
+    signal(data) {
+      if (live) emit({ type: "signal", title: opts.title, ...data });
+    },
+
     recoveries: () => (live ? live.recoveries.length : 0),
     max: MAX_RECOVERIES,
 

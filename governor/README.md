@@ -49,10 +49,20 @@ From Mado's Nucleus Utilities (`BalTimer`, `ChatLines`): 60 s from `looks weak a
 (player chat ignored, repeats within 5 s ignored), and a `topaz crystal` line that isn't `you placed` as a fallback.
 Ours on top: our Bal run reaching its claim step is a kill, a fight that goes back to waiting means someone else killed
 him, `The ground starts to shake` means he's up. A fresh lobby shows `Bal ???` until the first kill we see (nothing
-shows Bal from afar: scripts get no boss bar names or particles, and the sidebar has no Bal line). If the Bal run
-waits 15 s at a dormant Bal with other crystals left (the wait step only: once he grows the run is in `grow`, which
-the governor never leaves), the governor assumes the latest respawn (60 s from when it
-started waiting), goes to do the others and comes back.
+shows Bal from afar: scripts get no boss bar names or particles, and the sidebar has no Bal line).
+
+At his ledge the Bal run reads his hp (size², one size step about every second) and signals the governor:
+- **growing**: he's up, grown at `fullAt` (size left × step time). The governor stays; the run fights the moment he
+  reaches full size.
+- **shrinking**: someone killed him, `killAt` = now − sizes already lost × step time.
+- **dormant on arrival**: shrinking from full takes ~25 s, so he died between a respawn delay ago and `killBy`. A kill
+  we already know of that fits wins; otherwise the middle of that window (the latest would leave a Bal about to grow).
+
+Every reading replans with his new fightable time and compares staying (Bal first from his ledge) with leaving the
+way the next plan would (warp, other crystals, back for him). Bal is pushed back only when leaving is quicker and that
+plan doesn't start with him anyway. With no reading at all for 15 s (his cube never loaded) it falls back to
+assuming he died as we got there. Growth seen after a real kill teaches the respawn delay (kill to growth start,
+60 s guess; one lobby measured 77 s) and his growth time (25 s guess).
 
 ## Timings it learns
 

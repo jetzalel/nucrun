@@ -513,9 +513,11 @@ module.exports = function createDepositEditor(store) {
     onClose: commitFocus,
   });
 
-  return () => {
+  const open = () => {
     focus = null;
     scrollY = 0;
     panel.open();
   };
+  open.isOpen = () => panel.isOpen();
+  return open;
 };

@@ -23,8 +23,9 @@ const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's positio
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
 const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
-// native buttons are final: never give this one visibleWhen (with it, every section's settings showed at once)
-const storageEdit = ButtonSetting("Edit Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
+// one chip instead of a ButtonSetting: native buttons ignore visibleWhen and showed in every section, a toggle looked off.
+// any click on it opens the menu, so it never gets stuck on
+const storageEdit = MultiBoolSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", ["Edit"]);
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -177,6 +178,7 @@ const section = DropdownSetting("Section", "Which part of Nuc Run's settings to 
 const shownIn = (name) => () => section.value === name;
 showPanel.visibleWhen(shownIn(GENERAL));
 betweenEvery.visibleWhen(shownIn(GENERAL));
+storageEdit.visibleWhen(shownIn(GENERAL));
 autoSell.visibleWhen(shownIn(GENERAL));
 storeItems.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
@@ -237,16 +239,25 @@ const openDepositEditor = createDepositEditor({
     return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stored after every ${betweenEvery.value === 1 ? "run" : `${betweenEvery.value} runs`}`, warn: false };
   },
 });
-// opened a moment later: straight from the button's click the settings screen kept the panel from opening
+function openStorageEditor() {
+  try {
+    openDepositEditor();
+  } catch (e) {
+    script.error(`Nuc Run: the storage menu didn't open: ${e}`);
+  }
+}
+
+// opens at once; the screen it was clicked from (settings, chat box) can still close it, so it tries once more after
 function openStorageSoon() {
+  openStorageEditor();
   script.after(50, () => {
-    try {
-      openDepositEditor();
-    } catch (e) {
-      script.error(`Nuc Run: the storage menu didn't open: ${e}`);
-    }
+    if (!openDepositEditor.isOpen()) openStorageEditor();
   });
 }
+storageEdit.onChange(() => {
+  storageEdit.set([]);
+  openStorageSoon();
+});
 on("chatSend", (text, event) => {
   if (!/^\/?nucstorage\s*$/i.test(String(text || "").trim())) return;
   event.cancel();

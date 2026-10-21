@@ -86,6 +86,9 @@ const HUNT_WARP_MIN = 10;
 const HUNT_WARP_DY = 3;
 // a dropped spot that a later reading still points at gets this many more goes per search
 const REVIVE_MAX = 2;
+// goes spent this far from where the reading now comes from don't count: three nav fails 75 out used them up, then
+// readings from right beside the chest matched nothing and the hunt wandered (10-21 19:26)
+const REVIVE_FRESH_DIST = 10;
 // a spot missing from the list still gets found: with this many readings from spread-out spots, solve for the block directly
 const FREE_SOLVE_MIN_READS = 3;
 const FREE_SOLVE_SPREAD = 3;
@@ -587,7 +590,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   function resetHunt(why) {
     // exclusions and readings only hold for one search: the next treasure can respawn on a spot just dug
-    run.h = { phase: "settle", candidates: [], excluded: new Set(), revived: {}, history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
+    run.h = { phase: "settle", candidates: [], excluded: new Set(), revived: {}, revivedFrom: {}, history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
     if (why) tracer.log("HUNT", `new search (${why})`);
   }
 
@@ -1060,6 +1063,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         releaseControls();
         etherwarp.stop();
         tracer.log("WARN", `${h.kind} move to ${fmtB(s)} for ${fmtB(h.goal)} ${failed} at ${fmt(p)}`);
+        // a long walk nav never set off on (75 out, three tries, 10-21 19:26): the planner's warps get there instead
+        const k = solver.key(h.goal);
+        if (failed === "nav idle" && h.how === "walk" && flatDist(p, h.goalFrom) < 1 && h.walkless !== k) {
+          h.walkless = k;
+          tracer.log("HUNT", `walk to ${fmtB(h.goal)} never moved, warping instead`);
+          return moveTo(h, h.goal, h.kind, h.kind === "treasure" ? TREASURE_REACH : h.kind === "probe" ? PROBE_REACH : 2, h.minFlat);
+        }
         return dropGoal(h);
       }
       if (!arrived) return;
@@ -1375,7 +1385,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const p = player.pos();
     const far = flatDist(p, { x: b.x + 0.5, z: b.z + 0.5 }) > HUNT_WARP_MIN || Math.abs(p.y - (b.y + 1)) >= HUNT_WARP_DY;
     const preferWarp = kind === "treasure" && far && !!options.etherwarpHunt && options.etherwarpHunt();
-    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb", preferWarp, minFlat, h.minFlat ? h.sideTried : null);
+    const plan = planReach(b, radius, kind === "treasure", (h.noWalk && kind !== "climb") || h.walkless === solver.key(b), preferWarp, minFlat, h.minFlat ? h.sideTried : null);
     if (!plan) {
       tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
       return dropGoal(h);
@@ -1396,15 +1406,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // readings still pointing at a spot this search dropped (missed clicks, idle nav): reposition from there wandered
   // off at random until the run gave up, so the spot gets another go with fresh chest counters
+  function revivesLeft(h, k, feet) {
+    const from = h.revivedFrom[k];
+    if (from && Math.hypot(feet.x - from.x, feet.z - from.z) > REVIVE_FRESH_DIST) h.revived[k] = 0;
+    return (h.revived[k] || 0) < REVIVE_MAX;
+  }
+
   function reviveDropped(h, feet, d) {
     for (const tol of [0, 1]) {
       const back = solver.matching(run.center, feet, d, new Set(), tol)
-        .filter((b) => h.excluded.has(solver.key(b)) && (h.revived[solver.key(b)] || 0) < REVIVE_MAX);
+        .filter((b) => h.excluded.has(solver.key(b)) && revivesLeft(h, solver.key(b), feet));
       if (!back.length) continue;
       for (const b of back) {
         const k = solver.key(b);
         h.excluded.delete(k);
         h.revived[k] = (h.revived[k] || 0) + 1;
+        h.revivedFrom[k] = feet;
       }
       Object.assign(h, { reach: undefined, clicks: 0, totalClicks: 0, stepIns: 0, reapproaches: 0, vanishes: 0, digTries: 0, chestSeenAt: 0, sideSteps: 0 });
       tracer.log("WARN", `reading ${d}m still points at dropped spot(s) ${back.map(fmtB).join(" ")}, trying again (#${h.revived[solver.key(back[0])]})`);

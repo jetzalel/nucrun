@@ -58,6 +58,9 @@ function parked(m) {
   return String(m).replace(/§cstopped: toggled off/g, `§eset aside by Nuc Run: ${parking}`).replace(/(stopped: )?toggled off/g, `set aside by Nuc Run: ${parking}`);
 }
 
+// a fresh start, not a resume, is when modules forget what they learned for the macro run (divan's empty storages)
+let macroStartedAt = 0;
+
 // each module gets its own store keys (they all used "origin", "structureOffset", ... in their own scripts)
 function storeFor(ns) {
   const k = (key) => `${ns}.${key}`;
@@ -80,6 +83,7 @@ function storeFor(ns) {
     clearTimer: (id) => script.clearTimer(id),
     grabMenu: () => grabMenu.value,
     detailedTrace: () => detailedTrace.value,
+    macroStartedAt: () => macroStartedAt,
   };
 }
 
@@ -300,6 +304,7 @@ mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
   deposit.forget();
   mac.setState("NUC_RUN");
+  macroStartedAt = Date.now();
   governor.start();
 });
 mac.onDisable(() => {

@@ -3,6 +3,7 @@
 // lobby 1: no saved offset -> run started far away travels to the scanner's structure, npc loads, offset learned.
 // lobby 2: same store, structure moved -> anchor placed from the scanner alone before any npc loads.
 // DIVAN_STORAGE=empty|tools: Tools From Storage on with /ec 6 holding nothing, or all four tools
+// BUNDLE=1: run as in nuc run (script.macroStartedAt); RESTART=1 also restarts the macro before lobby 2
 // HUNT=idle (divan): keep hunting after the locate with a floor at treasure level and detector readings; nav goes
 // idle on the first walk to the treasure, so the spot gets dropped and later readings point back at it
 const fs = require("fs");
@@ -80,6 +81,8 @@ global.script = {
   log: (m) => logs.push(m), info: (m) => logs.push(m), warn: (m) => logs.push(m), error: (m) => logs.push(m), chat: (m) => logs.push(`CHAT> ${m.replace(/§./g, "")}`),
   get: (k) => store[k] ?? null, set: (k, v) => { store[k] = v; }, remove: (k) => { delete store[k]; }, has: (k) => k in store,
 };
+let macroStartedAt = 1;
+if (process.env.BUNDLE) global.script.macroStartedAt = () => macroStartedAt;
 global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
@@ -238,5 +241,6 @@ if (process.env.STALE) {
   console.log(logs.filter((l) => /restored|ANCHOR|another lobby|placed from|SETUP|mines detected|mines found/.test(l)).map((l) => l.slice(0, 230)).join("\n"));
   runMod.toggle(false);
 } else {
+  if (process.env.RESTART) macroStartedAt++;
   runLobby("lobby 2 (offset saved, structure elsewhere)", -350, 420);
 }

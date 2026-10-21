@@ -38,7 +38,7 @@ function inInventory(match) {
 }
 
 // opts: { log, storages: ["ec 5", ...], items: [{ label, match: { name, id } }] }
-// the result's `empty` is true only when every storage was read and none held a wanted item
+// the result's `emptied` lists the storages read that hold none of the items (wanted or not) once they're left
 // an item already in the inventory is never taken again, so one of each at most
 function createStorageGrab(opts) {
   let g = null;
@@ -76,12 +76,21 @@ function createStorageGrab(opts) {
     return -1;
   }
 
+  // checked as a storage is left, so one just cleared out counts too
+  function noteEmpty() {
+    if (!g.read || !isTargetOpen()) return;
+    const menu = inventory.openItems().filter((item) => item.slot < g.size);
+    if (!menu.some((m) => opts.items.some((it) => matches(it.match, m)))) g.emptied.push(current());
+  }
+
   function next(why) {
     if (why) opts.log("STORAGE", `/${current()}: ${why}`);
+    noteEmpty();
     closeGui();
     g.index++;
     g.opens = 0;
     g.size = -1;
+    g.read = false;
     g.clicks = {};
     if (g.index >= opts.storages.length || wanted().length === 0) return end(null);
     goTo("open", 500, 800);
@@ -100,11 +109,14 @@ function createStorageGrab(opts) {
   }
 
   function end(why) {
-    if (g.index < opts.storages.length) flush();
+    if (g.index < opts.storages.length) {
+      flush();
+      noteEmpty();
+    }
     closeGui();
     const missing = wanted().map((it) => it.label);
     const unread = g.unread ? `${g.unread} storage(s) couldn't be read` : "not in any storage";
-    g.result = { missing, taken: g.taken.slice(), why: why || (missing.length ? unread : ""), empty: !why && !g.unread && !g.taken.length && missing.length > 0 };
+    g.result = { missing, taken: g.taken.slice(), why: why || (missing.length ? unread : ""), emptied: g.emptied.slice() };
     opts.log("STORAGE", `done: took ${g.taken.length ? g.taken.join(", ") : "nothing"}`
       + (missing.length ? `, missing ${missing.join(", ")} (${g.result.why})` : ""));
   }
@@ -137,6 +149,7 @@ function createStorageGrab(opts) {
           g.unread++;
           return next(`couldn't tell the size of "${inventory.name()}"`);
         }
+        g.read = true;
         opts.log("STORAGE", `opened "${inventory.name()}" (size ${g.size}), looking for ${wanted().map((it) => it.label).join(", ")}`);
         goTo("take", 0, 0);
         return;
@@ -172,12 +185,12 @@ function createStorageGrab(opts) {
 
   return {
     begin() {
-      g = { index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, clicks: {}, pending: [], taken: [], unread: 0, result: null, startedAt: Date.now() };
+      g = { index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, read: false, clicks: {}, pending: [], taken: [], emptied: [], unread: 0, result: null, startedAt: Date.now() };
       // index starts at -1 so next() lands on the first storage, or ends right away when nothing is wanted
       next(null);
     },
 
-    // null while it works, then { missing: [labels], taken: [labels], why, empty }
+    // null while it works, then { missing: [labels], taken: [labels], why, emptied: ["ec 5", ...] }
     tick() {
       if (!g) return null;
       if (!g.result && Date.now() - g.startedAt > GRAB_TIMEOUT_MS) end("timed out");

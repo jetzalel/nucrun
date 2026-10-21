@@ -196,9 +196,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   const loadout = createLoadoutSwap({ log: tracer.log, say: (m) => script.chat(`§aMines Run: ${m}`) });
   let run = null;
-  // the Tool Storages text whose storages held none of the tools; later runs hunt without opening them until it changes
-  // (kept only while the script is loaded, like the stash script's full storages)
-  let emptyStorages = null;
+  // storages found with no tools in them aren't opened again until nuc run is started anew (a resume keeps them);
+  // standalone there's no macro, so they're kept while the script is loaded
+  const emptyStorages = new Set();
+  let emptySince = null;
 
   function say(msg) {
     script.chat(`§aMines Run: §f${msg}`);
@@ -611,9 +612,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     // tools from storage instead of the hunt: whatever no storage has is still hunted for afterwards
     fetch() {
       if (!run.fetch) {
-        const storages = parseStorages(options.storages(), (m) => say(`§e${m}`));
-        if (!storages.length) {
+        const listed = parseStorages(options.storages(), (m) => say(`§e${m}`));
+        if (!listed.length) {
           say("§eTools From Storage is on but no Tool Storages are set, hunting instead");
+          return setOff();
+        }
+        const storages = listed.filter((st) => !emptyStorages.has(st));
+        if (storages.length < listed.length) tracer.log("STORAGE", `skipping ${listed.filter((st) => emptyStorages.has(st)).map((st) => `/${st}`).join(", ")}: empty earlier this macro run`);
+        if (!storages.length) {
+          tracer.log("STORAGE", "skipped: every tool storage was empty earlier this macro run");
           return setOff();
         }
         releaseControls();
@@ -624,10 +631,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!res) return;
       run.fetch.stop();
       run.fetch = null;
-      if (res.empty) {
-        emptyStorages = options.storages();
-        say("§eno Scavenged tools in your storages, metal-detecting them; storages won't be checked again until Tool Storages changes or the script reloads");
-      } else if (res.missing.length) say(`§e${res.missing.join(", ")} not taken (${res.why}), hunting for ${res.missing.length === 1 ? "it" : "them"}`);
+      res.emptied.forEach((st) => emptyStorages.add(st));
+      if (res.emptied.length) say(`§e${res.emptied.map((st) => `/${st}`).join(", ")} ${res.emptied.length === 1 ? "has" : "have"} no Scavenged tools left, not opening ${res.emptied.length === 1 ? "it" : "them"} again until ${script.macroStartedAt ? "Nuc Run is restarted" : "the script reloads"}`);
+      if (res.missing.length) say(`§e${res.missing.join(", ")} not taken (${res.why}), hunting for ${res.missing.length === 1 ? "it" : "them"}`);
       setOff();
     },
 
@@ -1510,11 +1516,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
       stats.begin();
-      const fetchOn = options && options.fromStorage() && items.length < TYPES.length;
-      if (fetchOn && emptyStorages === options.storages()) {
-        tracer.log("STORAGE", "skipped: the tool storages were empty last time");
-        setOff();
-      } else if (fetchOn) enter("fetch");
+      const since = script.macroStartedAt ? script.macroStartedAt() : null;
+      if (since !== emptySince) {
+        emptyStorages.clear();
+        emptySince = since;
+      }
+      if (options && options.fromStorage() && items.length < TYPES.length) enter("fetch");
       else setOff();
     },
 

@@ -54,7 +54,7 @@ The standalone module folders keep working on their own.
 - `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
   Precursor, Goblin, Divan; see below). It `require`s `./travel`.
 - `solver.js` (Divan only): treasure spots and metal detector maths.
-- `storage.js`: **shared**, takes items out of `/ec` pages and `/bp` slots (`createStorageGrab`, `parseStorages`).
+- `storage.js`: **shared**, takes items out of `/ec` pages and `/bp` slots (`createStorageGrab`, `parseStorages`), and reports which ones it left with none of the items (`emptied`).
   Only Divan has it so far (its Tools From Storage step); the jungle key and precursor apparatus will reuse it with
   an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
 - `runstat.js`: **shared run stats, identical in every module** (see below).

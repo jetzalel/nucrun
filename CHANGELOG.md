@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21: Divan remembers each empty tool storage until Nuc Run restarts (user)
+
+### Changed
+- Tools From Storage used to skip storages only when the whole Tool Storages list came up empty, and kept that
+  until the script reloaded. Now each storage that has no Scavenged tool left when it's closed (none there, or the
+  last one just taken) is skipped for the rest of the macro run. Starting Nuc Run again checks them all again; a
+  resume after a pause or failsafe doesn't. Standalone Mines of Divan keeps them until the script reloads.
+
 ## 2026-10-21: Store items between runs, one timer with auto sell (user)
 
 ### Added

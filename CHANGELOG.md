@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21: Per-tick trace off by default in the bundle (user)
+
+### Changed
+- New **Detailed Trace** setting on the Nuc Run page (off by default). With it off, the tracers skip their per-tick
+  `T`, `BLOCKS` and `ENTITIES` lines and Jungle's `SEND`/`RECV` packet lines: those were most of `latest.log` (9.7 MB
+  in 6 h) and garbage the game had to collect. Run events (`TRAVEL`, `WARN`, `CHAT`, `SETBACK`, `DETECTOR`,
+  `SUMMARY`, ...) are always logged. Standalone module folders keep the full trace.
+
 ## 2026-10-21: Precursor hands the apparatus over with a left click (user)
 
 ### Changed

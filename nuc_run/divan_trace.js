@@ -9,6 +9,8 @@ const FULL_LINE_EVERY = 10;
 
 const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
 const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
+const detailed = () => !script.detailedTrace || script.detailedTrace();
 
 module.exports = function createTracer() {
   let label = null;
@@ -67,7 +69,7 @@ module.exports = function createTracer() {
     onTick() {
       tickNo++;
       if (!label) return;
-      traceTick();
+      if (detailed()) traceTick();
       if (reading && reading !== lastReadingLogged) {
         lastReadingLogged = reading;
         const p = player.pos();

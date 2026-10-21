@@ -48,6 +48,8 @@ The standalone module folders keep working on their own.
   every client tick; `enter(step)` switches; `finish(ok, reason)` ends the run and releases every key.
 - `trace.js`: per-tick trace and event log written to `latest.log` with the module's tag. Logs are how every
   module was tuned: run it in game, grep the tag, read what happened tick by tick.
+  In the bundle the per-tick lines only run with the Nuc Run page's **Detailed Trace** setting on (`script.detailedTrace()`
+  from the store shim); turn it on before recording a run to tune from.
 - `travel.js`: **shared travel, identical in every module** (see below).
 - `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
   Precursor, Goblin, Divan; see below). It `require`s `./travel`.

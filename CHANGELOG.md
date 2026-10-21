@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-21: Store Items skips full storages instead of clicking into them every run (user)
+
+### Fixed
+- 19:15-19:48 logs: every pass reopened full `/ec 2` and `/ec 3` and spent ~2s each shift-clicking stacks that
+  never went in, then had to get through those before reaching `/ec 4`, the first one with room. The pages read as
+  having free slots (free-looking slots that take nothing), so they were never remembered as full.
+  Now the first stack sent at an "empty" slot that stays put marks the storage full: the rest of its items only try
+  part stacks, and it's skipped for the rest of the macro run, like the Divan tool grabber's empty storages.
+- A lone Helix Fossil (or any item that doesn't stack) in a full storage counted as a part stack to top up, so it was
+  clicked twice and waited out. Only items seen stacked (count over 1) can be topped up now.
+- Storage size comes from the title first: openItems skips empty slots, so an `/ec` page filled to slot 44 read as
+  size 45 (19:48) and every shift-click went 9 slots off.
+- The open log line lists the free slots (`free 45-53`), to see where the slots that take nothing are.
+- Dry tests `fakefree` and `lonefossil`.
+
+### Not yet tested in game
+- Which slots on the full `/ec 2` and `/ec 3` pages read as free (check the `opened ... free` line).
+
 ## 2026-10-21: Divan side step actually walks off the chest (user)
 
 ### Fixed

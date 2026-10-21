@@ -59,7 +59,7 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
    instead of letting the planner recalculate a last hop around hard stone.
 2. **approach**: walks the last bit if the planner landed more than 2.8 blocks out, and waits for his entity
    (entities only load nearby).
-3. **give**: face him and right click, or `entity.interact` if the crosshair misses. Confirmed by
+3. **give**: face him and left click (user); a crosshair that misses him re-aims (counts as a try). Confirmed by
    `[NPC] Professor Robot: That's not one of the compon...` (Mado's hand-in line), or by the apparatus leaving
    the inventory. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
    `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as

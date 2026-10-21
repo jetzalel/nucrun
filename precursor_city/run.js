@@ -340,7 +340,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.robot ? `never reached the robot (${d.toFixed(1)} blocks away)` : "at his logged spot but Professor Robot isn't there");
     },
 
-    // hold the apparatus if it's in the hotbar, face him, right click; entity.interact if the crosshair won't land
+    // hold the apparatus if it's in the hotbar, face him, left click (user). entity.interact is a right click, so a
+    // crosshair that won't land on him re-aims instead
     give() {
       if (run.clickedAt) {
         const taken = tracer.chatSince(run.clickedAt, APPARATUS_TAKEN);
@@ -391,11 +392,11 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       run.clickedAt = Date.now();
       run.aimedAt = 0;
       if (onIt) {
-        const ok = player.rightClick();
-        tracer.log("GIVE", `right click #${run.tries} on the robot ok=${ok} held="${player.heldItemName()}"`);
+        const ok = player.leftClick();
+        tracer.log("GIVE", `left click #${run.tries} on the robot ok=${ok} held="${player.heldItemName()}"`);
       } else {
-        const ok = entity.interact(r.id);
-        tracer.log("GIVE", `crosshair not on the robot, entity.interact #${run.tries} ok=${ok}`);
+        run.clickedAt = 0;
+        tracer.log("GIVE", `crosshair not on the robot after ${CROSSHAIR_WAIT_MS}ms, aiming again (try #${run.tries})`);
       }
     },
 

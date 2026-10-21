@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-10-21: Precursor hands the apparatus over with a left click (user)
+
+### Changed
+- The give step left clicks Professor Robot instead of right clicking. The `entity.interact` fallback is gone (it's a
+  right click): a crosshair that won't land on him re-aims and counts as a try.
+
 ## 2026-10-21: Jungle trips warp until the temple, walk inside (user)
 
 ### Changed

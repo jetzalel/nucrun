@@ -5,8 +5,7 @@
 ### Added
 - **Store Items** and **Edit Storage Items** (Nuc Run section). Junk and save items are shift-clicked into their
   ender chest pages and backpacks between runs, before the sell. Called storage, not stash: Stash is SkyBlock's own.
-- The storage menu (the Edit Storage Items toggle, which switches back off, or `/nucstorage`) is a table, not a text
-  field. **Junk Storages** and **Save Storages** are ordered lists of `/ec` pages and `/bp` slots (Ender Chest /
+- The storage menu (the **Edit Storage Items** button or `/nucstorage`) is a table, not a text field. **Junk Storages** and **Save Storages** are ordered lists of `/ec` pages and `/bp` slots (Ender Chest /
   Backpack picker plus a stepper, scroll over it to step; a new one starts one past the last). The first takes items
   until it's full, then the next. Every item is marked **Junk**, **Save** or **Ignore**: a collapsible **Nucleus
   Loot** section with every loot item no sack takes (flawless jasper and ruby left out, and Treasurite, which the
@@ -21,8 +20,9 @@
 
 ### Not yet tested in game
 - Storing itself: storage menus while the macro runs, the backpack size from its title.
-- A `ButtonSetting` on the macro page made every section's settings show at once and never opened the menu (in
-  game), so the menu opens from a toggle or `/nucstorage` instead; the toggle version opened it in game.
+- The button: the first one never opened the menu and every section's settings showed at once. It now opens the
+  menu 50 ms after the click and gets no visibleWhen (buttons are final), so it shows in every section. A toggle
+  version opened the menu in game but was slow (user).
 
 ## 2026-10-21: Auto sell every N runs instead of every run (user)
 

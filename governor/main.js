@@ -23,9 +23,8 @@ const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's positio
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
 const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
-// a toggle, not a ButtonSetting: native buttons ignore visibleWhen, and with one on the page every section's settings
-// showed at once (user, 2026-10-21)
-const storageEdit = BooleanSetting("Edit Storage Items", "Switch on to open the storage menu (it switches back off): your junk and save storages, then each item marked junk, save or ignore. Or type /nucstorage", false);
+// native buttons are final: never give this one visibleWhen (with it, every section's settings showed at once)
+const storageEdit = ButtonSetting("Edit Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -180,7 +179,6 @@ showPanel.visibleWhen(shownIn(GENERAL));
 betweenEvery.visibleWhen(shownIn(GENERAL));
 autoSell.visibleWhen(shownIn(GENERAL));
 storeItems.visibleWhen(shownIn(GENERAL));
-storageEdit.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
@@ -239,9 +237,9 @@ const openDepositEditor = createDepositEditor({
     return { text: `${marked.length} item${marked.length === 1 ? "" : "s"}, stored after every ${betweenEvery.value === 1 ? "run" : `${betweenEvery.value} runs`}`, warn: false };
   },
 });
-// opened a moment later so the settings screen (or the chat box) finishes closing first and doesn't close the panel
-function openDepositSoon() {
-  script.after(150, () => {
+// opened a moment later: straight from the button's click the settings screen kept the panel from opening
+function openStorageSoon() {
+  script.after(50, () => {
     try {
       openDepositEditor();
     } catch (e) {
@@ -249,15 +247,10 @@ function openDepositSoon() {
     }
   });
 }
-storageEdit.onChange((on) => {
-  if (!on) return;
-  storageEdit.set(false);
-  openDepositSoon();
-});
 on("chatSend", (text, event) => {
   if (!/^\/?nucstorage\s*$/i.test(String(text || "").trim())) return;
   event.cancel();
-  openDepositSoon();
+  openStorageSoon();
 });
 const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()) });
 

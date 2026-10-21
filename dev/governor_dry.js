@@ -280,7 +280,7 @@ function mount(lobbyTest) {
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
-    BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n) => setting(n, null),
+    BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n, d, click) => Object.assign(setting(n, null), { click }),
     SliderSetting: (n, d, a, b, v) => setting(n, v),
     StringSetting: (n, d, v) => setting(n, v),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
@@ -330,12 +330,11 @@ function mount(lobbyTest) {
   for (const c of chats) console.log(`CHAT ${c}`);
   const byName = (n) => allSettings.find((x) => x.name === n || x.name.startsWith(`${n} (`));
   const edit = byName("Edit Storage Items");
-  edit.value = true;
-  edit.change(true);
+  edit.click();
   let cancelled = 0;
   for (const h of hooks.chatSend || []) h("/nucstorage", { cancel: () => { cancelled++; } });
   for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
-  console.log(`storage menu opens: ${panelOpens}, toggle back off: ${edit.value === false}, commands cancelled: ${cancelled}`);
+  console.log(`storage menu opens: ${panelOpens}, button shown in every section: ${!edit.vis}, commands cancelled: ${cancelled}`);
   const section = byName("Section");
   for (const toggles of [false, true]) {
     byName("Tools From Storage").value = toggles;

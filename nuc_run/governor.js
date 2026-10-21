@@ -62,7 +62,7 @@ const fmt = (p) => `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 // env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, sell }
-// sell (optional) = { wanted() (the setting), request(), cancel(), busy() (polinex's auto sell helper running) }
+// sell (optional) = { every() (sell every n runs, 0 = never), request(), cancel(), busy() (polinex's auto sell helper running) }
 // modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
 module.exports = function createGovernor(env) {
   const log = env.log;
@@ -521,7 +521,14 @@ module.exports = function createGovernor(env) {
     g.loopAt = Date.now();
     g.fromLoot = true;
     g.task = null;
-    enter(env.sell && env.sell.wanted() ? "sell" : "plan");
+    const every = env.sell ? Math.round(env.sell.every()) : 0;
+    if (every <= 0) return enter("plan");
+    if (++g.unsold < every) {
+      log("SELL", `auto sell after ${every - g.unsold} more run${every - g.unsold === 1 ? "" : "s"}`);
+      return enter("plan");
+    }
+    g.unsold = 0;
+    enter("sell");
   }
 
   return {
@@ -534,7 +541,7 @@ module.exports = function createGovernor(env) {
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
-        deaths: {}, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
+        deaths: {}, unsold: 0, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },

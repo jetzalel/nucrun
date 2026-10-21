@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-21: Auto sell every N runs instead of every run (user)
+
+### Changed
+- **Sell After Each Run** is now **Sell Every N Runs** (slider 0-20, 0 = never). After every Nth run's loot pickup
+  the governor hands over to Polinex's Auto Sell, the runs in between go straight to the next module. The count
+  starts over when the macro starts. The old on/off value isn't carried over: set the slider again.
+
 ## 2026-10-21: Sell after each run, etherwarp to the loot, next run straight from the loot spot (user)
 
 ### Added

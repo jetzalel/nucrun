@@ -1,4 +1,5 @@
-// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp|queen>
+// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp|queen|noprice>
+// noprice: walkable but nav.distances gives nothing and no whole-way route, so every hop goes out unpriced
 // queen: all walkable, the goblin queen's den (scanner point) sits on the straight line and the whole-way route goes through it
 const fs = require("fs");
 const file = process.argv[2], mode = process.argv[3];
@@ -17,7 +18,7 @@ global.world = {
 };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => 0, resetWASD() {} };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {} };
-let navT = null, navWalkable = mode === "nowarp" || mode === "queen", navFailAt = 0;
+let navT = null, navWalkable = mode === "nowarp" || mode === "queen" || mode === "noprice", navFailAt = 0, farthestHop = 0;
 const QUEEN = { name: "Goblin Queen", x: 150, y: FLOOR, z: 0 };
 let closestToQueen = Infinity;
 if (mode === "queen") {
@@ -25,13 +26,13 @@ if (mode === "queen") {
   global.skyblock.scoreboard = () => [Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z) <= 35 ? "⏣ Goblin Queen's Den" : "⏣ Goblin Holdout"];
 }
 global.nav = {
-  walkTo(t) { navT = { ...t }; navFailAt = navWalkable ? 0 : now + 100; return true; },
+  walkTo(t) { if (!t.final) farthestHop = Math.max(farthestHop, Math.hypot(t.x - P.x, t.z - P.z)); navT = { ...t }; navFailAt = navWalkable ? 0 : now + 100; return true; },
   retarget(t) { return this.walkTo(t); },
   finished: () => !navT, failed: () => navFailAt && now >= navFailAt, awaitingPath: () => false, remainingNodes: () => 0,
   stop() { navT = null; navFailAt = 0; },
-  distances: (from, ts) => ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
+  distances: (from, ts) => mode === "noprice" ? null : ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
   // the whole-way route is a straight line of nodes (through the den, in queen mode)
-  findPathAsync: (from, to) => ({ status: () => (navWalkable ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }),
+  findPathAsync: (from, to) => ({ status: () => (navWalkable && mode !== "noprice" ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }),
 };
 let warp = null, blockedUntilX = mode === "nowarp" ? 30 : -1;
 global.etherwarp = {
@@ -68,4 +69,5 @@ for (let i = 0; i < 20 * 60 && res === "moving"; i++) {
 }
 console.log(logs.filter((l) => !/ NAV /.test(l)).map((l) => l.slice(0, 200)).join("\n"));
 console.log(`==> ${mode}: ${res} at x=${P.x.toFixed(1)} after ${((now - 1e6) / 1000).toFixed(1)}s`);
+if (mode === "noprice") console.log(`farthest hop walked: ${farthestHop.toFixed(1)}`);
 if (mode === "queen") console.log(`closest to the queen: ${closestToQueen.toFixed(1)}`);

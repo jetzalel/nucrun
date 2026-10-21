@@ -170,11 +170,17 @@ module.exports = function createTravel(opts) {
     const p = player.pos();
     const from = { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) };
     const costs = nav.distances(from, cands.map((c) => ({ x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) })), HOP_COST_CAP);
-    if (!costs) return cands;
     cands.forEach((c, i) => {
-      c.cost = costs[i];
+      c.cost = costs ? costs[i] : undefined;
       c.gain = flatNow - flatToGoal(c);
     });
+    // nav.distances sometimes gives nothing mid-walk; a blind walkTo 115 out with no path froze the game 17s (limbo)
+    if (!costs) {
+      const near = cands.filter((c) => Math.hypot(c.x - p.x, c.z - p.z) <= WHOLE_WAY_DIRECT && c.gain > 0);
+      t.etherCands = cands.filter((c) => !near.includes(c) && c.gain >= MIN_ETHER_HOP_GAIN && !zoneAt(c, t.zones || [])).sort((a, b) => b.gain - a.gain).slice(0, ETHER_HOP_TRIES);
+      log("TRAVEL", `hop prices unavailable, walking only the ${near.length} spot(s) within ${WHOLE_WAY_DIRECT}; ${t.etherCands.length} further one(s) left to the warp check`);
+      return near.sort((a, b) => b.gain - a.gain);
+    }
     const direct = cands.filter((c) => c.cost >= 0 && c.gain > 0 && c.cost <= c.gain * MAX_COST_PER_GAIN);
     // spots walking can't reach may still be a warp away, tried once no walkable hop is left
     t.etherCands = cands.filter((c) => c.cost < 0 && c.gain >= MIN_ETHER_HOP_GAIN && !zoneAt(c, t.zones || [])).sort((a, b) => b.gain - a.gain).slice(0, ETHER_HOP_TRIES);

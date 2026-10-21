@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21: travel freeze sent to limbo (user)
+
+### Fixed
+- Hop pricing (`nav.distances`) sometimes gives nothing mid-walk. All scanned spots then went out unpriced, and the
+  first was a goal ring spot 115 blocks out with no walking route: the synchronous `walkTo` froze the game ~17s and
+  Hypixel sent the player to limbo ("Out of sync"). Unpriced, only spots within 60 blocks are walked; further ones
+  go to the off-thread warp check.
+
 ## 2026-10-21: Precursor stuck on the slab, unplaced Sapphire (user)
 
 ### Fixed

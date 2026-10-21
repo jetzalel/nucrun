@@ -1,0 +1,256 @@
+// puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. storages open in
+// list order and every matching stack is shift-clicked in; an item listed twice spills into its second storage once
+// the first is full. what didn't fit stays in the inventory and is reported back
+const OPEN_TIMEOUT_MS = 6000;
+const MAX_OPEN_TRIES = 2;
+const MOVE_CONFIRM_MS = 700;
+// a stack that doesn't shrink after two shift-clicks means the storage has no room left for it
+const MAX_CLICKS_PER_SLOT = 2;
+const STASH_TIMEOUT_MS = 90000;
+// backpack menus spend their top row on navigation, so the size follows the backpack tier
+const BACKPACK_SIZES = { small: 18, medium: 27, large: 36, greater: 45, jumbo: 54 };
+const ENDER_CHEST_SIZE = 54;
+const LIMITS = { ec: 9, bp: 20 };
+
+const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").trim().toLowerCase();
+// logs and chat use the item's own name, not however it was typed in the list
+const shown = (info) => util.stripColor(String(info.name || "")).trim();
+const idOf = (text) => String(text || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+
+// nucleus loot that no sack takes (flawless jasper and ruby left out on purpose, user 2026-10-21). "Enchanted Book" is
+// every book, whatever the enchant
+const NUCLEUS_LOOT = [
+  "Flawless Amethyst Gemstone", "Flawless Jade Gemstone", "Flawless Amber Gemstone", "Flawless Sapphire Gemstone",
+  "Flawless Topaz Gemstone", "Divan's Alloy", "Divan Fragment", "Quick Claw", "Recall Potion", "Precious Pearl",
+  "Claw Fossil", "Helix Fossil", "Prehistoric Egg", "Gemstone Mixture", "Enchanted Book", "Jaderald",
+  "Dwarven O's Gemstone Grahams", "Treasurite", "Pickonimbus 2000",
+];
+
+// saved editor state { presets: { name: { on, where, n } }, custom: [{ item, where, n }] } -> rows, presets first
+function stateRows(state) {
+  const presets = (state && state.presets) || {};
+  const rows = [];
+  for (const name of NUCLEUS_LOOT) {
+    const p = presets[name];
+    if (p && p.on) rows.push({ item: name, where: p.where, n: p.n });
+  }
+  return rows.concat((state && state.custom) || []);
+}
+
+// rows -> [{ label, where, n, command }], blank or out of range rows dropped
+function cleanRows(rows) {
+  const out = [];
+  for (const r of rows || []) {
+    const label = String((r && r.item) || "").trim();
+    const where = r && r.where === "bp" ? "bp" : "ec";
+    const n = Math.round(Number(r && r.n));
+    if (!label || !(n >= 1 && n <= LIMITS[where])) continue;
+    out.push({ label, where, n, command: `${where} ${n}` });
+  }
+  return out;
+}
+
+// typed text matches the item's name, or its skyblock id ("gemstone mixture" or GEMSTONE_MIXTURE)
+function matcher(label) {
+  const name = norm(label);
+  const id = idOf(label);
+  return (item) => !!item && item.count > 0 && (norm(item.name) === name || (!!item.id && item.id.toUpperCase() === id));
+}
+
+// opts: { log, rows: () => [{ item, where, n }] }
+function createStash(opts) {
+  let s = null;
+  const current = () => s.stops[s.index];
+
+  function closeGui() {
+    if (inventory.isOpen()) inventory.close();
+  }
+
+  function wait(minMs, maxMs) {
+    s.nextAt = Date.now() + math.randomInt(minMs, maxMs);
+  }
+
+  function goTo(stage, minMs = 250, maxMs = 450) {
+    s.stage = stage;
+    s.stageAt = Date.now();
+    wait(minMs, maxMs);
+  }
+
+  // inventory slots (0-35) holding any of these items, skipping ones already found not to fit here
+  function slotsFor(items) {
+    const slots = [];
+    for (let slot = 0; slot < 36; slot++) {
+      if (s.stuck[slot]) continue;
+      const info = player.itemInfo(slot);
+      const it = items.find((x) => x.match(info));
+      if (it) slots.push({ slot, it, name: shown(info), count: info.count });
+    }
+    return slots;
+  }
+
+  function isTargetOpen() {
+    if (!inventory.isOpen()) return false;
+    const title = norm(inventory.name());
+    return current().where === "bp" ? title.includes("backpack") : title.includes("ender chest");
+  }
+
+  function containerSize() {
+    // trust the menu itself when it lists every slot, otherwise fall back to what the title says
+    const slots = inventory.openItems().map((item) => item.slot);
+    const top = slots.length > 0 ? Math.max(...slots) + 1 : 0;
+    if (top > 0 && top % 9 === 0 && slots.length === top) return top;
+    const title = norm(inventory.name());
+    if (title.includes("ender chest")) return ENDER_CHEST_SIZE;
+    for (const tier of Object.keys(BACKPACK_SIZES)) if (title.startsWith(tier + " backpack")) return BACKPACK_SIZES[tier];
+    return -1;
+  }
+
+  const menuSlot = (slot) => (slot < 9 ? s.size + 27 + slot : s.size + slot - 9);
+
+  function next(why) {
+    if (why) opts.log("STASH", `/${current().command}: ${why}`);
+    closeGui();
+    s.index++;
+    s.opens = 0;
+    s.size = -1;
+    s.clicks = {};
+    s.stuck = {};
+    while (s.index < s.stops.length && slotsFor(current().items).length === 0) s.index++;
+    if (s.index >= s.stops.length) return end(null);
+    goTo("open", 500, 800);
+  }
+
+  function end(why) {
+    closeGui();
+    const left = [];
+    for (const it of s.items) {
+      let count = 0;
+      let name = it.label;
+      for (let slot = 0; slot < 36; slot++) {
+        const info = player.itemInfo(slot);
+        if (!it.match(info)) continue;
+        count += info.count;
+        name = shown(info);
+      }
+      if (count > 0) left.push(`${name} x${count}`);
+    }
+    const stored = Object.entries(s.stored).map(([k, n]) => `${k} x${n}`);
+    s.result = { stored, left, full: s.full.slice(), unread: s.unread.slice(), why: why || "" };
+    opts.log("STASH", `done: stored ${stored.length ? stored.join(", ") : "nothing"}`
+      + (left.length ? `; left ${left.join(", ")}` : "")
+      + (s.full.length ? `; full ${s.full.join(", ")}` : "")
+      + (s.unread.length ? `; couldn't open ${s.unread.join(", ")}` : "")
+      + (why ? ` (${why})` : ""));
+  }
+
+  // a clicked stack that shrank went in; one that didn't after two clicks has no room here
+  function settle(now) {
+    for (const [slot, c] of Object.entries(s.clicks)) {
+      if (now - c.at < MOVE_CONFIRM_MS) continue;
+      const info = player.itemInfo(Number(slot));
+      const count = c.it.match(info) ? info.count : 0;
+      if (count < c.count) {
+        const key = `${c.name} -> /${current().command}`;
+        s.stored[key] = (s.stored[key] || 0) + (c.count - count);
+        if (count === 0) delete s.clicks[slot];
+        else s.clicks[slot] = { ...c, count, tries: 0 };
+      } else if (c.tries >= MAX_CLICKS_PER_SLOT) {
+        s.stuck[slot] = true;
+        delete s.clicks[slot];
+        const what = `/${current().command}`;
+        if (!s.full.includes(what)) s.full.push(what);
+        opts.log("STASH", `/${current().command} has no room for ${c.name}`);
+      }
+    }
+  }
+
+  function step() {
+    const now = Date.now();
+    switch (s.stage) {
+      case "open":
+        if (s.opens >= MAX_OPEN_TRIES) {
+          s.unread.push(`/${current().command}`);
+          return next("never opened, check that page or backpack exists");
+        }
+        closeGui();
+        player.sendCommand(current().command);
+        s.opens++;
+        goTo("waitOpen", 0, 0);
+        return;
+      case "waitOpen":
+        if (!isTargetOpen()) {
+          if (now - s.stageAt > OPEN_TIMEOUT_MS) goTo("open", 500, 900);
+          return;
+        }
+        // contents arrive a moment after the title, give them time before reading the menu
+        goTo("inspect", 400, 700);
+        return;
+      case "inspect":
+        if (!isTargetOpen()) return goTo("open", 300, 500);
+        s.size = containerSize();
+        if (s.size < 0) {
+          s.unread.push(`/${current().command}`);
+          return next(`couldn't tell the size of "${inventory.name()}"`);
+        }
+        opts.log("STASH", `opened "${inventory.name()}" (size ${s.size}) for ${current().items.map((it) => it.label).join(", ")}`);
+        goTo("move", 0, 0);
+        return;
+      case "move": {
+        if (!isTargetOpen()) return goTo("open", 300, 500);
+        settle(now);
+        const pending = Object.keys(s.clicks).map(Number);
+        const pick = slotsFor(current().items).find((x) => !pending.includes(x.slot) || now - s.clicks[x.slot].at >= MOVE_CONFIRM_MS);
+        if (!pick) {
+          if (pending.length) return;
+          return next(null);
+        }
+        const c = s.clicks[pick.slot] || { it: pick.it, name: pick.name, count: pick.count, tries: 0, at: 0 };
+        inventory.clickSlot(menuSlot(pick.slot), 0, "QUICK_MOVE");
+        s.clicks[pick.slot] = { ...c, tries: c.tries + 1, at: now };
+        wait(200, 350);
+        return;
+      }
+    }
+  }
+
+  return {
+    // false when nothing listed is in the inventory (no menu opened)
+    begin() {
+      const rows = cleanRows(opts.rows());
+      const items = [];
+      const stops = [];
+      for (const r of rows) {
+        let it = items.find((x) => norm(x.label) === norm(r.label));
+        if (!it) items.push((it = { label: r.label, match: matcher(r.label) }));
+        let stop = stops.find((x) => x.command === r.command);
+        if (!stop) stops.push((stop = { command: r.command, where: r.where, items: [] }));
+        if (!stop.items.includes(it)) stop.items.push(it);
+      }
+      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], result: null, startedAt: Date.now() };
+      if (!rows.length) {
+        end("no items set up");
+        return false;
+      }
+      // index starts at -1 so next() lands on the first storage that has something to take
+      next(null);
+      return !s.result;
+    },
+
+    // null while it works, then { stored: ["Helix Fossil -> /ec 2 x3"], left: ["Gemstone Mixture x12"], full, unread, why }
+    tick() {
+      if (!s) return null;
+      if (!s.result && Date.now() - s.startedAt > STASH_TIMEOUT_MS) end("timed out");
+      if (s.result) return s.result;
+      if (Date.now() < s.nextAt) return null;
+      step();
+      return s.result;
+    },
+
+    stop() {
+      if (s && !s.result) closeGui();
+      s = null;
+    },
+  };
+}
+
+module.exports = { createStash, cleanRows, stateRows, NUCLEUS_LOOT, LIMITS };

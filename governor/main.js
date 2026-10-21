@@ -3,6 +3,8 @@
 // grep latest.log for "[GOV]"
 const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
+const { createStash, stateRows } = require("./stash");
+const createStashEditor = require("./stash_editor");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -18,6 +20,8 @@ const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left
 // the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const sellEvery = SliderSetting("Sell Every N Runs", "Run Polinex's Auto Sell helper (set it up in Polinex's helper settings) after every Nth run's loot pickup, then start the next run. 0 = never", 0, 20, 0, 1);
+const stashEvery = SliderSetting("Stash Every N Runs", "Put the items picked in Edit Stash Items into their ender chest page or backpack after every Nth run's loot pickup (before the auto sell). 0 = never", 0, 20, 0, 1);
+const stashEdit = ButtonSetting("Edit Stash Items", "Opens the stash list: tick the nucleus loot to keep, add your own items, and pick the /ec page or /bp slot each one goes in", () => openStashEditor());
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -170,6 +174,8 @@ const section = DropdownSetting("Section", "Which part of Nuc Run's settings to 
 const shownIn = (name) => () => section.value === name;
 showPanel.visibleWhen(shownIn(GENERAL));
 sellEvery.visibleWhen(shownIn(GENERAL));
+stashEvery.visibleWhen(shownIn(GENERAL));
+stashEdit.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
@@ -183,7 +189,7 @@ const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, sellEvery, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, sellEvery, stashEvery, stashEdit, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
@@ -201,6 +207,29 @@ mac.onHelperEnd(() => {
   mac.setState("NUC_RUN");
 });
 
+const govStore = storeFor("gov");
+let stashState = null;
+function stashSaved() {
+  if (stashState) return stashState;
+  try {
+    stashState = JSON.parse(govStore.get("stash") || "{}");
+  } catch (e) {
+    stashState = {};
+  }
+  stashState = { presets: stashState.presets || {}, custom: stashState.custom || [], collapsed: stashState.collapsed || {} };
+  return stashState;
+}
+const openStashEditor = createStashEditor({
+  state: stashSaved,
+  save: () => govStore.set("stash", JSON.stringify(stashSaved())),
+  subtitle: () => {
+    const n = stateRows(stashSaved()).filter((r) => String(r.item || "").trim()).length;
+    if (!stashEvery.value) return { text: `${n} item${n === 1 ? "" : "s"} set, Stash Every N Runs is 0 so nothing is stashed yet`, warn: true };
+    return { text: `${n} item${n === 1 ? "" : "s"}, stashed after every ${stashEvery.value === 1 ? "run" : `${stashEvery.value} runs`}`, warn: false };
+  },
+});
+const stash = createStash({ log, rows: () => stateRows(stashSaved()) });
+
 governor = createGovernor({
   log,
   say: (m) => script.chat(`§6Nuc Run: §f${m}`),
@@ -210,7 +239,7 @@ governor = createGovernor({
   structures: () => Array.from(skyblock.chStructures()),
   tablist: () => Array.from(skyblock.tablist()),
   sendCommand: (c) => player.sendCommand(c),
-  store: storeFor("gov"),
+  store: govStore,
   modules,
   balTimer,
   sell: {
@@ -218,6 +247,12 @@ governor = createGovernor({
     request: () => { sellWanted = true; },
     cancel: () => { sellWanted = false; },
     busy: () => helperRunning(),
+  },
+  stash: {
+    every: () => stashEvery.value,
+    begin: () => stash.begin(),
+    tick: () => stash.tick(),
+    stop: () => stash.stop(),
   },
   onStop: () => {
     const ref = macro.get("Nuc Run");

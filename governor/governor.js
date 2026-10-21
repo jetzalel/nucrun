@@ -63,6 +63,7 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 // env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, sell }
 // sell (optional) = { every() (sell every n runs, 0 = never), request(), cancel(), busy() (polinex's auto sell helper running) }
+// stash (optional) = { every() (stash every n runs, 0 = never), begin() (false: nothing to put away), tick() (null, then a result), stop() }
 // modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
 module.exports = function createGovernor(env) {
   const log = env.log;
@@ -243,6 +244,7 @@ module.exports = function createGovernor(env) {
   function stop(ok, reason) {
     if (!g) return;
     const live = g.task && env.modules[g.task] && env.modules[g.task].enabled();
+    if (g.state === "stash") env.stash.stop();
     g.expectAbort = true;
     if (live) env.modules[g.task].stop(reason);
     const secs = ((Date.now() - g.startedAt) / 1000).toFixed(1);
@@ -397,6 +399,25 @@ module.exports = function createGovernor(env) {
       if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
     },
 
+    // listed items into their /ec pages and /bp slots between runs, before the sell so none of them get sold
+    stash() {
+      if (g.stateTicks === 1) {
+        log("STASH", "putting the stash list away");
+        if (!env.stash.begin()) {
+          log("STASH", "none of the stash list is in the inventory");
+          return afterStash();
+        }
+        return;
+      }
+      const res = env.stash.tick();
+      if (!res) return;
+      env.stash.stop();
+      log("STASH", `done after ${(elapsed() / 1000).toFixed(1)}s`);
+      if (res.full.length && res.left.length) env.say(`§e${res.full.join(", ")} full, kept ${res.left.join(", ")} in your inventory`);
+      if (res.unread.length) env.say(`§ecouldn't open ${res.unread.join(", ")} to stash`);
+      afterStash();
+    },
+
     // polinex's auto sell helper between runs: the macro sits in its HELPER state while it sells
     sell() {
       if (g.stateTicks === 1) {
@@ -521,14 +542,25 @@ module.exports = function createGovernor(env) {
     g.loopAt = Date.now();
     g.fromLoot = true;
     g.task = null;
-    const every = env.sell ? Math.round(env.sell.every()) : 0;
-    if (every <= 0) return enter("plan");
-    if (++g.unsold < every) {
-      log("SELL", `auto sell after ${every - g.unsold} more run${every - g.unsold === 1 ? "" : "s"}`);
-      return enter("plan");
+    g.sellDue = due(env.sell, "unsold", "SELL", "auto sell");
+    enter(due(env.stash, "unstashed", "STASH", "stash") ? "stash" : g.sellDue ? "sell" : "plan");
+  }
+
+  // counts loops toward a between-runs step that runs every nth run
+  function due(step, counter, tag, what) {
+    const every = step ? Math.round(step.every()) : 0;
+    if (every <= 0) return false;
+    if (++g[counter] < every) {
+      const more = every - g[counter];
+      log(tag, `${what} after ${more} more run${more === 1 ? "" : "s"}`);
+      return false;
     }
-    g.unsold = 0;
-    enter("sell");
+    g[counter] = 0;
+    return true;
+  }
+
+  function afterStash() {
+    enter(g.sellDue ? "sell" : "plan");
   }
 
   return {
@@ -541,7 +573,7 @@ module.exports = function createGovernor(env) {
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
-        deaths: {}, unsold: 0, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
+        deaths: {}, unsold: 0, unstashed: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },
@@ -557,6 +589,8 @@ module.exports = function createGovernor(env) {
         g.expectAbort = true;
         env.modules[g.task].stop(reason);
       }
+      // the stash is left for the next due run, the menu it had open is closed
+      if (g.state === "stash") env.stash.stop();
       g.paused = true;
     },
 

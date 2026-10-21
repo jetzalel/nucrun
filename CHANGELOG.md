@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-21: Stash every N runs (user)
+
+### Added
+- **Stash Every N Runs** (slider 0-20, 0 = never) and **Edit Stash Items** (Nuc Run section). After every Nth run's
+  loot pickup the governor shift-clicks listed items into their `/ec` page or `/bp` slot, then sells if a sell is due
+  too. Counted separately from the sell, from the macro start.
+- The editor is a table, not a text field: a collapsible **Nucleus Loot** section with every loot item no sack takes
+  (flawless jasper and ruby left out), each with a tick, an Ender Chest / Backpack picker and a page or slot stepper
+  (scroll over it to step); then a **Custom** section for typed item names or skyblock ids. "Enchanted Book" matches
+  every book.
+- An item listed twice goes to its second storage once the first is full. What still doesn't fit stays in the
+  inventory and the full storage is said in chat; a page or backpack that never opens is skipped.
+
+### Not yet tested in game
+- Everything: storage menus while the macro runs, the backpack size from its title, the editor panel.
+
 ## 2026-10-21: Auto sell every N runs instead of every run (user)
 
 ### Changed

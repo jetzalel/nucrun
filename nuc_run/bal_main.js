@@ -58,7 +58,7 @@ const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 // wither cloak (user's friend): its creeper veil gets around bal's hit cooldown, so with the option on it's kept up
-// from the moment he's up until the claim, and switched off at the end so it stops draining mana. the veil toggles on
+// from the ledge until he dies, and switched off at the end so blocked hits stop draining mana. the veil toggles on
 // a right click (player.useItem swaps to it, uses it and swaps back to the bow)
 const CLOAK_ITEM = /wither[ _]cloak/i;
 const VEIL_ON = /creeper veil activated/i;
@@ -67,7 +67,11 @@ const VEIL_COOLDOWN = /on cooldown/i;
 // no "activated" line this long after a use: use it again, up to CLOAK_TRIES in a row before giving up for the run
 const CLOAK_CONFIRM_MS = 1500;
 const CLOAK_TRIES = 3;
+// switching it on is free but has a 10s cooldown; a cooldown line without its seconds waits this long
+const CLOAK_COOLDOWN_MS = 10000;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
+// the first shot waits for the veil this long at most: the crystal only goes to players who hit him
+const CLOAK_FIRST_SHOT_MAX_MS = 5000;
 // loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
 // commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
 const EQUIPPED = /equipped/i;
@@ -234,7 +238,23 @@ function cloakTick() {
   if (active !== c.active) {
     c.active = active;
     c.tries = 0;
+    if (active) {
+      c.everOn = true;
+      c.onAt = on.at;
+    } else {
+      // out of mana turns it off; it can only come back once the cooldown from switching it on is over
+      c.nextUse = Math.max(c.nextUse, (c.onAt || 0) + CLOAK_COOLDOWN_MS);
+    }
     log("CLOAK", active ? `creeper veil on ("${on.text}")` : `creeper veil off ("${off.text}")`);
+  }
+  // a cooldown reply means the use did nothing: wait it out without counting it as a try
+  const cd = c.usedAt ? chatSince(c.usedAt, VEIL_COOLDOWN) : null;
+  if (cd && cd.at !== c.cdAt) {
+    c.cdAt = cd.at;
+    c.tries = Math.max(0, c.tries - 1);
+    const secs = /(\d+(?:\.\d+)?)\s*s/i.exec(cd.text);
+    c.nextUse = cd.at + (secs ? parseFloat(secs[1]) * 1000 + 250 : CLOAK_COOLDOWN_WAIT_MS);
+    log("CLOAK", `on cooldown ("${cd.text}"), next use in ${((c.nextUse - Date.now()) / 1000).toFixed(1)}s`);
   }
   if (!c.wanted || active || Date.now() < c.nextUse) return;
   if (c.tries >= CLOAK_TRIES) {
@@ -242,14 +262,36 @@ function cloakTick() {
     log("WARN", `creeper veil never came on after ${c.tries} uses of slot ${c.slot + 1}, fighting without it`);
     return;
   }
+  // the fight stops holding while cloakDue(), so this settles within USE_SETTLE_MS
   if (!useReleased()) return;
-  const cd = chatSince(c.usedAt || run.startedAt, VEIL_COOLDOWN);
   player.useItem(c.slot);
   run.holdAfter = Date.now() + USE_AFTER_CLOAK_MS;
   c.tries++;
   c.usedAt = Date.now();
-  c.nextUse = c.usedAt + CLOAK_CONFIRM_MS + (cd ? CLOAK_COOLDOWN_WAIT_MS : 0);
-  log("CLOAK", `using the cloak in slot ${c.slot + 1} (#${c.tries}${cd ? `, after a cooldown line "${cd.text}"` : ""})`);
+  c.nextUse = c.usedAt + CLOAK_CONFIRM_MS;
+  log("CLOAK", `using the cloak in slot ${c.slot + 1} (#${c.tries}, during ${run.step})`);
+}
+
+// true while the fight should keep right click up for the cloak: until the veil first comes on (capped, so a cloak
+// that never answers can't cost the crystal), and after that only for the moment of a re-use
+function cloakDue() {
+  const c = run && run.cloak;
+  if (!c || !c.wanted || c.active || c.gaveUp) return false;
+  if (!c.everOn) {
+    if (Date.now() - (run.fightAt || Date.now()) < CLOAK_FIRST_SHOT_MAX_MS) return true;
+    if (!c.firstShotLogged) {
+      c.firstShotLogged = true;
+      log("CLOAK", `no creeper veil ${CLOAK_FIRST_SHOT_MAX_MS / 1000}s into the fight, shooting without it for now`);
+    }
+  }
+  return Date.now() >= c.nextUse;
+}
+
+// from the ledge on: switching it on costs no mana, so it's up before he is and the first arrow
+function cloakWant() {
+  if (!run.cloak || run.cloak.wanted) return;
+  run.cloak.wanted = true;
+  log("CLOAK", `on the ledge: switching the creeper veil on before the fight (slot ${run.cloak.slot + 1})`);
 }
 
 // set up at the start of a run; null when the option is off or there's no cloak in the hotbar
@@ -260,7 +302,7 @@ function cloakSetup() {
     log("CLOAK", "Wither Cloak option is on but there's no Wither Cloak Sword in the hotbar, fighting without it");
     return null;
   }
-  return { slot, wanted: false, active: false, tries: 0, usedAt: 0, nextUse: 0, gaveUp: false };
+  return { slot, wanted: false, active: false, everOn: false, onAt: 0, tries: 0, usedAt: 0, cdAt: 0, nextUse: 0, gaveUp: false };
 }
 
 // switched off so it stops draining mana; a later "de-activated" line just confirms it
@@ -330,6 +372,8 @@ const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
 function toClaim() {
   rotation.generalStopRotation();
   hold(false);
+  // he's dead: no more uses, or a late retry would switch it on during the claim
+  if (run.cloak) run.cloak.wanted = false;
   enter("disengage");
 }
 
@@ -710,6 +754,7 @@ const STEPS = {
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
   wait() {
     if (!holdBow()) return;
+    cloakWant();
     const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
     if (c) aimAt(aimPoint(c));
     else if (balSpawn) aimAt(aimPoint(balSpawn));
@@ -723,10 +768,8 @@ const STEPS = {
       if (cube.health > DORMANT_HP && (roaming || steady || full)) {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
-        if (run.cloak && !run.cloak.wanted) {
-          run.cloak.wanted = true;
-          log("CLOAK", "Bal is up: keeping the creeper veil on until the claim");
-        }
+        run.fightAt = Date.now();
+        if (run.cloak && !run.cloak.active && !run.cloak.gaveUp) log("CLOAK", "Bal is up and the creeper veil isn't on yet: holding fire for it");
         return enter("fight");
       }
       if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);
@@ -752,7 +795,7 @@ const STEPS = {
   fight() {
     const aimed = fightTick();
     // fightTick may have moved on (claim, wait) or ended the run: only hold while still fighting and on target
-    hold(!!run && run.step === "fight" && aimed === true && Date.now() >= (run.holdAfter || 0));
+    hold(!!run && run.step === "fight" && aimed === true && Date.now() >= (run.holdAfter || 0) && !cloakDue());
   },
 
   // right click is up: switch the veil off and swap back before the claim (the swap rearranges the hotbar, so the

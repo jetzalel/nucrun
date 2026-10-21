@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-21: A second fairy grotto no longer reads as a lobby change
+
+### Fixed
+- `lobbyChanged()` keys structures by name one at a time, so a lobby holding two fairy grottos (the second 531 blocks
+  from the first) looked like the same structure turning up far away: the run stopped with "lobby changed" mid-run.
+  Grottos are skipped like Bal (his point drifts with him).
+
 ## 2026-10-21: Jungle walks a range around the temple, no teleports in it (user)
 
 ### Fixed

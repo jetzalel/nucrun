@@ -29,14 +29,18 @@ function chooseLeg(m, from, to) {
 }
 
 // times one order. task: { key, start, end, workS, nucAfter, fightableAtS? (bal: seconds from now he can be fought) }
-function simulate(m, order, pos, forceWarp) {
+// directFirst: the first leg never warps (a new run starting from the loot spot, where the warp lands a few blocks off)
+function simulate(m, order, pos, forceWarp, directFirst) {
   let t = 0;
   let at = pos;
   let mustWarp = forceWarp;
   const legs = [];
   for (const task of order) {
     let leg;
-    if (mustWarp && !m.nucWarpLocked) {
+    if (directFirst && !legs.length) {
+      const direct = legSeconds(m, at, task.start);
+      leg = { warp: false, seconds: direct, direct, viaNuc: chooseLeg(m, at, task.start).viaNuc };
+    } else if (mustWarp && !m.nucWarpLocked) {
       const s = m.nucWarpS + legSeconds(m, m.nucleus, task.start);
       leg = { warp: true, forced: true, seconds: s, direct: Infinity, viaNuc: s };
     } else leg = chooseLeg(m, at, task.start);
@@ -50,7 +54,7 @@ function simulate(m, order, pos, forceWarp) {
   return { totalS: t, legs };
 }
 
-// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), tasks, balFirst }
+// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst }
 // returns null when there's nothing left, else { next, leg, order, totalS, legs }
 function plan(ctx) {
   const tasks = ctx.tasks;
@@ -63,7 +67,7 @@ function plan(ctx) {
   }
   let best = null;
   for (const order of orders) {
-    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp);
+    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst);
     if (!best || sim.totalS < best.totalS - 1e-9) best = { order, ...sim };
   }
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };

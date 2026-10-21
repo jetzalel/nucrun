@@ -28,6 +28,10 @@ the first lobby re-learns them like the first run did.
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
 6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
    lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
+   The next run's first leg starts straight from the loot spot, never through `/warp nucleus` (it lands 25 blocks
+   away). With **Sell After Each Run** on (Nuc Run section), Polinex's built-in Auto Sell helper runs first: the
+   macro sits in its HELPER state until the helper finishes, then the next run starts. Set up what it sells in
+   Polinex's own Auto Sell settings. A helper that hasn't started 5 s after the request is given up on.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

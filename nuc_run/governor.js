@@ -1,7 +1,7 @@
 // the nuc run governor: decides which crystal module runs next and whether to /warp nucleus before it, schedules bal
 // around his respawn timer, then places all five at the nucleus. modules travel on their own; the governor only picks
 // the order, the warps, and handles failures. everything it touches in the game comes in through `env` (dev harness)
-const { plan, chooseLeg } = require("./planner");
+const { plan, chooseLeg, legSeconds } = require("./planner");
 
 const NUCLEUS = { x: 513.5, y: 106, z: 526.5 };
 const NUCLEUS_ARRIVAL = 6;
@@ -40,6 +40,9 @@ const WARP_UNHEARD_MS = 3000;
 const WARP_REFUSED_WAIT_MS = 2000;
 const RETRY_WARP_DIST = 60;
 const OUT_OF_HOLLOWS_MS = 3000;
+// polinex polls a helper's trigger about once a second; one that hasn't started by then isn't coming
+const SELL_START_MS = 5000;
+const LOOT_NEAR = 40;
 
 // where each crystal is: scanner name, and the quadrant to fall back on when the scanner has nothing yet
 const AREAS = {
@@ -58,7 +61,8 @@ const JUNGLE_ZONE = 40;
 const fmt = (p) => `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer }
+// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, sell }
+// sell (optional) = { wanted() (the setting), request(), cancel(), busy() (polinex's auto sell helper running) }
 // modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
 module.exports = function createGovernor(env) {
   const log = env.log;
@@ -177,9 +181,12 @@ module.exports = function createGovernor(env) {
     }
     g.loopAt = 0;
     if (g.runTasks === undefined) g.runTasks = keys.length;
-    const p = planFrom(keys, g.forceWarp || inJungleZone());
+    // still by the loot spot (auto sell can take you anywhere): the warp would land a few blocks away
+    const fromLoot = g.fromLoot && dist(env.pos(), NUCLEUS) <= LOOT_NEAR;
+    g.fromLoot = false;
+    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, false, fromLoot);
     const l = p.leg;
-    log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
+    log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}`);
     g.task = p.next.key;
     g.lastStep = null;
@@ -191,7 +198,7 @@ module.exports = function createGovernor(env) {
     enter(l.warp && !model.nucWarpLocked ? "warp" : "start");
   }
 
-  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false) {
+  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
       const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
@@ -199,11 +206,12 @@ module.exports = function createGovernor(env) {
       return t;
     });
     const bal = tasks.find((t) => t.key === "bal");
-    const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
+    const balLegMs = !bal ? 0 : (directFirst ? legSeconds(model, env.pos(), bal.start)
+      : forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000;
     const fightableInMs = env.balTimer.fightableAt() - Date.now();
     const balSoon = balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS);
-    return plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && (balFirst || balSoon) });
+    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon) });
   }
 
   // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way
@@ -389,6 +397,29 @@ module.exports = function createGovernor(env) {
       if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
     },
 
+    // polinex's auto sell helper between runs: the macro sits in its HELPER state while it sells
+    sell() {
+      if (g.stateTicks === 1) {
+        g.sellSeen = false;
+        log("SELL", "asking polinex's auto sell helper to run");
+        env.sell.request();
+        return;
+      }
+      if (env.sell.busy()) {
+        if (!g.sellSeen) log("SELL", "auto sell running");
+        g.sellSeen = true;
+        return;
+      }
+      if (g.sellSeen) {
+        log("SELL", `auto sell done after ${(elapsed() / 1000).toFixed(1)}s, starting the next run`);
+        return enter("plan");
+      }
+      if (elapsed() < SELL_START_MS) return;
+      env.sell.cancel();
+      log("WARN", `auto sell didn't start in ${SELL_START_MS / 1000}s (is it set up in polinex?), starting the next run`);
+      enter("plan");
+    },
+
     confirm() {
       const key = g.task;
       const tab = tabCached();
@@ -488,8 +519,9 @@ module.exports = function createGovernor(env) {
     g.runTasks = undefined;
     g.taskS = {};
     g.loopAt = Date.now();
+    g.fromLoot = true;
     g.task = null;
-    enter("plan");
+    enter(env.sell && env.sell.wanted() ? "sell" : "plan");
   }
 
   return {
@@ -537,7 +569,7 @@ module.exports = function createGovernor(env) {
 
     tick() {
       if (!g || g.paused) return;
-      if (!env.inHollows()) {
+      if (!env.inHollows() && !(g.state === "sell" && env.sell.busy())) {
         if (!g.outAt) g.outAt = Date.now();
         if (Date.now() - g.outAt > OUT_OF_HOLLOWS_MS) return stop(false, "left the Crystal Hollows");
         return;

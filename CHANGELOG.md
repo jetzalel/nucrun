@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-21: Sell after each run, etherwarp to the loot, next run straight from the loot spot (user)
+
+### Added
+- **Sell After Each Run** (Nuc Run section, off by default): after the loot pickup the governor raises the trigger of
+  Polinex's built-in `autoSell` helper (`mac.addHelper`), waits while the macro is in its HELPER state, then starts
+  the next run. The helper isn't treated as a failsafe pause, and leaving the hollows while it runs doesn't end the
+  run. A helper that doesn't start within 5 s is given up on.
+
+### Changed
+- The placer etherwarps onto the loot spot instead of walking (walks without an etherwarp item or when the warp
+  fails or times out).
+- The first leg of the next run always starts from the loot spot, never through `/warp nucleus` (it only moved you
+  25 blocks). Only while you're still within 40 of the nucleus: if auto sell took you elsewhere, it plans as usual.
+
+### Not yet tested in game
+- That `mac.currentState()` reads HELPER while Auto Sell runs, and that `onHelperEnd` fires for a native helper.
+- The etherwarp landing on the loot spot's floor (513, 105, 551).
+
 ## 2026-10-21: Goblin back to right clicking the king (user)
 
 ### Fixed

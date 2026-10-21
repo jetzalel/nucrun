@@ -25,8 +25,8 @@ const SPEED = 14;
 
 function run(scenario) {
   const out = [];
-  let looped = false;
-  const log = (k, m) => { if (k === "LOOP") looped = true; out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`); };
+  let looped = false, restarted = false;
+  const log = (k, m) => { if (k === "LOOP") looped = true; if (looped && k === "START") restarted = true; out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`); };
   let pos = { ...NUC };
   let tab = [];
   let tabAt = 0;
@@ -134,7 +134,11 @@ function run(scenario) {
           } else emit(key, { type: "end", title, ok: !fail, reason: fail ? "the robot never took it" : unproven ? "clicked the crystal 5x, no claim message seen (check chat)" : "crystal claimed" });
           if (unproven && scenario === "claimchat") chatQ.push("✦ CRYSTAL FOUND (2/5)", "Sapphire Crystal");
           if (unproven && scenario === "claimtab") tabAt = now + 3000;
-          if (key === "placer") tab = [];
+          if (key === "placer") {
+            tab = [];
+            // the run ends on the loot spot, 25 south of where /warp nucleus lands
+            pos = { x: 513.5, y: 106, z: 551.5 };
+          }
         }
       },
     };
@@ -150,6 +154,15 @@ function run(scenario) {
   };
   let warpUntil = 0;
   let dropped = false;
+  // sell: polinex's auto sell helper picks the request up a second later and sells for 4s; sellnone: it never starts
+  const sellScenario = scenario === "sell" || scenario === "sellnone";
+  let sellWanted = false, sellAt = 0, selling = false;
+  const sell = {
+    wanted: () => sellScenario,
+    request: () => { sellWanted = true; sellAt = now; out.push("FAKE sell requested"); },
+    cancel: () => { sellWanted = false; },
+    busy: () => selling,
+  };
   gov = createGovernor({
     log,
     say: (m) => out.push(`CHAT ${m}`),
@@ -168,6 +181,7 @@ function run(scenario) {
     store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
     modules,
     balTimer: timer,
+    sell,
     onStop: (ok) => out.push(`==> stopped ok=${ok}`),
   });
 
@@ -186,6 +200,8 @@ function run(scenario) {
   for (let i = 0; i < 20 * 900 && gov.running(); i++) {
     now += 50;
     if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
+    if (scenario === "sell" && sellWanted && now - sellAt >= 1000) { sellWanted = false; selling = true; out.push("FAKE auto sell started"); }
+    if (selling && now - sellAt >= 5000) { selling = false; out.push("FAKE auto sell ended"); }
     if (tabAt && now >= tabAt) { tab = WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
     if (scenario === "deathloop") {
       const st = gov.status();
@@ -207,7 +223,9 @@ function run(scenario) {
     }
     gov.tick();
     // the governor always loops; one placed run is the whole scenario
-    if (looped && scenario !== "loopstats") break;
+    if (looped && scenario !== "loopstats" && !sellScenario) break;
+    // sell scenarios: up to the next run's first task
+    if (sellScenario && restarted) break;
     // two full runs back to back, then the panel's numbers
     const mid = scenario === "loopstats" && !midShown && gov.status();
     if (mid && mid.crystals.filter((c) => c.state === "done").length === 2 && mid.task) {

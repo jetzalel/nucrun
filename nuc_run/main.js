@@ -17,6 +17,7 @@ function toggleNucRun() {
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 // the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
+const sellAfterRun = BooleanSetting("Sell After Each Run", "Run Polinex's Auto Sell helper (set it up in Polinex's helper settings) after each run's loot pickup, then start the next run", false);
 const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
@@ -168,6 +169,7 @@ const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
 const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
 const shownIn = (name) => () => section.value === name;
 showPanel.visibleWhen(shownIn(GENERAL));
+sellAfterRun.visibleWhen(shownIn(GENERAL));
 grabMenu.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
 // a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
@@ -181,13 +183,22 @@ const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, sellAfterRun, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
 keybind.create("Toggle Nuc Run", 0, () => {
   if (player.isGuiOpen()) return;
   toggleNucRun();
+});
+
+// raised by the governor after a run's loot pickup, dropped once the helper takes over (it'd fire again otherwise)
+let sellWanted = false;
+const helperRunning = () => /helper/i.test(mac.currentState() || "");
+mac.addHelper("autoSell", () => sellWanted, true);
+mac.onHelperEnd(() => {
+  sellWanted = false;
+  mac.setState("NUC_RUN");
 });
 
 governor = createGovernor({
@@ -202,6 +213,12 @@ governor = createGovernor({
   store: storeFor("gov"),
   modules,
   balTimer,
+  sell: {
+    wanted: () => sellAfterRun.value,
+    request: () => { sellWanted = true; },
+    cancel: () => { sellWanted = false; },
+    busy: () => helperRunning(),
+  },
   onStop: () => {
     const ref = macro.get("Nuc Run");
     if (ref && ref.isRunning()) ref.stop();
@@ -214,6 +231,7 @@ mac.onEnable(() => {
   governor.start();
 });
 mac.onDisable(() => {
+  sellWanted = false;
   if (governor.running()) governor.stop("macro stopped");
 });
 mac.onResume(() => governor.resume());
@@ -296,7 +314,9 @@ on("tick", () => {
     }
   }
   const ref = macro.get("Nuc Run");
-  const paused = !!ref && ref.isPaused();
+  if (sellWanted && helperRunning()) sellWanted = false;
+  // the auto sell helper is a pause the governor asked for, not a failsafe dropping the run
+  const paused = !!ref && ref.isPaused() && !helperRunning();
   if (paused && !wasPaused) governor.interrupt("macro paused (failsafe or break)");
   if (!paused && wasPaused) governor.resume();
   wasPaused = paused;

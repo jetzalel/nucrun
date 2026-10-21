@@ -4,9 +4,11 @@
 
 ### Changed
 - The trips to the temple and to the Door Guardian walked the whole way, even from the nucleus. They now use the
-  full planner (walk + etherwarp + IT) until the `You are entering the jungle temple` line, then walk only. The
-  tablist speed rising again after its temple drop (or being 60+ from the temple, or a lobby change) lets them warp
-  again. A trip starting within 40 of the temple walks from the start. Green, orange and the skip are unchanged.
+  full planner (walk + etherwarp + IT) until the `You are entering the jungle temple` line, then walk only. A
+  refused warp (`You cannot use this item here!`) keeps that trip walking too, which covers starting inside. The
+  tablist speed rising again after its temple drop, or a lobby change, lets them warp again. No distance checks: the
+  first in-game try counted "60+ from the scanner point" as out the moment it entered (that point is at the temple's
+  edge) and kept warping inside. Green, orange and the skip are unchanged.
 - Shared travel takes `noEtherwarp` as a function too; turning on mid-trip drops the planner and walks from there.
 ## 2026-10-21: Precursor works on a fresh install (user)
 

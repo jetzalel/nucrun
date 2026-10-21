@@ -91,10 +91,12 @@ Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in 
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
 Trips to the temple and the guardian use the full planner (walk + etherwarp + IT) until `temple.js` says we're
-inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant), or a trip
-starting within 40 of the scanner point. Out: the tablist `Speed:` rising again after its temple drop (it lags the
-real speed by a second or so), 60+ from the scanner point, or a world change. The guardian → green → orange warps
-and the orange → red walk don't use it.
+inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant). A
+`You cannot use this item here!` during a trip also keeps that trip walking to its end: the no-teleport zone starts a
+little before the entry line, and it covers a trip that starts inside. Out: the tablist `Speed:` rising above its
+lowest reading since the line (it lags the real speed by a second or so), or a world change. Never by distance: the
+scanner's temple point sits at its edge (entered 102 blocks from it, orange is 78 out). The guardian → green →
+orange warps and the orange → red walk don't use it.
 Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
 Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).

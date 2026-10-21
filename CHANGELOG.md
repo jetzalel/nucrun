@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-21: Bal casts the Wither Cloak the way the item works (user)
+
+### Fixed
+- The creeper veil never came on: `player.useItem` swaps to the sword, uses it and swaps back in one tick, and three
+  uses got no sign of the veil (the run gave up and fought without it). The run now holds the sword for ~120 ms,
+  right clicks, and swaps back to the bow (fire is let go and `holdBow` leaves the slot alone meanwhile).
+- The veil lasts 10 s at most with a 10 s cooldown from switching it on, so it's cast again every ~10.4 s for the
+  whole fight instead of only when an "off" line shows.
+- "On" is read from chat, the action bar, or the veil's six charged creepers around you; whichever shows is saved
+  (`veilSign`). Once a sign is known, a silent click counts as failed and is clicked again (3 times); with no sign
+  ever seen it's taken as on and recast on the same cycle.
+- Not switched off at the end anymore: it runs out within 10 s, and a toggle when it's already out would switch it
+  back on.
+
+### Not yet tested in game
+- All of it. Check the `CLOAK` lines: which sign showed, and that hits on Bal land faster with it on.
+
 ## 2026-10-21: Pete near King Yolkar no longer reads as a lobby change (user)
 
 ### Fixed

@@ -82,8 +82,6 @@ const VEIL_MAX_MS = 10000;
 const CLOAK_RECAST_MS = 10400;
 const CLOAK_COOLDOWN_MS = 10000;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
-// the first shot waits for the veil this long at most: the crystal only goes to players who hit him
-const CLOAK_FIRST_SHOT_MAX_MS = 5000;
 // loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
 // commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
 const EQUIPPED = /equipped/i;
@@ -364,13 +362,7 @@ function cloakDue() {
   const c = run && run.cloak;
   if (c && c.seq) return true;
   if (!c || !c.wanted || c.active || c.gaveUp) return false;
-  if (!c.everOn) {
-    if (Date.now() - (run.fightAt || Date.now()) < CLOAK_FIRST_SHOT_MAX_MS) return true;
-    if (!c.firstShotLogged) {
-      c.firstShotLogged = true;
-      log("CLOAK", `no creeper veil ${CLOAK_FIRST_SHOT_MAX_MS / 1000}s into the fight, shooting without it for now`);
-    }
-  }
+  // let go of right click only for the moment a cast is due, never to wait for the veil
   return Date.now() >= c.nextUse;
 }
 
@@ -683,6 +675,10 @@ function couldBeBal(e) {
   return true;
 }
 
+// a death in the fight: a second lower size this long after the first drop, or the drop held this long
+const DEATH_STEP_MIN_MS = 400;
+const DEATH_HOLD_MS = 2500;
+
 const sizeOf = (hp) => (hp <= DORMANT_HP ? 1 : Math.round(Math.sqrt(hp)));
 
 // his hp on the spawn block says where he is in his cycle: growing (full at fullAt), shrinking (died at killAt) or
@@ -699,8 +695,16 @@ function readPhase(prevHp, hp, prevAt) {
     if (s > fullSize) fullSize = s;
     sig = { bal: "grow", size: s, startAt: now - (s - 1) * stepMs, fullAt: now + (fullSize - s) * stepMs };
   } else if (prevHp != null && hp < prevHp) {
-    sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
-  } else if (prevHp == null && hp < DORMANT_HP) {
+    // one size step down isn't a death: hits from other players knock him down a size while he's alive (529 -> 484
+    // 0.26s apart, alive and fightable, read as dead and left, 2026-10-21). a death shrinks him one size every step
+    // time, so it takes two drops in a row at that pace
+    const gap = prevAt ? now - prevAt : 0;
+    const timed = gap >= stepMs * 0.5 && gap <= stepMs * 2.5;
+    run.downSteps = timed ? (run.downSteps || 0) + 1 : 0;
+    if (run.downSteps >= 2) sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
+    else log("PHASE", `down a size (hp ${prevHp} -> ${hp}${gap ? `, ${(gap / 1000).toFixed(2)}s after the last` : ""}): not called dead until he keeps shrinking at his step pace`);
+  }
+  if (prevHp != null && hp > prevHp) run.downSteps = 0; else if (prevHp == null && hp < DORMANT_HP) {
     sig = { bal: "dormant", killBy: now - (fullSize - 1) * stepMs };
   }
   if (!sig) return;
@@ -744,17 +748,34 @@ function fightTick() {
     return enter("wait");
   }
   if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
-  // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
-  if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+  // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09. one whole step down can also be
+  // a hit from someone else while he's alive, so a death needs a second, lower step, or the same low size held for
+  // DEATH_HOLD_MS; a rise or a fraction (he's taking damage, so alive) calls it off
+  if (cube && cube.health !== null && run.drop) {
+    const d = run.drop;
+    if (cube.health > d.hp || !isSizeSquare(cube.health)) {
+      log("BOSS", `hp ${d.hp} -> ${cube.health} after the drop: still alive, fighting on`);
+      run.drop = null;
+    } else if (cube.health < d.hp && Date.now() - d.at >= DEATH_STEP_MIN_MS) d.confirmed = `shrank again to ${cube.health}`;
+    else if (Date.now() - d.at >= DEATH_HOLD_MS) d.confirmed = `held at ${cube.health} for ${(DEATH_HOLD_MS / 1000).toFixed(1)}s`;
+  } else if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+    run.drop = { hp: cube.health, from: run.fightHp, at: Date.now() };
+    log("BOSS", `hp ${run.fightHp} -> ${cube.health}, a whole size down: checking it's a death before leaving him`);
+  }
+  if (cube && run.drop && run.drop.confirmed) {
+    const d = run.drop;
+    run.drop = null;
+    log("BOSS", `death confirmed: ${d.confirmed}`);
     // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
     if (!run.shots) {
-      log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
-      readPhase(run.fightHp, cube.health, 0);
+      log("BOSS", `shrinking (hp ${d.from} -> ${cube.health}) before we shot, waiting for the respawn`);
+      run.downSteps = 1;
+      readPhase(d.hp, cube.health, d.at);
       run.hp = null;
       run.fightHp = 0;
       return enter("wait");
     }
-    log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
+    log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${d.from} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
     fullSize = sizeOf(run.fightHp);
     return toClaim();
   }
@@ -859,7 +880,6 @@ const STEPS = {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
         run.fightAt = Date.now();
-        if (run.cloak && !run.cloak.active && !run.cloak.gaveUp) log("CLOAK", "Bal is up and the creeper veil isn't on yet: holding fire for it");
         return enter("fight");
       }
       if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);

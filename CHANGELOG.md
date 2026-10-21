@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-21: Bal isn't called dead on one size step, fires as soon as he's up, governor stops say why (user)
+
+### Fixed
+- Bal was read as dead while alive and fightable: on the way in his hp went 529 -> 484 in 0.26 s (a hit from
+  someone else), the run called that a shrink, told the governor he'd died, and the governor left him for later. A
+  death shrinks him one size every ~1 s, so it now takes two size drops in a row at that pace (`PHASE down a size
+  ... not called dead` for a lone one). In the fight, a whole size down is only a death after a second, lower step
+  (0.4 s+ later) or the same size held 2.5 s; a rise or a fractional hp (he's taking damage) calls it off.
+- 1.5-4 s with no arrows once he was up: the first shot waited up to 5 s for the creeper veil. It no longer waits;
+  right click is only let go for the cast itself.
+- When the governor switches a module off on purpose (Bal left for later, a pause, the run ending), the module's
+  "stopped: toggled off" in chat and the log now reads "set aside by Nuc Run: <why>" in yellow.
+
+### Not yet tested in game
+- All three. Harness: `HIT=1 node dev/bal_dry.js bal_starter` (alive, knocked down a size on the way in).
+
 ## 2026-10-21: Bal casts the Wither Cloak the way the item works (user)
 
 ### Fixed

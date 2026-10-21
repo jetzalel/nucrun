@@ -82,6 +82,8 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   // ARRIVE=one: he's at size 1 when we get there and grows from it; ARRIVE=full: already full and sitting on his spawn
   else if (process.env.ARRIVE === "one") { const size = Math.min(26, Math.max(1, Math.floor(t - 1))); if (shots === 0) bal.health = bal.maxHealth = size * size; }
   else if (process.env.ARRIVE === "full") { if (shots === 0) bal.health = bal.maxHealth = 676; }
+  // HIT=1: alive and up, someone's hit knocks him down a size (529 -> 484 0.25s apart) on the way in (2026-10-21)
+  else if (process.env.HIT) { if (shots === 0) bal.health = bal.maxHealth = t < 2.75 ? 529 : 484; }
   else if (process.env.SHRINK) { const size = Math.max(1, 26 - Math.floor(t)); bal.health = size <= 1 ? 0.1 : size * size; }
   else {
     if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }

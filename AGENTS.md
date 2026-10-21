@@ -241,7 +241,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   Bal reads chat, the action bar or the creepers, saves which one worked (`veilSign`), and without any sign takes it
   as on. The veil gets around Bal's hit cooldown, so Bal's fight keeps it on.
 - Bal: one persistent magma cube per lobby, hp = size². Dormant 0.1, grows after "The ground starts to shake...",
-  full hp all fight, shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
+  full hp all fight (a hit can still knock him one size down while alive: 529 -> 484 in 0.26 s, so one step is never a
+  death; a death shrinks him one size every ~1 s), shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
   shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal. Bal's hp tops out at 784
   (size 28), even with his nametag up (read 200 and 576 in a fight). Yogs are magma cubes too: one near his spawn
   read 1024/1024 (size 32), then 34949 once its tag loaded, and got locked and shot. Any cube over 900 hp is ruled out

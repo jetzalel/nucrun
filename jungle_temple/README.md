@@ -15,6 +15,7 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
+| `grab.js` | **Jungle Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 | `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
@@ -32,6 +33,11 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   Waypoints persist across script reloads (`script.set("origin")`).
   A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
+- **Jungle Grabber** (off by default), **Key Amount** (1-10) and **Key Slot** (1-9, default 7): first thing the run
+  does, before it moves. Carrying a Jungle Key already: no fetch. Otherwise `/gfs jungle_key <amount>`, and only if
+  nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
+  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
+  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
   It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
   either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all
   for 1.2 s, it holds sneak to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.

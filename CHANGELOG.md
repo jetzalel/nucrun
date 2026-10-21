@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-21: item grabbers for Precursor, Goblin and Jungle (user)
+
+### Added
+- **Precursor / Goblin / Jungle Grabber** (off by default), each in its own section with an Amount (1-10) and a
+  hotbar Slot (1-9). Before the run moves, at the nucleus: `/gfs <id> <amount>`; only when nothing comes out of the
+  sacks does it insta-buy the amount from the bazaar (capped at 1.5x the bazaar price). Nothing is fetched while one
+  is already carried. Items match by exact id, so a coloured Goblin Egg never counts as a Goblin Egg. The time is
+  logged as the `fetch` step, kept out of the travel speed like Divan's tools.
+- **Grab Menu Command** (main section, default `av`): the scripting API can't open the player inventory, so the
+  grabbed item is swapped into its hotbar slot inside this menu (anything that shows your inventory, e.g. `et`).
+  The etherwarp item's slot is never swapped out.
+- A run that stops before it starts (no item, structure not found) now ends its stats with the reason, instead of
+  the governor reporting it stopped without a result.
+
 ## 2026-10-20: Nuc Run always loops, no Show in main GUI attempt (user)
 
 ### Removed

@@ -2,6 +2,7 @@
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
+const { createItemGrab } = require("./grab");
 // polinex's structure scanner name for the city (feature list: "Precursor City")
 const STRUCTURE = /precursor/i;
 const ROBOT_NAME = /professor robot/i;
@@ -57,11 +58,14 @@ const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
-module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
+// opts.grab: { item, on(), amount(), slot() }, the Precursor Grabber settings
+module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
   let locating = null;
+  // the item grabber at the nucleus, before the run (or its locating trip) starts
+  let grabbing = null;
 
   function say(msg) {
     script.chat(`§bPrecursor: §f${msg}`);
@@ -139,6 +143,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   function finishEarly(reason) {
     script.chat(`§bPrecursor: §c${reason}`);
     tracer.stop(reason);
+    if (stats.active()) stats.end(false, reason);
     onEnd(false);
   }
 
@@ -482,11 +487,20 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
 
   const api = {
     draw: () => stats.draw(),
-    running: () => run !== null || locating !== null,
+    running: () => run !== null || locating !== null || grabbing !== null,
 
     start() {
-      if (run || locating) return;
+      if (run || locating || grabbing) return;
       tracer.start("precursor run");
+      // the grab comes before anything moves; the stats go live for it, so a start after it skips it
+      if (opts.grab && opts.grab.on() && !stats.active()) {
+        const gr = opts.grab;
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        stats.begin();
+        stats.step("fetch");
+        grabbing.begin();
+        return;
+      }
       const origin = getOrigin();
       const spot = getCrystal();
       if (!origin) {
@@ -513,11 +527,16 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
       };
-      stats.begin();
+      if (!stats.active()) stats.begin();
       enter("travel");
     },
 
     abort(reason) {
+      if (grabbing) {
+        grabbing.stop();
+        grabbing = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       if (locating) {
         locating.stop();
         locating = null;
@@ -528,6 +547,15 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     },
 
     tick() {
+      if (grabbing) {
+        const res = grabbing.tick();
+        if (!res) return;
+        grabbing.stop();
+        grabbing = null;
+        // a failed grab still starts the run: its own item check says what's missing
+        if (res.why) say(`§e${res.why}`);
+        return api.start();
+      }
       if (locating) {
         if (player.health() < MIN_HEALTH) {
           locating.stop();

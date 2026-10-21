@@ -28,15 +28,24 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalSpot(), () => runModule.toggle(false));
+const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the run: /gfs the Precursor Apparatus, or insta-buy it from the bazaar if your sacks have none", false);
+const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuss to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-9) the Precursor Apparatus is moved to", 1, 9, 9, 1);
+const grab = { item: { label: "Precursor Apparatus", id: "PRECURSOR_APPARATUS", name: "Precursor Apparatus" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
+const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalSpot(), () => runModule.toggle(false), { grab });
 
 const runModule = module.create({
   name: "Precursor Run",
   description: "Gives Professor Robot the Precursor Apparatus, walks to the crystal slab and claims the Sapphire crystal",
   category: "QOL",
+  settings: [grabOn, grabAmount, grabSlot],
+  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 // the robot spot survives a script reload, same as the jungle waypoints
 const SAVED_ORIGIN_KEY = "origin";

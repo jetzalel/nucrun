@@ -14,6 +14,7 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
+| `grab.js` | **Precursor Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 
 Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
 
@@ -23,6 +24,11 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
   (cyan outline) and fills the crystal slab (blue). Both follow the robot into each new lobby on their own.
   The robot spot survives script reloads in the same lobby (same persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
+- **Precursor Grabber** (off by default), **Apparatus Amount** (1-10) and **Apparatus Slot** (1-9, default 9): first thing the run
+  does, before it moves. Carrying a Precursor Apparatus already: no fetch. Otherwise `/gfs precursor_apparatus <amount>`, and only if
+  nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
+  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
+  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
   (it's held for the click only when it's in the hotbar).
 
 ## Finding the robot

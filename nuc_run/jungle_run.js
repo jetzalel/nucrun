@@ -5,6 +5,7 @@ module.exports = function (script, require, module, exports) {
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
+const { createItemGrab } = require("./grab");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
 const GUARDIAN_NAME = /door guardian/i;
@@ -41,11 +42,14 @@ const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
-module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
+// opts.grab: { item, on(), amount(), slot() }, the Jungle Grabber settings
+module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
   let run = null;
   // started before the guardians were logged: travelling to the structure scanner's temple until they are
   let locating = null;
+  // the item grabber at the nucleus, before the run (or its locating trip) starts
+  let grabbing = null;
 
   function say(msg) {
     script.chat(`§bJungle Run: §f${msg}`);
@@ -376,12 +380,21 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
 
   const api = {
     draw: () => stats.draw(),
-    running: () => run !== null || locating !== null,
+    running: () => run !== null || locating !== null || grabbing !== null,
 
     start() {
-      if (run || locating) return;
+      if (run || locating || grabbing) return;
       const wp = getWaypoints();
       tracer.start("jungle run", wp ? wp.red : null);
+      // the grab comes before anything moves; the stats go live for it, so a start after it skips it
+      if (opts.grab && opts.grab.on() && !stats.active()) {
+        const gr = opts.grab;
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        stats.begin();
+        stats.step("fetch");
+        grabbing.begin();
+        return;
+      }
       if (!wp) {
         // check what the run will need before a trip across the lobby
         if (player.etherwarpSlot() < 0) return finishEarly("no etherwarp item in your hotbar");
@@ -407,12 +420,17 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
         step: null, keySlot, guardian, origin: wp.origin, trip: null, keyTries: 0, keyClickedAt: 0, aimedAt: 0, skipAt: 0, startedAt: Date.now(),
         green: landingBlock(wp.green), orange: landingBlock(wp.orange),
       };
-      stats.begin();
+      if (!stats.active()) stats.begin();
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
       enter(guardian ? "toGuardian" : "findGuardian");
     },
 
     abort(reason) {
+      if (grabbing) {
+        grabbing.stop();
+        grabbing = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       if (locating) {
         locating.stop();
         locating = null;
@@ -423,6 +441,15 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
     },
 
     tick() {
+      if (grabbing) {
+        const res = grabbing.tick();
+        if (!res) return;
+        grabbing.stop();
+        grabbing = null;
+        // a failed grab still starts the run: its own item check says what's missing
+        if (res.why) say(`§e${res.why}`);
+        return api.start();
+      }
       if (locating) {
         if (player.health() < 10) {
           locating.stop();
@@ -446,6 +473,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd) {
   function finishEarly(reason) {
     script.chat(`§bJungle Run: §c${reason}`);
     tracer.stop(reason);
+    if (stats.active()) stats.end(false, reason);
     onEnd(false);
   }
 };

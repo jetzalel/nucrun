@@ -36,19 +36,27 @@ const tracer = createTracer();
 const highPing = BooleanSetting("High Ping Retry", "Remount the armadillo (up to twice) if it doesn't move. For high ping", false);
 // the run hands over to the skip and stays on through it, so turning the run off stops either one
 const skip = createSkip(tracer, () => runModule.toggle(false), { highPing: () => highPing.value });
-const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, (ok) => { if (!ok) runModule.toggle(false); });
+const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
+const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-9) the Jungle Key is moved to", 1, 9, 7, 1);
+const grab = { item: { label: "Jungle Key", id: "JUNGLE_KEY", name: "Jungle Key" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
+const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, (ok) => { if (!ok) runModule.toggle(false); }, { grab });
 
 const runModule = module.create({
   name: "Jungle Temple Run",
   description: "From anywhere in the temple: give the Jungle Key (hotbar) to the door guardian, etherwarp to green then orange, then run the skip and claim the crystal",
   category: "QOL",
-  settings: [highPing],
+  settings: [highPing, grabOn, grabAmount, grabSlot],
+  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => {
     if (runner.running()) runner.abort("toggled off");
     if (skip.running()) skip.abort("toggled off");
   },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 // waypoints survive a script reload (user: keep saved spots unless updated). the reload may have
 // happened after a lobby change this script never saw, so a restored origin is only a guess until this lobby's

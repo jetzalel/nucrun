@@ -4,6 +4,7 @@ module.exports = function (script, require, module, exports) {
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
+const { createItemGrab } = require("./grab");
 // polinex's structure scanner name for king yolkar (feature list: "Goblin Queen/King"; the queen is the den, ~140 away)
 const STRUCTURE = /yolkar|goblin king|^king\b/i;
 const KING_NAME = /king yolkar/i;
@@ -102,7 +103,7 @@ const FOLLOW_SETTLE_MS = 400;
 const SPEED_MIN_BPS = 2;
 const SPEED_EMA = 0.05;
 
-// opts.nucleusShortcut(): allow the /warp nucleus route to the den
+// opts.nucleusShortcut(): allow the /warp nucleus route to the den; opts.grab: { item, on(), amount(), slot() }, the Goblin Grabber settings
 module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}) {
   const loadNum = (k, d) => { const v = Number(script.get(k)); return v > 0 ? v : d; };
   let walkBps = loadNum("walkBps", WALK_BPS_GUESS);
@@ -112,6 +113,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   let run = null;
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
   let locating = null;
+  // the item grabber at the nucleus, before the run (or its locating trip) starts
+  let grabbing = null;
 
   function say(msg) {
     script.chat(`§6Goblin Run: §f${msg}`);
@@ -198,6 +201,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function finishEarly(reason) {
     script.chat(`§6Goblin Run: §c${reason}`);
     tracer.stop(reason);
+    if (stats.active()) stats.end(false, reason);
     onEnd(false);
   }
 
@@ -778,11 +782,20 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   const api = {
     draw: () => stats.draw(),
-    running: () => run !== null || locating !== null,
+    running: () => run !== null || locating !== null || grabbing !== null,
 
     start() {
-      if (run || locating) return;
+      if (run || locating || grabbing) return;
       tracer.start("goblin holdout run");
+      // the grab comes before anything moves; the stats go live for it, so a start after it skips it
+      if (opts.grab && opts.grab.on() && !stats.active()) {
+        const gr = opts.grab;
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        stats.begin();
+        stats.step("fetch");
+        grabbing.begin();
+        return;
+      }
       const origin = getKing();
       if (!origin) {
         // check what the run will need before a trip across the lobby
@@ -809,12 +822,17 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         claimYaw: 0, claimPitch: 0, retravels: 0, plan: { started: 0 }, route: null, followAt: 0,
       };
-      stats.begin();
+      if (!stats.active()) stats.begin();
       // already beside him (the usual case after the previous crystal): skip the planner
       enter(inReach() ? "approach" : "travel");
     },
 
     abort(reason) {
+      if (grabbing) {
+        grabbing.stop();
+        grabbing = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       if (locating) {
         locating.stop();
         locating = null;
@@ -825,6 +843,15 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     },
 
     tick() {
+      if (grabbing) {
+        const res = grabbing.tick();
+        if (!res) return;
+        grabbing.stop();
+        grabbing = null;
+        // a failed grab still starts the run: its own item check says what's missing
+        if (res.why) say(`§e${res.why}`);
+        return api.start();
+      }
       if (locating) {
         if (player.health() < MIN_HEALTH) {
           locating.stop();

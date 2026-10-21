@@ -17,13 +17,13 @@ const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").tr
 const shown = (info) => util.stripColor(String(info.name || "")).trim();
 const idOf = (text) => String(text || "").trim().toUpperCase().replace(/[\s-]+/g, "_");
 
-// nucleus loot that no sack takes (flawless jasper and ruby left out on purpose, user 2026-10-21). "Enchanted Book" is
-// every book, whatever the enchant
+// nucleus loot no sack takes; flawless jasper and ruby left out on purpose, treasurite goes in the mining sack (user
+// 2026-10-21). "Enchanted Book" is every book, whatever the enchant
 const NUCLEUS_LOOT = [
   "Flawless Amethyst Gemstone", "Flawless Jade Gemstone", "Flawless Amber Gemstone", "Flawless Sapphire Gemstone",
   "Flawless Topaz Gemstone", "Divan's Alloy", "Divan Fragment", "Quick Claw", "Recall Potion", "Precious Pearl",
   "Claw Fossil", "Helix Fossil", "Prehistoric Egg", "Gemstone Mixture", "Enchanted Book", "Jaderald",
-  "Dwarven O's Gemstone Grahams", "Treasurite", "Pickonimbus 2000",
+  "Dwarven O's Gemstone Grahams", "Pickonimbus 2000",
 ];
 
 const CATEGORIES = ["junk", "save", "ignore"];

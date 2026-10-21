@@ -107,7 +107,7 @@ if (which === "rows") {
   const state = {
     junk: [{ where: "ec", n: 6 }, { where: "ec", n: 7 }],
     save: [{ where: "bp", n: 1 }],
-    presets: { "Helix Fossil": "save", "Treasurite": "junk", "Jaderald": "ignore", "Quick Claw": { on: true, where: "ec", n: 2 } },
+    presets: { "Helix Fossil": "save", "Divan Fragment": "junk", "Jaderald": "ignore", "Quick Claw": { on: true, where: "ec", n: 2 } },
     custom: [{ item: "Sludge Juice", cat: "junk" }, { item: "  ", cat: "save" }, { item: "Old Row", where: "ec", n: 3 }],
   };
   console.log(`rows: ${stateRows(state).map((r) => `${r.item}=${r.where} ${r.n}`).join(", ")}`);
@@ -160,8 +160,8 @@ if (which === "editor") {
   click(sameRow("Backpack", saveRow.y));
   // mark loot: helix save, treasurite junk, then treasurite back to ignore and to junk again
   click(sameRow("Save", find("Helix Fossil")[0].y));
-  click(sameRow("Ignore", find("Treasurite")[0].y));
-  click(sameRow("Junk", find("Treasurite")[0].y));
+  click(sameRow("Ignore", find("Divan Fragment")[0].y));
+  click(sameRow("Junk", find("Divan Fragment")[0].y));
   // a custom junk item, typed
   click(find("+ Add item")[0]);
   for (const ch of "Sludge Juicx") panelCfg.onChar(ch);

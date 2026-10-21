@@ -10,7 +10,7 @@
   and `/bp` slots (Ender Chest / Backpack picker plus a stepper, scroll over it to step; a new one starts one past the
   last). The first takes items until it's full, then the next. Every item is marked **Junk**, **Save** or
   **Ignore**: a collapsible **Nucleus Loot** section with every loot item no sack takes (flawless jasper and ruby
-  left out, all Ignore to start) and **Custom Items** for typed names or skyblock ids. "Enchanted Book" matches every
+  left out, and Treasurite, which the mining sack takes; all Ignore to start) and **Custom Items** for typed names or skyblock ids. "Enchanted Book" matches every
   book. The header warns when items are marked for a list with no storage.
 - What doesn't fit anywhere in its list stays in the inventory and the full storages are said in chat; a page or
   backpack that never opens is skipped.

@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-21: Bal claim only counts when it lands, travel retries the planner when stuck (user)
+
+### Fixed
+- Bal "claimed" with no claim: three clicks at 19:51 all went out with the crosshair on nothing (still turning
+  onto the roof block), got no reply, and the run ended ok ("no claim message seen"), so the governor marked Bal done.
+  Every claim in the log that had a reply was a click on the block. The run now waits (up to 3 s, re-aiming) for the
+  crosshair to be on the claim block before clicking. With no reply after the clicks it asks the tab list: Topaz
+  found or placed is done; still not found gets another round of 3 clicks, then the run fails (claim retry, then the
+  governor's).
+- Precursor, Goblin and the Jungle skip ended ok the same way after unanswered clicks; they now check the tab list
+  too (`crystalStillNeeded`) and fail when it still says Not Found.
+- Bal's own Topaz check read "Topaz: ✖ Not Placed" as missing (the ✖) and matched commission lines; it goes by the
+  words and the crystal's own entry now.
+- Travel sat 30.6 blocks from Bal's ledge for 20 s: the etherwarp planner had failed at 43 out, which holds the next
+  try until 20 blocks closer, and with no walkable hop it could never get closer. With no hop and a rescan already
+  empty, the planner now gets another try from where you are (it reached the ledge in 3 s on the retry). All six
+  `travel.js` copies.
+
+### Not yet tested in game
+- All of it.
+
 ## 2026-10-21: Bal isn't called dead on one size step, fires as soon as he's up, governor stops say why (user)
 
 ### Fixed

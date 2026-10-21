@@ -41,7 +41,9 @@ global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.
     veil = true; veilOnAt = now;
     if (process.env.CLOAK !== "creepers" && process.env.CLOAK !== "silent") setTimeout0(() => emit("chatReceive", "Creeper Veil Activated!"));
     return true;
-  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
+  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => (aimedAt && aimedAt.y > 60 ? aimedAt : null) };
+// the crosshair is on whatever block the last rotation aimed at (the claim block on the roof)
+let aimedAt = null;
 const later = []; const setTimeout0 = (f) => later.push(f);
 // a held shortbow fires every tick the use key is down
 let shots = 0, useDown = false, heldTicks = 0;
@@ -57,7 +59,7 @@ const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, 
 if (process.env.TOPAZ === "done") global.skyblock.tablist = () => ["Crystals:", " Topaz: ✔ Found"];
 const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 4, 5].map((i) => ({ id: 900 + i, type: "minecraft:creeper", x: P.x + 1, y: P.y, z: P.z, health: 20, maxHealth: 20, name: "" })) : []);
 global.entity = { near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
-global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} }; global.etherwarp = { stop() {} };
 // LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=lag: the first menu click gets no reply; LOADOUT=silent: none do
 let menuOpen = false, menuClicks = 0;

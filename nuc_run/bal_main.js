@@ -50,6 +50,8 @@ const USE_SETTLE_MS = 150;
 const USE_AFTER_CLOAK_MS = 300;
 const REAIM_MOVE = 0.75;
 const CLAIM_LOOK_MS = 3000;
+// rounds of CLAIM_CLICKS clicks while the tab list still needs the topaz, before the run fails (and gets retried)
+const CLAIM_ROUNDS = 1;
 const CLAIM_WAIT_MS = 4000;
 // skyblock lag ate the first click once (user): up to 3 clicks, the next one after CLAIM_RETRY_MS with no reply. a late
 // reply to an earlier click still counts
@@ -194,11 +196,16 @@ if (cage) {
 }
 
 // the tab list's crystal widget ("Topaz: ✖ Not Found"); with no topaz line it counts as needed, the run was asked for
+// the crystal's own tab entry (" Topaz: ✖ Not Placed"), not a commission; the words decide, "Not Placed" has a ✖ too
 function topazNeeded() {
-  const line = Array.from(skyblock.tablist() || []).map(String).find((l) => /\btopaz\b/i.test(l));
-  if (!line) return true;
-  if (/not found|✖|❌/i.test(line)) return true;
-  return !/placed|found|✔|✓/i.test(line);
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => /^\s*topaz\s*:/i.test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
 }
 
 // a restored cage far from where bal is detected is from another lobby
@@ -493,6 +500,7 @@ function releaseControls() {
 // or the game caused, and a missing bow, never retry
 const RECOVER = {
   travel: { to: "travel", reset: () => ({}) },
+  claim: { to: "claim", reset: () => ({ claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0, claimRounds: 0 }) },
   fight: { to: "wait", reset: () => ({ cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null }) },
 };
 
@@ -940,8 +948,16 @@ const STEPS = {
       const got = chatSince(run.firstClickAt, CRYSTAL_CLAIMED) || chatSince(run.firstClickAt, CRYSTAL_ALREADY);
       if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
       if (run.claimClicks >= CLAIM_CLICKS) {
-        if (Date.now() - run.clickedAt > CLAIM_WAIT_MS) finish(true, `clicked the crystal ${run.claimClicks}x, no claim message seen (check chat)`);
-        return;
+        if (Date.now() - run.clickedAt <= CLAIM_WAIT_MS) return;
+        // the tab list settles it: clicks with no reply aren't a claim (19:51, three clicks that missed, marked done)
+        if (!topazNeeded()) return finish(true, `tab list says the Topaz is found (no claim line after ${run.claimClicks} clicks)`);
+        if (!run.claimRounds || run.claimRounds < CLAIM_ROUNDS) {
+          run.claimRounds = (run.claimRounds || 0) + 1;
+          log("CLAIM", `no claim line after ${run.claimClicks} clicks and the tab list still needs the Topaz: another round (${run.claimRounds}/${CLAIM_ROUNDS})`);
+          Object.assign(run, { claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0 });
+          return;
+        }
+        return finish(false, `crystal never claimed: ${CLAIM_CLICKS * (CLAIM_ROUNDS + 1)} clicks, no claim line, Topaz still not found`);
       }
       if (Date.now() - run.clickedAt < CLAIM_RETRY_MS) return;
     }
@@ -956,6 +972,16 @@ const STEPS = {
     }
     if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
     const block = player.mouseOverBlock();
+    // only a click with the crosshair on the claim block gets a reply: every "on nothing" click went unanswered
+    const onIt = block && block.x === b.x && block.y === b.y && block.z === b.z;
+    if (!onIt && Date.now() - run.lookAt < CLAIM_LOOK_MS) {
+      if (Date.now() - (run.reaimAt || 0) > 250) {
+        run.reaimAt = Date.now();
+        rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+      }
+      return;
+    }
+    if (!onIt) log("WARN", `crosshair never landed on the claim block in ${CLAIM_LOOK_MS / 1000}s (on ${block ? `${block.x} ${block.y} ${block.z}` : "nothing"}), clicking anyway`);
     const ok = player.leftClick();
     run.claimClicks = (run.claimClicks || 0) + 1;
     run.clickedAt = Date.now();

@@ -138,6 +138,19 @@ const DISMOUNT_TIMEOUT_MS = 2000;
 const DISMOUNT_CLEAR_TICKS = 2;
 
 // opts.highPing(): the option above
+// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
+// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
+function crystalStillNeeded(name) {
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
+}
+
 module.exports = function createSkip(tracer, onEnd, opts = {}) {
   // no retries here: redoing a clip from inside the wall isn't safe, so this only times the steps
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
@@ -798,7 +811,11 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
         return finish(true, `crystal claimed ("${tracer.chatSince(run.claimClickedAt, CRYSTAL_CLAIMED).text}") in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
       }
       if (Date.now() < run.nextClick) return;
-      if (run.clicks >= CRYSTAL_CLICKS) return finish(true, `clicked the crystal ${run.clicks}x, no claim message seen (check chat)`);
+      // clicks with no reply aren't a claim (bal got marked done that way, 2026-10-21): the tab list settles it
+      if (run.clicks >= CRYSTAL_CLICKS) {
+        if (!crystalStillNeeded("Amethyst")) return finish(true, `clicked the crystal ${run.clicks}x, no claim line, but the tab list has the Amethyst`);
+        return finish(false, `crystal never claimed: ${run.clicks} clicks, no claim line, the tab list still says Amethyst not found`);
+      }
       const block = player.mouseOverBlock();
       const ent = entity.mouseOver();
       const ok = player.leftClick();

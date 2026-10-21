@@ -1008,22 +1008,23 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     },
 
     go(h) {
-      if (h.kind === "treasure" && openableChest(h.goal, h.reach)) {
+      const s = h.stand;
+      const feet = { x: s.x + 0.5, y: s.y + 1, z: s.z + 0.5 };
+      const p = player.pos();
+      // a side step must actually leave the chest's column: the loose arrival let it count from on top
+      const offChest = !h.minFlat || flatDist(p, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }) >= h.minFlat - STAND_ARRIVAL - 0.1;
+      // on top of the chest it's always "in reach", so this shortcut re-dug before the side step took a single step
+      if (h.kind === "treasure" && offChest && openableChest(h.goal, h.reach)) {
         releaseControls();
         etherwarp.stop();
         return startDig(h, "chest in reach and sight on the way");
       }
-      const s = h.stand;
-      const feet = { x: s.x + 0.5, y: s.y + 1, z: s.z + 0.5 };
-      const p = player.pos();
       // several candidates: stop partway and re-read, the next reading usually leaves one
       if (h.how === "walk" && h.kind === "probe" && flatDist(p, h.goalFrom) >= PROBE_STEP) {
         nav.stop();
         h.phase = "settle";
         return;
       }
-      // a side step must actually leave the chest's column: the loose arrival let it count from on top
-      const offChest = !h.minFlat || flatDist(p, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }) >= h.minFlat - STAND_ARRIVAL - 0.1;
       const close = player.onGround() && flatDist(p, feet) <= STAND_ARRIVAL + 0.5 && Math.abs(p.y - feet.y) < 1.2 && offChest;
       let arrived = false, failed = null;
       if (h.how === "walk") {
@@ -1345,6 +1346,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     h.goal = b;
     h.kind = kind;
     h.minFlat = minFlat || 0;
+    // side steps are per chest; only sideStep() itself passes a minFlat
+    if (!h.minFlat) h.sideSteps = 0;
     h.goalFrom = player.pos();
     h.goAt = Date.now();
     h.goneAt = 0;
@@ -1387,7 +1390,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         h.excluded.delete(k);
         h.revived[k] = (h.revived[k] || 0) + 1;
       }
-      Object.assign(h, { reach: undefined, clicks: 0, totalClicks: 0, stepIns: 0, reapproaches: 0, vanishes: 0, digTries: 0, chestSeenAt: 0 });
+      Object.assign(h, { reach: undefined, clicks: 0, totalClicks: 0, stepIns: 0, reapproaches: 0, vanishes: 0, digTries: 0, chestSeenAt: 0, sideSteps: 0 });
       tracer.log("WARN", `reading ${d}m still points at dropped spot(s) ${back.map(fmtB).join(" ")}, trying again (#${h.revived[solver.key(back[0])]})`);
       return back;
     }

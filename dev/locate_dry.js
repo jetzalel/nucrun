@@ -6,6 +6,8 @@
 // BUNDLE=1: run as in nuc run (script.macroStartedAt); RESTART=1 also restarts the macro before lobby 2
 // HUNT=idle (divan): keep hunting after the locate with a floor at treasure level and detector readings; nav goes
 // idle on the first walk to the treasure, so the spot gets dropped and later readings point back at it
+// HUNT=overchest (divan): the treasure is a chest flush with the floor and the run starts standing on it (10-21 14:06);
+// only a click from off its column opens it
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -55,6 +57,8 @@ function makeLobby(sx, sz) {
 
 const blockAt = (x, y, z) => {
   x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
+  const oc = overChest();
+  if (oc && x === oc.x && z === oc.z && (y === oc.y || y === oc.y + 1)) return y === oc.y ? "minecraft:chest" : "minecraft:air";
   if (lobby && lobby.center) {
     // divan treasure blocks so the centre verifies
     const src = fs.readFileSync(path.join(dir, "solver.js"), "utf8");
@@ -70,6 +74,14 @@ const blockAt = (x, y, z) => {
 };
 
 const P = { x: 0, y: FLOOR, z: 0, px: 0, pz: 0 };
+const overChest = () => (process.env.HUNT === "overchest" && hunt ? { x: hunt.b.x, y: hunt.b.y - 1, z: hunt.b.z } : null);
+const chestClick = () => {
+  const c = overChest();
+  if (!c || hunt.found) return;
+  const flat = Math.hypot(P.x - c.x - 0.5, P.z - c.z - 0.5);
+  logs.push(`FAKE chest click ${flat.toFixed(2)} flat`);
+  if (flat >= 1) { hunt.found = true; emit("chatReceive", "You found Scavenged Diamond Axe with your Metal Detector!"); }
+};
 const logs = [];
 const handlers = {};
 global.on = (e, h) => { (handlers[e] = handlers[e] || []).push(h); };
@@ -115,8 +127,8 @@ global.player = {
   pos: () => ({ x: P.x, y: P.y, z: P.z }), blockPos: () => ({ x: Math.floor(P.x), y: Math.floor(P.y), z: Math.floor(P.z) }),
   x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
   yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
-  heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey() {}, isKeyDown: () => false,
-  rightClick: () => true, leftClick: () => true, mouseOverBlock: () => null,
+  heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); }, isKeyDown: () => false,
+  rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => overChest(),
   sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; if (c === "loadout") loadoutMenu = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
@@ -128,6 +140,7 @@ global.entity = {
 global.world = {
   blockAt, blockState: (p) => (/void_air/.test(blockAt(p.x, p.y, p.z)) ? null : { id: blockAt(p.x, p.y, p.z), properties: {} }),
   isSolid: (p) => !/air/.test(blockAt(p.x, p.y, p.z)),
+  eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }),
 };
 let navT = null, navRange = 1, hunt = null;
 global.nav = {
@@ -175,7 +188,7 @@ function tick(n) {
       const d = Math.round(Math.hypot(P.x - b.x, P.y - (b.y + 1), P.z - b.z) * 10) / 10;
       const bad = process.env.HUNT === "noise" && logs.filter((l) => /HUNT reading/.test(l)).length === 1;
       emit("actionBar", `TREASURE: ${bad ? (d + 9.3).toFixed(1) : d}m`);
-      if (d < 1.6 && !hunt.found) { hunt.found = true; emit("chatReceive", "You found Scavenged Diamond Axe with your Metal Detector!"); }
+      if (d < 1.6 && !hunt.found && !overChest()) { hunt.found = true; emit("chatReceive", "You found Scavenged Diamond Axe with your Metal Detector!"); }
     }
     emit("tick");
   }
@@ -188,6 +201,7 @@ function huntReplay(runMod) {
   navT = null;
   P.x = hunt.b.x - 7 + 0.15; P.y = c.y - 21; P.z = hunt.b.z + 10 + 0.05;
   if (process.env.HUNT === "noise") { P.x = c.x + 0.5; P.z = c.z + 0.5; }
+  if (overChest()) { P.x = hunt.b.x + 0.5; P.z = hunt.b.z + 0.55; }
   logs.length = 0;
   for (let i = 0; i < 20 * 60 && runMod.on && !hunt.found; i++) {
     if (hunt.stuck && logs.some((l) => /nav idle/.test(l))) { hunt.stuck = false; navT = null; }

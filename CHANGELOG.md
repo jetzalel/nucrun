@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-21: Divan side step actually walks off the chest (user)
+
+### Fixed
+- 14:06: the run stood on the treasure chest at (600, 66, 537) and never clicked it. Each side step set `go`, and
+  `go()`'s "chest in reach and sight" shortcut fired the next tick from on top, so it was back in `dig` before moving;
+  2 "side steps" in ~80ms dropped the spot. The shortcut now waits until a side step is off the chest's column.
+- `sideSteps` was never reset, so both revives of the dropped spot gave up instantly and the readings still pointing
+  at it ran out the empty-read limit ("is the mines centre right?", the centre was fine). Reset per chest and on revive.
+- Dry test `HUNT=overchest`: chest flush with the floor, run starts on top of it.
+
+### Not yet tested in game
+- Side step off a chest it lands on.
+
 ## 2026-10-21: Divan remembers each empty tool storage until Nuc Run restarts (user)
 
 ### Changed

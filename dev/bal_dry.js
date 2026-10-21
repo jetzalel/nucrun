@@ -23,14 +23,15 @@ const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
-  // CLOAK=1: a wither cloak in slot 4 that toggles the creeper veil; CLOAK=lag: the first use gets no reply
-  useItem: (slot) => { if (useDown) logs.push("VIOLATION right click held during a cloak use"); uses.push(slot); if (slot !== 3) return; if (process.env.CLOAK === "lag" && uses.length === 1) return; veil = !veil; const t = veil ? "Creeper Veil Activated!" : "Creeper Veil De-activated!"; setTimeout0(() => emit("chatReceive", t)); },
+  // CLOAK=1: a wither cloak in slot 4 that toggles the creeper veil; CLOAK=lag: the first use gets no reply;
+  // CLOAK=cd: the first use is refused with a 3s cooldown line; CLOAK=drop: the veil runs out of mana 10 shots in
+  useItem: (slot) => { if (useDown) logs.push("VIOLATION right click held during a cloak use"); if (bal.killed && veil === false) logs.push("VIOLATION cloak switched on after Bal died"); uses.push(slot); if (slot !== 3) return; if (process.env.CLOAK === "lag" && uses.length === 1) return; if (process.env.CLOAK === "cd" && uses.length === 1) { setTimeout0(() => emit("chatReceive", "§cThis ability is on cooldown for 3s.")); return; } veil = !veil; const t = veil ? "Creeper Veil Activated!" : "Creeper Veil De-activated!"; setTimeout0(() => emit("chatReceive", t)); },
   yaw: () => yaw, pitch: () => pitch, rightClick: () => { logs.push("VIOLATION single right click"); return true; }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => null };
 const later = []; const setTimeout0 = (f) => later.push(f);
 // a held shortbow fires every tick the use key is down
 let shots = 0, useDown = false, heldTicks = 0;
 const uses = [];
-let veil = false;
+let veil = false, veilDropped = false, shotsBare = 0;
 // LAG=n: the server ignores the first n claim clicks (skyblock lag)
 const IGNORED_CLICKS = Number(process.env.LAG || 0);
 let leftClicks = 0;
@@ -70,11 +71,13 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
     if (t > 6) { bal.x = 705; }
   }
-  // 20 shots kill him: his hp drops a whole size step
-  if (shots >= 20 && !bal.killed) { bal.killed = true; const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); }
+  if (process.env.CLOAK === "drop" && veil && shots === 10 && !veilDropped) { veilDropped = true; veil = false; emit("chatReceive", "Creeper Veil De-activated!"); }
+  // KILLSHOTS (default 20) shots kill him: his hp drops a whole size step
+  if (useDown && !veil && process.env.CLOAK && !process.env.NOCLOAKOPT) shotsBare++;
+  if (shots >= Number(process.env.KILLSHOTS || 20) && !bal.killed) { bal.killed = true; const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); }
   later.splice(0).forEach((f) => f());
   emit("tick");
   if (useDown) { shots++; heldTicks++; }
 }
-console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown}`);
+console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

@@ -41,6 +41,26 @@
   in 6 h) and garbage the game had to collect. Run events (`TRAVEL`, `WARN`, `CHAT`, `SETBACK`, `DETECTOR`,
   `SUMMARY`, ...) are always logged. Standalone module folders keep the full trace.
 
+## 2026-10-21: Bal wither cloak before the first arrow (friend's report)
+
+### Fixed
+- The cloak was only used after Bal died. Any retry (no reply to the first use, a cooldown line, or the veil
+  running out) needs right click up for 150 ms, but the fight held it again every tick, so the retry waited until the
+  kill released it. It then switched the veil on during the claim.
+- The fight now keeps right click up while a cloak use is due. Nothing is used after he dies.
+
+### Changed
+- The veil goes on from the ledge (wait/grow), before Bal is up. Switching it on is free (10 s cooldown). The first
+  arrow waits for it, 5 s at most once he's up.
+- A veil that drops mid-fight is used again once 10 s have passed since it came on. A cooldown reply waits out its
+  seconds and doesn't count toward the 3 tries.
+- Dry tests 96/96: cloak on before the first arrow, cooldown reply, veil dropping mid-fight and coming back during
+  the fight, no use after the kill.
+
+### Not yet tested in game
+-  The cooldown line's wording. Neither the user nor the friend has logged one. `CLOAK on cooldown` lines show it.
+
+
 ## 2026-10-21: Bal timing read off his hp (friend's log, user)
 
 ### Fixed

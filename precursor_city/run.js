@@ -63,6 +63,19 @@ const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
 // opts.grab: { item, on(), amount(), slot() }, the Precursor Grabber settings
+// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
+// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
+function crystalStillNeeded(name) {
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
+}
+
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
@@ -481,7 +494,11 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       if (refused && Date.now() - run.claimedAt > CLAIM_PATIENCE_MS) {
         return finish(false, `crystal not earned ("${refused.text}"), the apparatus hand-in didn't count`);
       }
-      if (run.clicks >= CLAIM_CLICKS) return finish(true, `clicked the crystal ${run.clicks}x, no claim message seen (check chat)`);
+      // clicks with no reply aren't a claim (bal got marked done that way, 2026-10-21): the tab list settles it
+      if (run.clicks >= CLAIM_CLICKS) {
+        if (!crystalStillNeeded("Sapphire")) return finish(true, `clicked the crystal ${run.clicks}x, no claim line, but the tab list has the Sapphire`);
+        return finish(false, `crystal never claimed: ${run.clicks} clicks, no claim line, the tab list still says Sapphire not found`);
+      }
       const block = player.mouseOverBlock();
       const ent = entity.mouseOver();
       const ok = player.leftClick();

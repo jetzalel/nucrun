@@ -1,5 +1,71 @@
 # Changelog
 
+## 2026-10-21: Bal goes back to the ledge when knocked off it (user)
+
+### Fixed
+- Knocked off the ledge into the lava mid-fight, the run kept aiming and shooting from there. Every tick of the steps
+  that need the ledge (fightLoadout, wait, grow, fight, claim) now checks for lava at your feet, more than 1.5 below
+  the ledge, or more than 3 blocks off it; any of those lets go of right click, travels back to the ledge and picks
+  up where it was (a fight starts over from wait, a claim carries on). More than 4 falls in one run fails it.
+  Harness: `LAVA=1 node dev/bal_dry.js bal_starter`.
+
+### Not yet tested in game
+- Getting out of the lava (shared travel, etherwarp from where you landed).
+
+## 2026-10-21: Bal claim only counts when it lands, travel retries the planner when stuck (user)
+
+### Fixed
+- Bal "claimed" with no claim: three clicks at 19:51 all went out with the crosshair on nothing (still turning
+  onto the roof block), got no reply, and the run ended ok ("no claim message seen"), so the governor marked Bal done.
+  Every claim in the log that had a reply was a click on the block. The run now waits (up to 3 s, re-aiming) for the
+  crosshair to be on the claim block before clicking. With no reply after the clicks it asks the tab list: Topaz
+  found or placed is done; still not found gets another round of 3 clicks, then the run fails (claim retry, then the
+  governor's).
+- Precursor, Goblin and the Jungle skip ended ok the same way after unanswered clicks; they now check the tab list
+  too (`crystalStillNeeded`) and fail when it still says Not Found.
+- Bal's own Topaz check read "Topaz: ✖ Not Placed" as missing (the ✖) and matched commission lines; it goes by the
+  words and the crystal's own entry now.
+- Travel sat 30.6 blocks from Bal's ledge for 20 s: the etherwarp planner had failed at 43 out, which holds the next
+  try until 20 blocks closer, and with no walkable hop it could never get closer. With no hop and a rescan already
+  empty, the planner now gets another try from where you are (it reached the ledge in 3 s on the retry). All six
+  `travel.js` copies.
+
+### Not yet tested in game
+- All of it.
+
+## 2026-10-21: Bal isn't called dead on one size step, fires as soon as he's up, governor stops say why (user)
+
+### Fixed
+- Bal was read as dead while alive and fightable: on the way in his hp went 529 -> 484 in 0.26 s (a hit from
+  someone else), the run called that a shrink, told the governor he'd died, and the governor left him for later. A
+  death shrinks him one size every ~1 s, so it now takes two size drops in a row at that pace (`PHASE down a size
+  ... not called dead` for a lone one). In the fight, a whole size down is only a death after a second, lower step
+  (0.4 s+ later) or the same size held 2.5 s; a rise or a fractional hp (he's taking damage) calls it off.
+- 1.5-4 s with no arrows once he was up: the first shot waited up to 5 s for the creeper veil. It no longer waits;
+  right click is only let go for the cast itself.
+- When the governor switches a module off on purpose (Bal left for later, a pause, the run ending), the module's
+  "stopped: toggled off" in chat and the log now reads "set aside by Nuc Run: <why>" in yellow.
+
+### Not yet tested in game
+- All three. Harness: `HIT=1 node dev/bal_dry.js bal_starter` (alive, knocked down a size on the way in).
+
+## 2026-10-21: Bal casts the Wither Cloak the way the item works (user)
+
+### Fixed
+- The creeper veil never came on: `player.useItem` swaps to the sword, uses it and swaps back in one tick, and three
+  uses got no sign of the veil (the run gave up and fought without it). The run now holds the sword for ~120 ms,
+  right clicks, and swaps back to the bow (fire is let go and `holdBow` leaves the slot alone meanwhile).
+- The veil lasts 10 s at most with a 10 s cooldown from switching it on, so it's cast again every ~10.4 s for the
+  whole fight instead of only when an "off" line shows.
+- "On" is read from chat, the action bar, or the veil's six charged creepers around you; whichever shows is saved
+  (`veilSign`). Once a sign is known, a silent click counts as failed and is clicked again (3 times); with no sign
+  ever seen it's taken as on and recast on the same cycle.
+- Not switched off at the end anymore: it runs out within 10 s, and a toggle when it's already out would switch it
+  back on.
+
+### Not yet tested in game
+- All of it. Check the `CLOAK` lines: which sign showed, and that hits on Bal land faster with it on.
+
 ## 2026-10-21: Pete near King Yolkar no longer reads as a lobby change (user)
 
 ### Fixed

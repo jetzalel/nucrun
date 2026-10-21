@@ -104,6 +104,19 @@ const SPEED_MIN_BPS = 2;
 const SPEED_EMA = 0.05;
 
 // opts.nucleusShortcut(): allow the /warp nucleus route to the den; opts.grab: { item, on(), amount(), slot() }, the Goblin Grabber settings
+// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
+// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
+function crystalStillNeeded(name) {
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
+}
+
 module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}) {
   const loadNum = (k, d) => { const v = Number(script.get(k)); return v > 0 ? v : d; };
   let walkBps = loadNum("walkBps", WALK_BPS_GUESS);
@@ -754,7 +767,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (refused && Date.now() - run.claimedAt > CLAIM_PATIENCE_MS) {
         return finish(false, `crystal not earned ("${refused.text}"), the egg hand-in didn't count`);
       }
-      if (run.clicks2 >= CLAIM_CLICKS) return finish(true, `clicked the crystal ${run.clicks2}x, no claim message seen (check chat)`);
+      // clicks with no reply aren't a claim (bal got marked done that way, 2026-10-21): the tab list settles it
+      if (run.clicks2 >= CLAIM_CLICKS) {
+        if (!crystalStillNeeded("Amber")) return finish(true, `clicked the crystal ${run.clicks2}x, no claim line, but the tab list has the Amber`);
+        return finish(false, `crystal never claimed: ${run.clicks2} clicks, no claim line, the tab list still says Amber not found`);
+      }
       if (!run.jumpAt) {
         if (!player.onGround()) return;
         run.jumpAt = Date.now();

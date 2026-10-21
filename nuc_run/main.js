@@ -41,16 +41,24 @@ on("death", () => {
   if (governor) governor.interrupt("died");
 });
 
+// while the governor switches a module off on purpose (bal left for later, a pause, the run ending), the module's own
+// "stopped: toggled off" lines say why instead: it read like an error in chat (user, 2026-10-21)
+let parking = null;
+function parked(m) {
+  if (!parking) return m;
+  return String(m).replace(/§cstopped: toggled off/g, `§eset aside by Nuc Run: ${parking}`).replace(/(stopped: )?toggled off/g, `set aside by Nuc Run: ${parking}`);
+}
+
 // each module gets its own store keys (they all used "origin", "structureOffset", ... in their own scripts)
 function storeFor(ns) {
   const k = (key) => `${ns}.${key}`;
   return {
     name: () => script.name(),
-    log: (m) => script.log(m),
+    log: (m) => script.log(parked(m)),
     info: (m) => script.info(m),
     warn: (m) => script.warn(m),
     error: (m) => script.error(m),
-    chat: (m) => script.chat(m),
+    chat: (m) => script.chat(parked(m)),
     get: (key) => script.get(k(key)),
     getOr: (key, fallback) => script.getOr(k(key), fallback),
     set: (key, value) => script.set(k(key), value),
@@ -130,7 +138,15 @@ mount("placer", "placer");
 function toggleModule(name) {
   return {
     start: () => handles[name].toggle(true),
-    stop: () => handles[name].toggle(false),
+    // reason: why the governor is switching it off, shown in place of "toggled off"
+    stop: (reason) => {
+      parking = reason || null;
+      try {
+        handles[name].toggle(false);
+      } finally {
+        parking = null;
+      }
+    },
     enabled: () => handles[name].enabled(),
   };
 }

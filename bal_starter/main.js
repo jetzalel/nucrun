@@ -48,6 +48,8 @@ const USE_SETTLE_MS = 150;
 const USE_AFTER_CLOAK_MS = 300;
 const REAIM_MOVE = 0.75;
 const CLAIM_LOOK_MS = 3000;
+// rounds of CLAIM_CLICKS clicks while the tab list still needs the topaz, before the run fails (and gets retried)
+const CLAIM_ROUNDS = 1;
 const CLAIM_WAIT_MS = 4000;
 // skyblock lag ate the first click once (user): up to 3 clicks, the next one after CLAIM_RETRY_MS with no reply. a late
 // reply to an earlier click still counts
@@ -56,20 +58,32 @@ const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 // wither cloak (user's friend): its creeper veil gets around bal's hit cooldown, so with the option on it's kept up
-// from the ledge until he dies, and switched off at the end so blocked hits stop draining mana. the veil toggles on
-// a right click (player.useItem swaps to it, uses it and swaps back to the bow)
+// from the ledge until he dies. how the item works (wiki): a right click with the sword IN HAND toggles the veil; it
+// lasts 10s at most, switching it on costs nothing and has a 10s cooldown from switching it on, swapping away keeps it
+// on, and it spawns six invisible charged creepers around you. player.useItem's swap-use-swap in one tick never got
+// it on (2026-10-21: three uses, no sign of it), so the run holds the sword for a moment, right clicks, then goes back
+// to the bow, and casts again once the 10s are up. "on" is read from chat or the action bar if either says so, or
+// from the creepers; with no sign at all it's taken as on (it can't be checked) and recast on the same 10s cycle
 const CLOAK_ITEM = /wither[ _]cloak/i;
 const VEIL_ON = /creeper veil activated/i;
 const VEIL_OFF = /creeper veil de-?activated/i;
 const VEIL_COOLDOWN = /on cooldown/i;
-// no "activated" line this long after a use: use it again, up to CLOAK_TRIES in a row before giving up for the run
-const CLOAK_CONFIRM_MS = 1500;
+const VEIL_BAR = /creeper veil/i;
+const VEIL_CREEPERS = 2;
+const VEIL_CREEPER_RADIUS = 6;
+// a silent use only counts as failed once the veil has been seen announcing itself (kept in the store as how)
 const CLOAK_TRIES = 3;
-// switching it on is free but has a 10s cooldown; a cooldown line without its seconds waits this long
+let veilSign = script.get("veilSign");
+// sword in hand this long before the right click, and after it before going back to the bow
+const CLOAK_SWAP_MS = 120;
+const CLOAK_AFTER_CLICK_MS = 120;
+// nothing seen this long after a use: taken as on (no way to check), recast on the 10s cycle
+const CLOAK_CONFIRM_MS = 1500;
+// on for 10s at most, 10s cooldown from switching it on: cast again just after it runs out
+const VEIL_MAX_MS = 10000;
+const CLOAK_RECAST_MS = 10400;
 const CLOAK_COOLDOWN_MS = 10000;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
-// the first shot waits for the veil this long at most: the crystal only goes to players who hit him
-const CLOAK_FIRST_SHOT_MAX_MS = 5000;
 // loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
 // commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
 const EQUIPPED = /equipped/i;
@@ -180,11 +194,16 @@ if (cage) {
 }
 
 // the tab list's crystal widget ("Topaz: ✖ Not Found"); with no topaz line it counts as needed, the run was asked for
+// the crystal's own tab entry (" Topaz: ✖ Not Placed"), not a commission; the words decide, "Not Placed" has a ✖ too
 function topazNeeded() {
-  const line = Array.from(skyblock.tablist() || []).map(String).find((l) => /\btopaz\b/i.test(l));
-  if (!line) return true;
-  if (/not found|✖|❌/i.test(line)) return true;
-  return !/placed|found|✔|✓/i.test(line);
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => /^\s*topaz\s*:/i.test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
 }
 
 // a restored cage far from where bal is detected is from another lobby
@@ -209,6 +228,15 @@ on("chatReceive", (text) => {
   if (chat.length > 40) chat.shift();
 });
 
+// the action bar too: the veil may only announce itself there
+const bar = [];
+on("actionBar", (text) => {
+  const t = strip(text);
+  if (!VEIL_BAR.test(t)) return;
+  bar.push({ at: Date.now(), text: t });
+  if (bar.length > 20) bar.shift();
+});
+
 function chatSince(at, re) {
   return chat.find((c) => c.at >= at && re.test(c.text)) || null;
 }
@@ -227,61 +255,121 @@ function findCloakSlot() {
   return -1;
 }
 
+// the six invisible charged creepers the veil puts around you
+function veilCreepers() {
+  return Array.from(entity.near(VEIL_CREEPER_RADIUS)).filter((e) => /creeper/i.test(e.type || "")).length;
+}
+
+// the cast itself: sword in hand, right click, back to the bow, a few ticks apart (the fight lets go of right click
+// and holdBow leaves the slot alone while it runs)
+function cloakCastTick(c) {
+  const q = c.seq;
+  const now = Date.now();
+  if (q.phase === "swap") {
+    if (player.heldItemSlot() !== c.slot) {
+      player.setHeldItemSlot(c.slot);
+      return;
+    }
+    if (now - q.at < CLOAK_SWAP_MS) return;
+    player.rightClick();
+    q.phase = "clicked";
+    q.at = now;
+    c.usedAt = now;
+    log("CLOAK", `right clicked the Wither Cloak in slot ${c.slot + 1} (#${c.tries}, during ${run.step})`);
+    return;
+  }
+  if (now - q.at < CLOAK_AFTER_CLICK_MS) return;
+  if (q.back >= 0 && q.back !== c.slot) player.setHeldItemSlot(q.back);
+  c.seq = null;
+  run.holdAfter = now + USE_AFTER_CLOAK_MS;
+  c.nextUse = now + CLOAK_CONFIRM_MS;
+}
+
 // keeps the creeper veil up while run.cloak.wanted; called every tick
 function cloakTick() {
   const c = run && run.cloak;
   if (!c || c.gaveUp) return;
+  if (c.seq) return cloakCastTick(c);
+  const now = Date.now();
   const on = lastChat(run.startedAt, VEIL_ON), off = lastChat(run.startedAt, VEIL_OFF);
-  const active = !!on && (!off || on.at > off.at);
-  if (active !== c.active) {
-    c.active = active;
+  // only a line newer than the last one taken counts (an old "activated" mustn't turn it back on after it ran out)
+  const barOn = c.usedAt ? bar.find((b) => b.at >= c.usedAt && b.at > c.lineAt) : null;
+  const creepers = c.usedAt && now - c.usedAt < VEIL_MAX_MS ? veilCreepers() : 0;
+  let seen = null, how = null;
+  if (on && on.at >= (c.usedAt || 0) - 500 && on.at > c.lineAt && (!off || on.at > off.at)) [seen, how] = [`chat "${on.text}"`, "chat"];
+  else if (barOn) [seen, how] = [`action bar "${barOn.text}"`, "bar"];
+  else if (creepers >= VEIL_CREEPERS) [seen, how] = [`${creepers} creepers around you`, "creepers"];
+  if (seen && how !== veilSign) {
+    veilSign = how;
+    script.set("veilSign", how);
+  }
+  if (seen && (!c.active || c.assumedFor)) {
+    c.assumedFor = 0;
+    c.confirmedFor = c.usedAt;
+    if (how === "chat") c.lineAt = on.at;
+    else if (how === "bar") c.lineAt = barOn.at;
+    c.active = true;
+    c.everOn = true;
     c.tries = 0;
-    if (active) {
-      c.everOn = true;
-      c.onAt = on.at;
-    } else {
-      // out of mana turns it off; it can only come back once the cooldown from switching it on is over
-      c.nextUse = Math.max(c.nextUse, (c.onAt || 0) + CLOAK_COOLDOWN_MS);
+    c.onAt = c.usedAt || now;
+    c.nextUse = c.onAt + CLOAK_RECAST_MS;
+    log("CLOAK", `creeper veil on (${seen})`);
+  }
+  if (c.active && off && off.at > c.onAt) {
+    c.active = false;
+    c.nextUse = Math.max(now, c.onAt + CLOAK_COOLDOWN_MS);
+    log("CLOAK", `creeper veil off ("${off.text}")`);
+  }
+  // it runs out after 10s at most: off by then whatever was seen
+  if (c.active && now - c.onAt >= VEIL_MAX_MS) {
+    c.active = false;
+    c.nextUse = Math.max(now, c.onAt + CLOAK_RECAST_MS);
+  }
+  // nothing to see after a use: when it has shown before, the use failed (cast again, a few times); when it never
+  // has, it may simply not show, so take it as on and recast on the 10s cycle
+  const silentFor = c.usedAt && !c.active && !c.assumedFor && c.confirmedFor !== c.usedAt ? now - c.usedAt : 0;
+  if (veilSign && silentFor >= CLOAK_CONFIRM_MS && c.tries < CLOAK_TRIES) {
+    if (now >= c.nextUse && c.loggedRetryFor !== c.usedAt) {
+      c.loggedRetryFor = c.usedAt;
+      log("CLOAK", `no sign of the veil ${(silentFor / 1000).toFixed(1)}s after the click (it shows by ${veilSign}), clicking again`);
     }
-    log("CLOAK", active ? `creeper veil on ("${on.text}")` : `creeper veil off ("${off.text}")`);
+  } else if (silentFor >= CLOAK_CONFIRM_MS && silentFor < VEIL_MAX_MS && c.tries >= 1) {
+    c.assumedFor = c.usedAt;
+    c.active = true;
+    c.everOn = true;
+    c.onAt = c.usedAt;
+    c.nextUse = c.usedAt + CLOAK_RECAST_MS;
+    if (!c.assumedLogged) {
+      c.assumedLogged = true;
+      log("CLOAK", veilSign ? `no sign of the veil after ${c.tries} clicks: taking it as on and casting again every 10.4s` : "no chat, action bar or creepers for the veil: taking it as on and casting again every 10.4s");
+    }
   }
   // a cooldown reply means the use did nothing: wait it out without counting it as a try
   const cd = c.usedAt ? chatSince(c.usedAt, VEIL_COOLDOWN) : null;
   if (cd && cd.at !== c.cdAt) {
     c.cdAt = cd.at;
+    c.active = false;
     c.tries = Math.max(0, c.tries - 1);
     const secs = /(\d+(?:\.\d+)?)\s*s/i.exec(cd.text);
     c.nextUse = cd.at + (secs ? parseFloat(secs[1]) * 1000 + 250 : CLOAK_COOLDOWN_WAIT_MS);
-    log("CLOAK", `on cooldown ("${cd.text}"), next use in ${((c.nextUse - Date.now()) / 1000).toFixed(1)}s`);
+    log("CLOAK", `on cooldown ("${cd.text}"), next use in ${((c.nextUse - now) / 1000).toFixed(1)}s`);
   }
-  if (!c.wanted || active || Date.now() < c.nextUse) return;
-  if (c.tries >= CLOAK_TRIES) {
-    c.gaveUp = true;
-    log("WARN", `creeper veil never came on after ${c.tries} uses of slot ${c.slot + 1}, fighting without it`);
-    return;
-  }
+  if (!c.wanted || c.active || now < c.nextUse) return;
   // the fight stops holding while cloakDue(), so this settles within USE_SETTLE_MS
   if (!useReleased()) return;
-  player.useItem(c.slot);
-  run.holdAfter = Date.now() + USE_AFTER_CLOAK_MS;
   c.tries++;
-  c.usedAt = Date.now();
-  c.nextUse = c.usedAt + CLOAK_CONFIRM_MS;
-  log("CLOAK", `using the cloak in slot ${c.slot + 1} (#${c.tries}, during ${run.step})`);
+  c.assumedFor = 0;
+  c.seq = { phase: "swap", at: now, back: run.bowSlot !== undefined && run.bowSlot >= 0 ? run.bowSlot : player.heldItemSlot() };
+  player.setHeldItemSlot(c.slot);
 }
 
 // true while the fight should keep right click up for the cloak: until the veil first comes on (capped, so a cloak
 // that never answers can't cost the crystal), and after that only for the moment of a re-use
 function cloakDue() {
   const c = run && run.cloak;
+  if (c && c.seq) return true;
   if (!c || !c.wanted || c.active || c.gaveUp) return false;
-  if (!c.everOn) {
-    if (Date.now() - (run.fightAt || Date.now()) < CLOAK_FIRST_SHOT_MAX_MS) return true;
-    if (!c.firstShotLogged) {
-      c.firstShotLogged = true;
-      log("CLOAK", `no creeper veil ${CLOAK_FIRST_SHOT_MAX_MS / 1000}s into the fight, shooting without it for now`);
-    }
-  }
+  // let go of right click only for the moment a cast is due, never to wait for the veil
   return Date.now() >= c.nextUse;
 }
 
@@ -300,15 +388,16 @@ function cloakSetup() {
     log("CLOAK", "Wither Cloak option is on but there's no Wither Cloak Sword in the hotbar, fighting without it");
     return null;
   }
-  return { slot, wanted: false, active: false, everOn: false, onAt: 0, tries: 0, usedAt: 0, cdAt: 0, nextUse: 0, gaveUp: false };
+  return { slot, wanted: false, active: false, everOn: false, onAt: 0, tries: 0, usedAt: 0, cdAt: 0, nextUse: 0, gaveUp: false, seq: null, assumedFor: 0, assumedLogged: false, confirmedFor: 0, lineAt: 0, loggedRetryFor: 0 };
 }
 
-// switched off so it stops draining mana; a later "de-activated" line just confirms it
+// not switched off: it runs out within 10s on its own and only costs mana on a blocked hit, and a toggle while it's
+// already out (it can't always be seen) would switch it on again
 function cloakOff() {
-  if (!run.cloak || !run.cloak.active) return;
-  hold(false);
-  player.useItem(run.cloak.slot);
-  log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
+  if (!run.cloak) return;
+  run.cloak.wanted = false;
+  if (run.cloak.seq && run.cloak.seq.back >= 0) player.setHeldItemSlot(run.cloak.seq.back);
+  run.cloak.seq = null;
 }
 
 // /loadout, click the loadout's slot (3 per row from slot 14), wait for the "equipped" line, then onDone and `next`.
@@ -367,6 +456,45 @@ const loadoutSwap = () => !!swapSetting.value;
 const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
 const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
 
+// knocked or slipped off the ledge mid-fight (into the lava, 2026-10-21: it kept aiming and shooting from there).
+// the steps that need the ledge check it every tick: in lava, below it or wandered off means travel back first
+const LEDGE_STEPS = ["fightLoadout", "wait", "grow", "fight", "claim"];
+const LEDGE_DROP = 1.5;
+const LEDGE_WANDER = 3;
+const LEDGE_FALLS = 4;
+function offLedge() {
+  const p = player.pos();
+  const feet = String(world.blockAt(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) || "");
+  if (/lava/.test(feet)) return "in lava";
+  if (p.y < run.stand.y - LEDGE_DROP) return `${(run.stand.y - p.y).toFixed(1)} below the ledge`;
+  const flat = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
+  if (flat > LEDGE_WANDER) return `${flat.toFixed(1)} off the ledge`;
+  return null;
+}
+
+function checkLedge() {
+  if (!LEDGE_STEPS.includes(run.step)) return false;
+  const why = offLedge();
+  if (!why) return false;
+  run.ledgeFalls = (run.ledgeFalls || 0) + 1;
+  if (run.ledgeFalls > LEDGE_FALLS) {
+    finish(false, `kept leaving the ledge (${why})`);
+    return true;
+  }
+  // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
+  run.resumeStep = run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : "wait";
+  hold(false);
+  releaseControls();
+  if (run.cloak && run.cloak.seq) {
+    if (run.cloak.seq.back >= 0) player.setHeldItemSlot(run.cloak.seq.back);
+    run.cloak.seq = null;
+  }
+  Object.assign(run, { aim: null, lookAt: 0, drop: null });
+  log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
+  enter("travel");
+  return true;
+}
+
 function toClaim() {
   rotation.generalStopRotation();
   hold(false);
@@ -409,6 +537,7 @@ function releaseControls() {
 // or the game caused, and a missing bow, never retry
 const RECOVER = {
   travel: { to: "travel", reset: () => ({}) },
+  claim: { to: "claim", reset: () => ({ claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0, claimRounds: 0 }) },
   fight: { to: "wait", reset: () => ({ cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null }) },
 };
 
@@ -559,6 +688,8 @@ function cubeBySize() {
 
 // false until the bow is in hand; finishes the run if there's none
 function holdBow() {
+  // the cloak cast has the sword in hand for a moment
+  if (run.cloak && run.cloak.seq) return false;
   if (run.bowSlot === undefined) {
     run.bowSlot = findBowSlot();
     const item = run.bowSlot >= 0 ? player.itemInfo(run.bowSlot) : null;
@@ -591,6 +722,10 @@ function couldBeBal(e) {
   return true;
 }
 
+// a death in the fight: a second lower size this long after the first drop, or the drop held this long
+const DEATH_STEP_MIN_MS = 400;
+const DEATH_HOLD_MS = 2500;
+
 const sizeOf = (hp) => (hp <= DORMANT_HP ? 1 : Math.round(Math.sqrt(hp)));
 
 // his hp on the spawn block says where he is in his cycle: growing (full at fullAt), shrinking (died at killAt) or
@@ -607,8 +742,16 @@ function readPhase(prevHp, hp, prevAt) {
     if (s > fullSize) fullSize = s;
     sig = { bal: "grow", size: s, startAt: now - (s - 1) * stepMs, fullAt: now + (fullSize - s) * stepMs };
   } else if (prevHp != null && hp < prevHp) {
-    sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
-  } else if (prevHp == null && hp < DORMANT_HP) {
+    // one size step down isn't a death: hits from other players knock him down a size while he's alive (529 -> 484
+    // 0.26s apart, alive and fightable, read as dead and left, 2026-10-21). a death shrinks him one size every step
+    // time, so it takes two drops in a row at that pace
+    const gap = prevAt ? now - prevAt : 0;
+    const timed = gap >= stepMs * 0.5 && gap <= stepMs * 2.5;
+    run.downSteps = timed ? (run.downSteps || 0) + 1 : 0;
+    if (run.downSteps >= 2) sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
+    else log("PHASE", `down a size (hp ${prevHp} -> ${hp}${gap ? `, ${(gap / 1000).toFixed(2)}s after the last` : ""}): not called dead until he keeps shrinking at his step pace`);
+  }
+  if (prevHp != null && hp > prevHp) run.downSteps = 0; else if (prevHp == null && hp < DORMANT_HP) {
     sig = { bal: "dormant", killBy: now - (fullSize - 1) * stepMs };
   }
   if (!sig) return;
@@ -652,17 +795,34 @@ function fightTick() {
     return enter("wait");
   }
   if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
-  // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
-  if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+  // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09. one whole step down can also be
+  // a hit from someone else while he's alive, so a death needs a second, lower step, or the same low size held for
+  // DEATH_HOLD_MS; a rise or a fraction (he's taking damage, so alive) calls it off
+  if (cube && cube.health !== null && run.drop) {
+    const d = run.drop;
+    if (cube.health > d.hp || !isSizeSquare(cube.health)) {
+      log("BOSS", `hp ${d.hp} -> ${cube.health} after the drop: still alive, fighting on`);
+      run.drop = null;
+    } else if (cube.health < d.hp && Date.now() - d.at >= DEATH_STEP_MIN_MS) d.confirmed = `shrank again to ${cube.health}`;
+    else if (Date.now() - d.at >= DEATH_HOLD_MS) d.confirmed = `held at ${cube.health} for ${(DEATH_HOLD_MS / 1000).toFixed(1)}s`;
+  } else if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+    run.drop = { hp: cube.health, from: run.fightHp, at: Date.now() };
+    log("BOSS", `hp ${run.fightHp} -> ${cube.health}, a whole size down: checking it's a death before leaving him`);
+  }
+  if (cube && run.drop && run.drop.confirmed) {
+    const d = run.drop;
+    run.drop = null;
+    log("BOSS", `death confirmed: ${d.confirmed}`);
     // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
     if (!run.shots) {
-      log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
-      readPhase(run.fightHp, cube.health, 0);
+      log("BOSS", `shrinking (hp ${d.from} -> ${cube.health}) before we shot, waiting for the respawn`);
+      run.downSteps = 1;
+      readPhase(d.hp, cube.health, d.at);
       run.hp = null;
       run.fightHp = 0;
       return enter("wait");
     }
-    log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
+    log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${d.from} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
     fullSize = sizeOf(run.fightHp);
     return toClaim();
   }
@@ -746,7 +906,9 @@ const STEPS = {
     run.trip = null;
     if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
     log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
-    enter(afterLedge());
+    const back = run.resumeStep;
+    run.resumeStep = null;
+    enter(back || afterLedge());
   },
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
@@ -767,7 +929,6 @@ const STEPS = {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
         run.fightAt = Date.now();
-        if (run.cloak && !run.cloak.active && !run.cloak.gaveUp) log("CLOAK", "Bal is up and the creeper veil isn't on yet: holding fire for it");
         return enter("fight");
       }
       if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);
@@ -826,8 +987,16 @@ const STEPS = {
       const got = chatSince(run.firstClickAt, CRYSTAL_CLAIMED) || chatSince(run.firstClickAt, CRYSTAL_ALREADY);
       if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
       if (run.claimClicks >= CLAIM_CLICKS) {
-        if (Date.now() - run.clickedAt > CLAIM_WAIT_MS) finish(true, `clicked the crystal ${run.claimClicks}x, no claim message seen (check chat)`);
-        return;
+        if (Date.now() - run.clickedAt <= CLAIM_WAIT_MS) return;
+        // the tab list settles it: clicks with no reply aren't a claim (19:51, three clicks that missed, marked done)
+        if (!topazNeeded()) return finish(true, `tab list says the Topaz is found (no claim line after ${run.claimClicks} clicks)`);
+        if (!run.claimRounds || run.claimRounds < CLAIM_ROUNDS) {
+          run.claimRounds = (run.claimRounds || 0) + 1;
+          log("CLAIM", `no claim line after ${run.claimClicks} clicks and the tab list still needs the Topaz: another round (${run.claimRounds}/${CLAIM_ROUNDS})`);
+          Object.assign(run, { claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0 });
+          return;
+        }
+        return finish(false, `crystal never claimed: ${CLAIM_CLICKS * (CLAIM_ROUNDS + 1)} clicks, no claim line, Topaz still not found`);
       }
       if (Date.now() - run.clickedAt < CLAIM_RETRY_MS) return;
     }
@@ -842,6 +1011,16 @@ const STEPS = {
     }
     if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
     const block = player.mouseOverBlock();
+    // only a click with the crosshair on the claim block gets a reply: every "on nothing" click went unanswered
+    const onIt = block && block.x === b.x && block.y === b.y && block.z === b.z;
+    if (!onIt && Date.now() - run.lookAt < CLAIM_LOOK_MS) {
+      if (Date.now() - (run.reaimAt || 0) > 250) {
+        run.reaimAt = Date.now();
+        rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+      }
+      return;
+    }
+    if (!onIt) log("WARN", `crosshair never landed on the claim block in ${CLAIM_LOOK_MS / 1000}s (on ${block ? `${block.x} ${block.y} ${block.z}` : "nothing"}), clicking anyway`);
     const ok = player.leftClick();
     run.claimClicks = (run.claimClicks || 0) + 1;
     run.clickedAt = Date.now();
@@ -911,6 +1090,8 @@ on("tick", () => {
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+  if (checkLedge()) return;
+  if (!run) return;
   cloakTick();
   if (!run) return;
   STEPS[run.step]();

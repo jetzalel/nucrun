@@ -460,7 +460,10 @@ module.exports = function createTravel(opts) {
     const warpable = !walkOnly() && player.etherwarpSlot() >= 0 && Date.now() - noWarpAt > RESCAN_MS;
     // the goal itself first, when the planner could take it from here
     const wl = warpable && warpLanding();
-    if (wl && !t.stuckPlanner && d <= Math.min(PLANNER_RANGE, t.retryD) && Date.now() >= t.plannerRetryAt && !unloaded(wl)) {
+    // a planner miss further out holds the next try until 20 blocks closer, but with no walkable hop at all and a
+    // rescan already empty there's no getting closer: try again from here (bal sat 30.6 out for 20s, 19:50)
+    const closeEnough = d <= Math.min(PLANNER_RANGE, t.retryD) || (t.rescans >= 1 && d <= PLANNER_RANGE);
+    if (wl && !t.stuckPlanner && closeEnough && Date.now() >= t.plannerRetryAt && !unloaded(wl)) {
       t.stuckPlanner = true;
       if (wl.edge) t.hopLanding = wl;
       toPlanner(`no walkable hop, ${d.toFixed(1)} out, trying the planner on ${wl.edge ? wl.label : "the goal"}`);

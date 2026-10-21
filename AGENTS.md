@@ -233,10 +233,16 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `/warp nucleus` from anywhere in the Hollows is a possible shortcut; Goblin measures how long it takes
   (command to landing) and only takes it when the route from the nucleus wins by 1.5 s. Whether the king's stench
   survives the warp is unverified (the Nucleus Shortcut setting is there to switch it off).
-- Wither Cloak Sword: using it toggles the creeper veil (chat `Creeper Veil Activated!` / `De-activated!`, assumed
-  from the item; unverified in game). The veil gets around Bal's hit cooldown, so Bal's fight keeps it on.
+- Wither Cloak Sword (wiki): a right click with the sword **in hand** toggles the creeper veil. It lasts 10 s at most,
+  switching it on is free with a 10 s cooldown from switching it on (5 s after switching it off yourself), swapping
+  away keeps it on, and it spawns six invisible charged creepers around you. `player.useItem(slot)` (swap, use, swap
+  back in one tick) never switched it on (2026-10-21, three uses, no sign), so Bal holds the sword ~120 ms, right
+  clicks, then swaps back, and recasts every ~10.4 s. Its chat lines (`Creeper Veil Activated!`) are still unverified:
+  Bal reads chat, the action bar or the creepers, saves which one worked (`veilSign`), and without any sign takes it
+  as on. The veil gets around Bal's hit cooldown, so Bal's fight keeps it on.
 - Bal: one persistent magma cube per lobby, hp = size². Dormant 0.1, grows after "The ground starts to shake...",
-  full hp all fight, shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
+  full hp all fight (a hit can still knock him one size down while alive: 529 -> 484 in 0.26 s, so one step is never a
+  death; a death shrinks him one size every ~1 s), shrinks back on his spawn block when he dies (no death message to rely on; the kill chat only
   shows to whoever lands it). Polinex's Bal detection tracks a barrier in the cage, not Bal. Bal's hp tops out at 784
   (size 28), even with his nametag up (read 200 and 576 in a fight). Yogs are magma cubes too: one near his spawn
   read 1024/1024 (size 32), then 34949 once its tag loaded, and got locked and shot. Any cube over 900 hp is ruled out

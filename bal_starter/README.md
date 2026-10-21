@@ -56,12 +56,14 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
-   With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run switches the creeper veil on as soon as
-   it's on the ledge, before Bal is up. Switching it on costs no mana but has a 10 s cooldown. The veil gets around his
-   hit cooldown. The first arrow waits for the veil (5 s at most once he's up). The run follows the veil's on/off
-   chat. If the veil drops mid-fight (out of mana), the run lets go of right click and uses the sword again once
-   the 10 s cooldown is over. A cooldown reply waits out its seconds. With no reply, the run tries 3 times. Nothing
-   is used after he dies, and the veil is switched off when the run ends (`CLOAK` lines).
+   With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run casts the creeper veil as soon as it's on
+   the ledge, before Bal is up: it lets go of right click, holds the sword for ~120 ms, right clicks it, then goes
+   back to the bow (a right click with the sword in hand toggles the veil; `player.useItem` never switched it on).
+   The veil gets around his hit cooldown, lasts 10 s at most and has a 10 s cooldown from switching it on, so it's
+   cast again every ~10.4 s through the fight. The first arrow waits for it (5 s at most once he's up). "On" is read
+   from chat, the action bar or its six charged creepers around you, and whichever showed is remembered; once one is
+   known, a click with no sign is clicked again (3 times). With no sign ever seen, it's taken as on. A cooldown reply
+   waits out its seconds. Nothing is used after he dies, and it's left to run out at the end (`CLOAK` lines).
 4. **claim**: face the roof block and left click until `CRYSTAL FOUND` (`already obtained this Crystal` = done): up to
    3 clicks, the next 2.5 s after one goes unanswered (lag swallowed a first click once).
 
@@ -70,8 +72,9 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 - Holding right click with `player.setKey("use", true)`: whether a held shortbow keeps firing (the dry run assumes
   one arrow per tick held). `SHOOT holding right click` lines count the holds.
 - Loadout Swap: confirmation assumed from an `Equipped Loadout N` chat line; with none after 3 clicks it carries on.
-- The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`, and a cooldown
-  line containing `on cooldown` (with its seconds, e.g. `3s`, if present).
+- The Wither Cloak cast (hold, right click, swap back) and which sign of the veil shows: chat lines assumed
+  `Creeper Veil Activated!` / `De-activated!`, the action bar, or its charged creepers. A cooldown line is assumed
+  to contain `on cooldown` (with its seconds, e.g. `3s`, if present).
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).
 

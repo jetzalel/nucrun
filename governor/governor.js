@@ -205,7 +205,7 @@ module.exports = function createGovernor(env) {
     }
     log("BAL", `fightable in ~${left.toFixed(0)}s (${env.balTimer.describe()}): doing the rest first, ~${go.totalS.toFixed(0)}s vs ~${stay.totalS.toFixed(0)}s staying`);
     g.expectAbort = true;
-    mod.stop();
+    mod.stop(`Bal is fightable in ~${left.toFixed(0)}s, doing the rest first`);
     g.forceWarp = ALWAYS_NUC;
     g.task = null;
     enter("plan");
@@ -221,7 +221,7 @@ module.exports = function createGovernor(env) {
     if (!g) return;
     const live = g.task && env.modules[g.task] && env.modules[g.task].enabled();
     g.expectAbort = true;
-    if (live) env.modules[g.task].stop();
+    if (live) env.modules[g.task].stop(reason);
     const secs = ((Date.now() - g.startedAt) / 1000).toFixed(1);
     log("END", `${ok ? "ok" : "stopped"} after ${secs}s: ${reason}; done ${Object.keys(g.done).join(", ") || "none"}`);
     env.say(ok ? `§a${reason} (${secs}s)` : `§c${reason}`);
@@ -428,7 +428,7 @@ module.exports = function createGovernor(env) {
       log("PAUSE", `${reason}${g.task ? `, dropping ${g.task}` : ""}`);
       if (g.task && env.modules[g.task] && env.modules[g.task].enabled()) {
         g.expectAbort = true;
-        env.modules[g.task].stop();
+        env.modules[g.task].stop(reason);
       }
       g.paused = true;
     },

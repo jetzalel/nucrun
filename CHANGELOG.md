@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21: Bal goes back to the ledge when knocked off it (user)
+
+### Fixed
+- Knocked off the ledge into the lava mid-fight, the run kept aiming and shooting from there. Every tick of the steps
+  that need the ledge (fightLoadout, wait, grow, fight, claim) now checks for lava at your feet, more than 1.5 below
+  the ledge, or more than 3 blocks off it; any of those lets go of right click, travels back to the ledge and picks
+  up where it was (a fight starts over from wait, a claim carries on). More than 4 falls in one run fails it.
+  Harness: `LAVA=1 node dev/bal_dry.js bal_starter`.
+
+### Not yet tested in game
+- Getting out of the lava (shared travel, etherwarp from where you landed).
+
 ## 2026-10-21: Bal claim only counts when it lands, travel retries the planner when stuck (user)
 
 ### Fixed

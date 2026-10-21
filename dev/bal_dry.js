@@ -20,7 +20,9 @@ global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SET
 global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
 // cage anchor (700, 51, 466): barriers x 695..705 z 461..471 on two layers
 const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y === 51 || y === 52);
-global.world = { blockAt: (x, y, z) => (barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
+// LAVA=1: knocked off the ledge into lava 5 shots into the fight, back on the ledge the next tick
+let fellAt = 0;
+global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
@@ -92,6 +94,8 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (t > 6) { bal.x = 705; }
   }
   if (veil && now - veilOnAt >= 10000) veil = false;
+  if (process.env.LAVA && shots >= 5 && !fellAt) { fellAt = now; P.y = 52; }
+  if (fellAt && P.y < 60 && now - fellAt >= 50) P.y = 64;
   if (process.env.CLOAK === "drop" && veil && shots === 10 && !veilDropped) { veilDropped = true; veil = false; emit("chatReceive", "Creeper Veil De-activated!"); }
   // KILLSHOTS (default 20) shots kill him: his hp drops a whole size step
   if (useDown && !veil && process.env.CLOAK && !process.env.NOCLOAKOPT) shotsBare++;
@@ -101,4 +105,4 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   if (useDown) { shots++; heldTicks++; }
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

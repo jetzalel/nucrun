@@ -458,6 +458,45 @@ const loadoutSwap = () => !!swapSetting.value;
 const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
 const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
 
+// knocked or slipped off the ledge mid-fight (into the lava, 2026-10-21: it kept aiming and shooting from there).
+// the steps that need the ledge check it every tick: in lava, below it or wandered off means travel back first
+const LEDGE_STEPS = ["fightLoadout", "wait", "grow", "fight", "claim"];
+const LEDGE_DROP = 1.5;
+const LEDGE_WANDER = 3;
+const LEDGE_FALLS = 4;
+function offLedge() {
+  const p = player.pos();
+  const feet = String(world.blockAt(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) || "");
+  if (/lava/.test(feet)) return "in lava";
+  if (p.y < run.stand.y - LEDGE_DROP) return `${(run.stand.y - p.y).toFixed(1)} below the ledge`;
+  const flat = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
+  if (flat > LEDGE_WANDER) return `${flat.toFixed(1)} off the ledge`;
+  return null;
+}
+
+function checkLedge() {
+  if (!LEDGE_STEPS.includes(run.step)) return false;
+  const why = offLedge();
+  if (!why) return false;
+  run.ledgeFalls = (run.ledgeFalls || 0) + 1;
+  if (run.ledgeFalls > LEDGE_FALLS) {
+    finish(false, `kept leaving the ledge (${why})`);
+    return true;
+  }
+  // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
+  run.resumeStep = run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : "wait";
+  hold(false);
+  releaseControls();
+  if (run.cloak && run.cloak.seq) {
+    if (run.cloak.seq.back >= 0) player.setHeldItemSlot(run.cloak.seq.back);
+    run.cloak.seq = null;
+  }
+  Object.assign(run, { aim: null, lookAt: 0, drop: null });
+  log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
+  enter("travel");
+  return true;
+}
+
 function toClaim() {
   rotation.generalStopRotation();
   hold(false);
@@ -869,7 +908,9 @@ const STEPS = {
     run.trip = null;
     if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
     log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
-    enter(afterLedge());
+    const back = run.resumeStep;
+    run.resumeStep = null;
+    enter(back || afterLedge());
   },
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
@@ -1051,6 +1092,8 @@ on("tick", () => {
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+  if (checkLedge()) return;
+  if (!run) return;
   cloakTick();
   if (!run) return;
   STEPS[run.step]();

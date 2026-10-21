@@ -76,6 +76,7 @@ const CASES = [
   ["bal: already full on his spawn when we get there, fights at once", "bal_dry.js", [mod("bal_starter")], { ARRIVE: "full" }, [/^0\.\d\ds BOSS up: hp 676, full size 26/m, /SUMMARY Bal: ok/], [/steady for/, /PHASE/]],
   ["bal: fights the moment he reaches full size, no steady wait", "bal_dry.js", [mod("bal_starter")], { GROW: "26" }, [/up: hp 676, full size 26/, /SUMMARY Bal: ok/], [/steady for/]],
   ["bal: one size down from someone's hit isn't a death, he's fought", "bal_dry.js", [mod("bal_starter")], { HIT: "1" }, [/PHASE down a size \(hp 529 -> 484/, /STEP fight/, /SUMMARY Bal: ok/], [/PHASE shrinking/, /SIGNAL dead/]],
+  ["bal: knocked into the lava mid-fight, back to the ledge, fight carries on", "bal_dry.js", [mod("bal_starter")], { LAVA: "1" }, [/WARN in lava at .* during fight: going back to the ledge first \(1\/4\)/, /STEP travel[\s\S]*STEP wait[\s\S]*STEP fight[\s\S]*SUMMARY Bal: ok/], []],
   ["bal: shrinking on arrival is read as a kill with its time", "bal_dry.js", [mod("bal_starter")], { SHRINK: "1" }, [/PHASE shrinking: size 22, died ~4\.0s ago/, /SIGNAL dead size 16 killAt -10\.0s/], [/STEP fight/, /STEP grow/]],
   ["bal: only the yog loaded, never locked", "bal_dry.js", [mod("bal_starter")], { ONLYYOG: "1" }, [/ruled out for this lobby/], [/locked cube 179792/, /STEP fight/]],
   ["locate: jungle offset learned, used next lobby", "locate_dry.js", [repo, "jungle"], {}, [/reached step toGuardian[\s\S]*reached step toGuardian/]],

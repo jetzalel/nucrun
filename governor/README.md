@@ -21,8 +21,10 @@ the first lobby re-learns them like the first run did.
 3. **After every module it warps to the nucleus** for now (`ALWAYS_NUC`, #16): straight-line pricing sent Goblin
    walking out of Precursor City's maze. Only the first leg, from wherever you start, can still be walked. After Jungle
    it would warp anyway: the temple blocks every teleport item. Starting the macro inside the temple warps first too.
-4. Bal goes first when he's up, or when his respawn shake will come before we'd get there (at least 5 s ahead).
-   Otherwise his wait is part of the timing, so he's fitted in where the wait costs least.
+4. Bal goes first when he's up, or when he'll be fightable (respawn + ~25 s growth, `fightableAt()`) within the leg
+   to him + 5 s, so the run arrives as he can be fought instead of standing through his growth. Otherwise his wait is
+   part of the timing, so he's fitted in where the wait costs least. Already at his ledge, staying vs leaving still
+   goes by his respawn (the run only leaves a dormant Bal when the rest clearly wins).
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
 6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
    lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.

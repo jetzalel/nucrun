@@ -27,6 +27,9 @@ const commands = [];
 const freeSlot = () => [...Array.from({ length: 27 }, (_, i) => i + 9), ...Array.from({ length: 9 }, (_, i) => i)].find((s) => !inv[s]);
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.math = { randomInt: (a, b) => a };
+const handlers = {};
+global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
+let gfsAt = 0, sacksReply = null;
 global.skyblock = { price: () => 1000 };
 global.player = {
   itemInfo: (s) => inv[s],
@@ -34,13 +37,15 @@ global.player = {
   sendCommand: (c) => {
     commands.push(c);
     const m = /^gfs goblin_egg (\d+)$/.exec(c);
+    if (m) gfsAt = now;
     if (m && sackEggs > 0) arrive = { at: now + 500, count: Math.min(sackEggs, +m[1]) };
+    else if (m && which !== "silentsacks") sacksReply = now + 250;
     if (c === "av" && menuOpens) opening = now + 300;
   },
 };
 global.helper = {
   bazaarBuy: (cfg) => {
-    logs.push(`BUY ${cfg.item} x${cfg.amount} max ${cfg.maxCost}`);
+    logs.push(`BUY ${cfg.item} x${cfg.amount} max ${cfg.maxCost} (${now - gfsAt}ms after the gfs)`);
     const h = { running: () => !buyDone, successful: () => true, error: () => null, bought: () => cfg.amount, spent: () => 1000 * cfg.amount, stop: () => {} };
     buyDone = { at: now + 2000, h, cfg };
     return h;
@@ -72,6 +77,7 @@ function pump(g) {
   for (let i = 0; i < 2000 && !res; i++) {
     now += 50;
     if (opening && now >= opening) { open = true; opening = null; }
+    if (sacksReply && now >= sacksReply) { sacksReply = null; for (const h of handlers.chatReceive || []) h("§cYou have no Goblin Egg in your Sacks!"); }
     if (arrive && now >= arrive.at) { inv[freeSlot()] = { ...EGG, count: arrive.count }; sackEggs -= arrive.count; arrive = null; }
     if (buyDone && now >= buyDone.at) { inv[freeSlot()] = { ...EGG, count: buyDone.cfg.amount }; const d = buyDone; buyDone = null; d.cfg.onDone(d.h); }
     res = g.tick();

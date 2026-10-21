@@ -60,8 +60,9 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
 2. **approach**: walks the last bit if the planner landed more than 2.8 blocks out, and waits for his entity
    (entities only load nearby).
 3. **give**: face him and left click (user); a crosshair that misses him re-aims (counts as a try). Confirmed by
-   `[NPC] Professor Robot: That's not one of the compon...` (Mado's hand-in line), or by the apparatus leaving
-   the inventory. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
+   `[NPC] Professor Robot: That's not one of the compon-` (Mado's hand-in line, cut off) or `This will work just
+   fine`, or by the apparatus leaving the inventory. `...not one of the components I need!` is his refusal and never
+   counts. A click that didn't go out (`leftClick()` false) is retried next tick, not counted. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
    `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as
    taken too. With no apparatus at all the run clicks him once to check, and stops only if he doesn't say that.
 4. **toCrystal**: straight W walk with yaw re-aim and coast release, the same as the jungle crystal walk.

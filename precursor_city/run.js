@@ -10,7 +10,7 @@ const ROBOT_SEARCH = 96;
 const SAME_ROBOT_DIST_SQ = 16;
 const APPARATUS_MATCH = /precursor[ _]apparatus/i;
 // mado's nucleus utilities only trusts this line for the hand-in; his other lines follow it seconds apart
-const APPARATUS_TAKEN = /professor robot.*not one of the compon/i;
+const APPARATUS_TAKEN = /professor robot.*(not one of the compon(?!ents)|this will work just fine|opened its storage compartment)/i;
 const PART_TAKEN = /professor robot.*thank(s| you) for bringing/i;
 // apparatus already handed in this lobby: "[NPC] Professor Robot: You've already completed the task! Go claim your
 // crystal!" (chat mods may append "(x3)"); counts as taken, and is the only way through without an apparatus
@@ -53,6 +53,16 @@ const MIN_HEALTH = 10;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function floorAlong(a, b) {
+  const steps = Math.ceil(flatDist(a, b) * 2);
+  const y = Math.floor(a.y) - 1;
+  for (let i = 1; i <= steps; i++) {
+    const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps;
+    if (!world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y - 1, z })) return false;
+  }
+  return true;
+}
 // player.yaw() comes back unwound (-190 for 170)
 const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
@@ -160,7 +170,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   function finishEarly(reason) {
     script.chat(`§bPrecursor: §c${reason}`);
     tracer.stop(reason);
-    if (stats.active()) stats.end(false, reason);
+    if (!stats.active()) stats.begin();
+    stats.end(false, reason);
     onEnd(false);
   }
 
@@ -401,16 +412,12 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
       const onIt = crosshairOnRobot();
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (onIt && !player.leftClick()) return;
       run.tries++;
-      run.clickedAt = Date.now();
+      run.clickedAt = onIt ? Date.now() : 0;
       run.aimedAt = 0;
-      if (onIt) {
-        const ok = player.leftClick();
-        tracer.log("GIVE", `left click #${run.tries} on the robot ok=${ok} held="${player.heldItemName()}"`);
-      } else {
-        run.clickedAt = 0;
-        tracer.log("GIVE", `crosshair not on the robot after ${CROSSHAIR_WAIT_MS}ms, aiming again (try #${run.tries})`);
-      }
+      if (onIt) tracer.log("GIVE", `left click #${run.tries} on the robot held="${player.heldItemName()}"`);
+      else tracer.log("GIVE", `crosshair not on the robot after ${CROSSHAIR_WAIT_MS}ms, aiming again (try #${run.tries})`);
     },
 
     // straight W at the slab like the jungle crystal walk; nav takes over on a stall, a timeout or a long walk
@@ -420,7 +427,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       const target = run.stand;
       const d = flatDist(player.pos(), target);
       if (!run.crystalMode) {
-        const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target);
+        const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target) && floorAlong(player.pos(), target);
         tracer.log("CRYSTAL", `to ${fmt(target)} on ${run.stand.block} dist=${d.toFixed(2)} straight=${straight}`);
         if (straight) run.crystalMode = "direct";
         else return startCrystalNav("no straight walk");
@@ -501,10 +508,10 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       }
       const block = player.mouseOverBlock();
       const ent = entity.mouseOver();
-      const ok = player.leftClick();
+      if (!player.leftClick()) return;
       run.clicks++;
       if (!run.claimedAt) run.claimedAt = Date.now();
-      tracer.log("CLAIM", `left click #${run.clicks} ok=${ok} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
+      tracer.log("CLAIM", `left click #${run.clicks} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
       // a refusal usually means he's still talking, so wait longer before the next try
       run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
     },

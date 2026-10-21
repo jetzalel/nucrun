@@ -428,6 +428,7 @@ module.exports = function createRunner(tracer, onEnd) {
       const block = player.mouseOverBlock();
       const onIt = !!block && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && inSlotBox(block, s);
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (onIt && !player.leftClick()) return;
       run.aimedAt = 0;
       if (!onIt) {
         run.missedAims++;
@@ -437,9 +438,7 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       run.tries++;
       run.clickedAt = Date.now();
-      // a plain left click on the barrier (the user's call: no right click needed)
-      const ok = player.leftClick();
-      tracer.log("CLICK", `${s.name} #${run.tries} left click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
+      tracer.log("CLICK", `${s.name} #${run.tries} left click on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
     },
 
     pause() {

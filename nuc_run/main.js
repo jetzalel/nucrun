@@ -74,7 +74,7 @@ function storeFor(ns) {
   };
 }
 
-const SHARED = ["travel", "locate", "runstat", "storage"];
+const SHARED = ["travel", "locate", "runstat", "storage", "loadout"];
 const handles = {};
 // every module's settings go on the macro's page instead of their own cards, one section shown at a time
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
@@ -278,7 +278,11 @@ function lobbyChanged() {
 let tickNo = 0;
 let wasPaused = false;
 on("tick", () => {
-  while (chat.length) balTimer.onChat(chat.shift());
+  while (chat.length) {
+    const line = chat.shift();
+    balTimer.onChat(line);
+    governor.onChat(line);
+  }
   while (runEvents.length) {
     const e = runEvents.shift();
     governor.onRunEvent(e.key, e.ev);

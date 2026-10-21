@@ -24,7 +24,7 @@ function legSeconds(m, from, to) {
 // the faster way from `from` to `to`: { warp, seconds }
 function chooseLeg(m, from, to) {
   const direct = legSeconds(m, from, to);
-  const viaNuc = m.nucWarpS + legSeconds(m, m.nucleus, to);
+  const viaNuc = m.nucWarpLocked ? Infinity : m.nucWarpS + legSeconds(m, m.nucleus, to);
   return viaNuc + NUC_MARGIN_S < direct ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc };
 }
 
@@ -36,7 +36,7 @@ function simulate(m, order, pos, forceWarp) {
   const legs = [];
   for (const task of order) {
     let leg;
-    if (mustWarp) {
+    if (mustWarp && !m.nucWarpLocked) {
       const s = m.nucWarpS + legSeconds(m, m.nucleus, task.start);
       leg = { warp: true, forced: true, seconds: s, direct: Infinity, viaNuc: s };
     } else leg = chooseLeg(m, at, task.start);

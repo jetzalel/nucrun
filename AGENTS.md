@@ -58,6 +58,8 @@ The standalone module folders keep working on their own.
   Only Divan has it so far (its Tools From Storage step); the jungle key and precursor apparatus will reuse it with
   an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
 - `runstat.js`: **shared run stats, identical in every module** (see below).
+- `loadout.js`: **shared** `/loadout` swap (`createLoadoutSwap({ log, say }).tick(n)` → null while working, then
+  `{ ok, why }`); tracks the equipped loadout from `Equipped Loadout N` chat in every copy. Bal and Divan use it.
 
 ## Run stats and retries (`runstat.js`)
 
@@ -180,6 +182,10 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `nav.walkTo` on a long route it can't find freezes the game ~1.5 s per try; `etherwarp.scan` froze it ~7 s.
   Never run either on the client thread for long routes.
 - `chatReceive` runs on the network thread: only record there, act from the tick.
+- `player.leftClick()`/`rightClick()` and `player.setHeldItemSlot()` return false when nothing was sent, which happens
+  right after a hotbar swap or another click. Check the return value and retry next tick; never count it as a try.
+- A `player.sendCommand()` sent right after another can be dropped without any error. Confirm a command by the
+  game's reply (`Warping...`, the menu opening) and send it again if the reply never comes.
 - Several handlers for the same event are allowed (per `polinex.d.ts`), so a shared file like `travel.js` can
   register its own hook at load without the module wiring it up.
 - `nav.failed()` can still hold the **previous** walk's result for a tick or two after a new `nav.walkTo`. Never stop
@@ -208,9 +214,14 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   Chat mods can append a stack counter like ` (x3)` to repeated lines, so never anchor chat regexes at the end.
 - King Yolkar: `You must hurry! Get to the Goblin Queen before my stench escapes you!` means the stench from an
   earlier hand-in is still on; treat it as accepted. He stands on a platform: "in reach" must check height too.
+  The hand-in line is `This egg will help me stomach my pain.`; the effect shows as `King's Scent I` under Active
+  Effects in the tab list, lasts 20 min and ends on claiming Amber (or `foul stench has dissipated!`), so one egg
+  per claim, and none is needed while it is still on.
 - Professor Robot: `You've already completed the task! Go claim your crystal!` means the apparatus was already
   handed in this lobby; treat it as taken. Pattern for both: a run with nothing to hand over clicks the npc once to
-  ask, and only stops if he doesn't say it's done.
+  ask, and only stops if he doesn't say it's done. The apparatus hand-in is the cut-off `That's not one of the
+  compon-` then `Wait a minute. This will work just fine.`; a refusal is `That's not one of the components I need!
+  Bring me one of the missing components:` (same opening, so never match the bare prefix).
 - Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
 - Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`; all five placed gives `CRYSTAL NUCLEUS LOOT
   BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus` lands at (513.5, 106, 526.5).

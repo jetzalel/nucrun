@@ -12,7 +12,8 @@ const SAME_KING_DIST_SQ = 16;
 const EGG_NAME = /^goblin egg$/i;
 const EGG_ID = /^goblin_egg$/i;
 // the hand-in line; the first click usually only gets "You need my foul stench again? Bring me a Goblin Egg"
-const STENCH = /yolkar.*(well done|covering you in my foul stench)/i;
+const STENCH = /yolkar.*(well done|covering you in my foul stench|stomach my pain)/i;
+const KINGS_SCENT = /king'?s scent/i;
 // the stench is still on from an earlier hand-in (a run that stopped after it): "You must hurry! Get to the Goblin
 // Queen before my stench escapes you!" counts as accepted, same as the jungle door / precursor robot lines
 const STENCH_ACTIVE = /yolkar.*(you must hurry|get to the (goblin )?queen before my stench)/i;
@@ -63,6 +64,16 @@ const MIN_HEALTH = 10;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function floorAlong(a, b) {
+  const steps = Math.ceil(flatDist(a, b) * 2);
+  const y = Math.floor(a.y) - 1;
+  for (let i = 1; i <= steps; i++) {
+    const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps;
+    if (!world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y - 1, z })) return false;
+  }
+  return true;
+}
 // player.yaw() comes back unwound (-190 for 170)
 const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
@@ -212,7 +223,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function finishEarly(reason) {
     script.chat(`§6Goblin Run: §c${reason}`);
     tracer.stop(reason);
-    if (stats.active()) stats.end(false, reason);
+    if (!stats.active()) stats.begin();
+    stats.end(false, reason);
     onEnd(false);
   }
 
@@ -253,6 +265,31 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (it && (EGG_NAME.test(util.stripColor(it.name || "").trim()) || EGG_ID.test(it.id || ""))) found.push(slot);
     }
     return { hotbar: found.find((s) => s < 9) ?? -1, anywhere: found.length };
+  }
+
+  function takeDen(den) {
+    const c = den.claim;
+    run.claim = { x: c.x, y: c.y, z: c.z };
+    run.denTarget = { x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) };
+    run.claimYaw = normYaw(c.yaw + rand(-LOOK_JITTER_YAW, LOOK_JITTER_YAW));
+    run.claimPitch = c.pitch + rand(-LOOK_JITTER_PITCH, LOOK_JITTER_PITCH);
+  }
+
+  function denMoved() {
+    if (Date.now() < (run.denCheckAt || 0)) return false;
+    run.denCheckAt = Date.now() + 1000;
+    const den = getDen();
+    if (!den) return false;
+    const c = den.claim;
+    if (flatDist(c, run.claim) < 0.5 && Math.abs(c.y - run.claim.y) < 0.5) return false;
+    tracer.log("DEN", `claim spot moved to ${fmt(c)} (${den.from}), was ${fmt(run.claim)}`);
+    takeDen(den);
+    return true;
+  }
+
+  function scentActive() {
+    const lines = [...Array.from(skyblock.tablist() || []), skyblock.tablistFooter() || ""];
+    return lines.some((l) => KINGS_SCENT.test(util.stripColor(String(l))));
   }
 
   function spotKing() {
@@ -513,7 +550,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         run.aimedAt = 0;
         return enter("approach");
       }
-      if (findEgg().anywhere === 0) return finish(false, "out of Goblin Eggs before the foul stench line");
+      if (findEgg().anywhere === 0 && !scentActive()) return finish(false, "out of Goblin Eggs before the foul stench line");
       if (run.eggSlot >= 0 && player.heldItemSlot() !== run.eggSlot) {
         player.setHeldItemSlot(run.eggSlot);
         return;
@@ -529,14 +566,14 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
       const onIt = crosshairOnKing();
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (onIt && !player.rightClick()) return;
       run.clicks++;
       run.clickedAt = Date.now();
       if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
       run.nextClickAt = run.clickedAt + rand(GIVE_GAP_MS[0], GIVE_GAP_MS[1]);
       // stays aimed between clicks; only re-aims after a miss
       if (onIt) {
-        const ok = player.rightClick();
-        tracer.log("GIVE", `right click #${run.clicks} on the king ok=${ok} held="${player.heldItemName()}"`);
+        tracer.log("GIVE", `right click #${run.clicks} on the king held="${player.heldItemName()}"`);
       } else {
         run.aimedAt = 0;
         const ok = entity.interact(k.id);
@@ -553,10 +590,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         return;
       }
       const c = den.claim;
-      run.claim = { x: c.x, y: c.y, z: c.z };
-      run.denTarget = { x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) };
-      run.claimYaw = normYaw(c.yaw + rand(-LOOK_JITTER_YAW, LOOK_JITTER_YAW));
-      run.claimPitch = c.pitch + rand(-LOOK_JITTER_PITCH, LOOK_JITTER_PITCH);
+      takeDen(den);
       tracer.log("DEN", `crystal (${den.transform}) claim spot ${fmt(c)} on ${world.blockAt(run.denTarget.x, run.denTarget.y, run.denTarget.z)}, look ${run.claimYaw.toFixed(2)}/${run.claimPitch.toFixed(2)}`);
       releaseControls();
       return enter("chooseRoute");
@@ -610,6 +644,10 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
     // polinex follows the planned route; shared travel takes over if it stops short
     followDen() {
+      if (denMoved()) {
+        nav.stop();
+        return enter("toDen");
+      }
       const near = flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
       if (near && player.onGround()) {
         nav.stop();
@@ -637,6 +675,10 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     toDen() {
       const p = player.pos();
       const near = () => flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
+      if (denMoved() && run.trip) {
+        run.trip.stop();
+        run.trip = null;
+      }
       if (!run.trip) {
         const c = run.claim;
         run.trip = createTravel({
@@ -673,7 +715,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         startClaimLook("already there");
       }
       if (!run.spotMode) {
-        const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target);
+        const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target) && floorAlong(player.pos(), target);
         tracer.log("SPOT", `to ${fmt(target)} dist=${d.toFixed(2)} straight=${straight}`);
         if (straight) run.spotMode = "direct";
         else if (d > DIRECT_WALK_MAX && run.retravels < RETRAVELS) {
@@ -787,10 +829,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       player.setKey("jump", false);
       const block = player.mouseOverBlock();
       const ent = entity.mouseOver();
-      const ok = player.leftClick();
+      if (!player.leftClick()) {
+        tracer.log("CLAIM", "jump click didn't go out, jumping again");
+        return;
+      }
       run.clicks2++;
       if (!run.claimedAt) run.claimedAt = Date.now();
-      tracer.log("CLAIM", `jump click #${run.clicks2} ok=${ok} rise=${rise.toFixed(2)} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
+      tracer.log("CLAIM", `jump click #${run.clicks2} rise=${rise.toFixed(2)} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
       run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
     },
   };
@@ -803,7 +848,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (run || locating || grabbing) return;
       tracer.start("goblin holdout run");
       // the grab comes before anything moves; the stats go live for it, so a start after it skips it
-      if (opts.grab && opts.grab.on() && !stats.active()) {
+      if (opts.grab && opts.grab.on() && !stats.active() && !scentActive()) {
         const gr = opts.grab;
         grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
         stats.begin();
@@ -814,7 +859,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const origin = getKing();
       if (!origin) {
         // check what the run will need before a trip across the lobby
-        if (findEgg().anywhere === 0) return finishEarly("no Goblin Egg in your inventory");
+        if (findEgg().anywhere === 0 && !scentActive()) return finishEarly("no Goblin Egg in your inventory");
         const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "King Yolkar", ready: () => getKing() !== null });
         if (!l.begin()) return finishEarly("King Yolkar not logged yet and Polinex's structure scanner hasn't found King Yolkar (turn its scanner on, or get him loaded)");
         locating = l;
@@ -826,8 +871,10 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const den = getDen();
       tracer.log("SETUP", `king=${JSON.stringify(origin)} eggSlot=${egg.hotbar} eggsAnywhere=${egg.anywhere} kingEntity=${king ? `${king.id}@${fmt(king)}` : "not in sight"} `
         + `crystal=${den ? `${den.transform} aim ${fmt(den.aim)}` : "not found yet"} from ${fmt(player.pos())}`);
-      if (egg.anywhere === 0) return finishEarly("no Goblin Egg in your inventory");
-      if (egg.hotbar < 0) tracer.log("WARN", "egg isn't in the hotbar, clicking the king without holding it");
+      const scent = scentActive();
+      if (egg.anywhere === 0 && !scent) return finishEarly("no Goblin Egg in your inventory");
+      if (scent) tracer.log("SETUP", "King's Scent is still on (tab list), the king only needs a click");
+      else if (egg.hotbar < 0) tracer.log("WARN", "egg isn't in the hotbar, clicking the king without holding it");
       const travelTarget = pickTravelTarget(origin);
       tracer.log("SETUP", `travel to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
         + `${travelTarget.unloaded ? " (his area isn't loaded yet)" : travelTarget.fallback ? " (no free block beside him, using his own)" : ""}`);

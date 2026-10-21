@@ -99,7 +99,12 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   if (process.env.CLOAK === "drop" && veil && shots === 10 && !veilDropped) { veilDropped = true; veil = false; emit("chatReceive", "Creeper Veil De-activated!"); }
   // KILLSHOTS (default 20) shots kill him: his hp drops a whole size step
   if (useDown && !veil && process.env.CLOAK && !process.env.NOCLOAKOPT) shotsBare++;
-  if (shots >= Number(process.env.KILLSHOTS || 20) && !bal.killed) { bal.killed = true; const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); }
+  const shrink = () => { const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); };
+  if (shots >= Number(process.env.KILLSHOTS || 20) && !bal.killed) {
+    bal.killed = true;
+    if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
+  }
+  if (bal.shrinkAt && now >= bal.shrinkAt) { bal.shrinkAt = 0; shrink(); }
   later.splice(0).forEach((f) => f());
   emit("tick");
   if (useDown) { shots++; heldTicks++; }

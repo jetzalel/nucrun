@@ -9,10 +9,15 @@ const MOVE_CONFIRM_MS = 2000;
 // refuse a buy over this multiple of the bazaar price, in case the book is thin or manipulated
 const MAX_COST_FACTOR = 1.5;
 const DEFAULT_MENU = "av";
+const SACKS_EMPTY = /you have no .+ in your sacks/i;
 
 // a buy outlives the run that started it: a helper can pause the macro, which drops the run mid-buy, and the next
 // start waits for this one instead of buying again
 let pendingBuy = null;
+let sacksEmptyAt = 0;
+on("chatReceive", (text) => {
+  if (SACKS_EMPTY.test(util.stripColor(text))) sacksEmptyAt = Date.now();
+});
 
 // exact id, or the exact name when there's no id: "Yellow Goblin Egg" never counts as "Goblin Egg"
 const isItem = (it, item) => !!it && it.count > 0 && (it.id ? it.id === item.id : util.stripColor(it.name || "").trim() === item.name);
@@ -90,7 +95,7 @@ function createItemGrab(opts) {
           g.source = "sacks";
           return goTo("place", 300, 600);
         }
-        if (now - g.stageAt < GFS_WAIT_MS) return;
+        if (sacksEmptyAt < g.stageAt && now - g.stageAt < GFS_WAIT_MS) return;
         startBuy();
         return goTo("buying");
       case "buying": {

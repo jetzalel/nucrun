@@ -3,6 +3,7 @@
 // grep latest.log for "[BAL]"
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
+const { createLoadoutSwap } = require("./loadout");
 
 // stand on the cage roof's south (+z) edge row, any block from x -5 to +5 (user's lobby: anchor 692 41 673, edge 687..697 54 678)
 const STAND_HALF_WIDTH = 5;
@@ -57,6 +58,8 @@ const CLAIM_CLICKS = 3;
 const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
+const BAL_KILLED = /looks weak and tired|retreats into the lava/i;
+const PLAYER_LINE = /^(\[[^\]]{1,24}\]\s*)*[a-z0-9_]{3,16}:\s|^(guild|party|officer|co-op)\s*>/i;
 // wither cloak (user's friend): its creeper veil gets around bal's hit cooldown, so with the option on it's kept up
 // from the ledge until he dies. how the item works (wiki): a right click with the sword IN HAND toggles the veil; it
 // lasts 10s at most, switching it on costs nothing and has a 10s cooldown from switching it on, swapping away keeps it
@@ -84,13 +87,6 @@ const VEIL_MAX_MS = 10000;
 const CLOAK_RECAST_MS = 10400;
 const CLOAK_COOLDOWN_MS = 10000;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
-// loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
-// commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
-const EQUIPPED = /equipped/i;
-const EQUIPPED_LOADOUT = /equipped loadout (\d{1,2})\b/i;
-const LOADOUT_OPEN_TIMEOUT_MS = 6000;
-const LOADOUT_CONFIRM_RETRY_MS = 600;
-const LOADOUT_MAX_CLICKS = 3;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
@@ -140,13 +136,11 @@ let balCubeId = -1;
 let stepMs = SIZE_STEP_MS;
 let fullSize = FULL_SIZE_GUESS;
 let tickNo = 0;
-// last loadout the server confirmed, so a swap to the one already on is skipped; -1 when unknown
-let equippedLoadout = -1;
-let equippedFlag = -1;
 const chat = [];
 // cubes ruled out as bal this lobby (a yog with more hp than bal can have)
 const notBal = new Set();
 const stats = createRunStats({ tag: "[BAL]", title: "Bal" });
+const loadout = createLoadoutSwap({ log: (k, m) => log(k, m), say: (m) => script.chat(`§cBal: ${m}`) });
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
@@ -223,8 +217,6 @@ function checkRestoredCage(b) {
 // network thread: only queue it
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
-  const m = EQUIPPED_LOADOUT.exec(strip(text));
-  if (m) equippedFlag = parseInt(m[1], 10);
   if (chat.length > 40) chat.shift();
 });
 
@@ -400,56 +392,19 @@ function cloakOff() {
   run.cloak.seq = null;
 }
 
-// /loadout, click the loadout's slot (3 per row from slot 14), wait for the "equipped" line, then onDone and `next`.
-// no confirmation after LOADOUT_MAX_CLICKS carries on anyway, like the commission claimer
 function loadoutStep(target, next, onDone) {
-  const s = run.ld || (run.ld = { stage: "send", clicks: 0 });
-  const now = Date.now();
-  const done = (why) => {
-    if (inventory.isOpen()) inventory.close();
-    run.ld = null;
-    log("LOADOUT", why);
-    if (onDone) onDone();
-    enter(next);
-  };
-  if (s.stage === "send") {
-    if (equippedLoadout === target) return done(`loadout ${target} is already on`);
+  if (!run.ld) {
+    loadout.reset();
     releaseControls();
-    player.sendCommand("loadout");
-    Object.assign(s, { stage: "open", sentAt: now });
-    log("LOADOUT", `/loadout to equip loadout ${target} (was ${equippedLoadout < 0 ? "unknown" : equippedLoadout})`);
-    return;
+    run.ld = true;
   }
-  if (s.stage === "open") {
-    if (!inventory.isOpen() || !/loadout/i.test(inventory.name())) {
-      if (now - s.sentAt > LOADOUT_OPEN_TIMEOUT_MS) finish(false, "loadout menu never opened");
-      return;
-    }
-    if (!s.clickAfter) {
-      s.clickAfter = now + rand(300, 600);
-      return;
-    }
-    if (now < s.clickAfter) return;
-    s.stage = "confirm";
-  }
-  const got = chatSince(s.sentAt, EQUIPPED);
-  if (got) {
-    const m = EQUIPPED_LOADOUT.exec(got.text);
-    equippedLoadout = m ? parseInt(m[1], 10) : target;
-    return done(`equipped loadout ${target} ("${got.text}") after ${s.clicks} click(s)`);
-  }
-  if (s.clicks && now - s.clickAt < LOADOUT_CONFIRM_RETRY_MS) return;
-  if (s.clicks >= LOADOUT_MAX_CLICKS) {
-    equippedLoadout = -1;
-    script.chat(`§cBal: §eno confirmation for loadout ${target}, carrying on`);
-    return done(`no "equipped" line after ${s.clicks} clicks on loadout ${target}, carrying on`);
-  }
-  if (!inventory.isOpen()) return;
-  const slot = 14 + Math.floor((target - 1) / 3) * 9 + (target - 1) % 3;
-  inventory.clickSlot(slot, 0, "PICKUP");
-  s.clicks++;
-  s.clickAt = now;
-  log("LOADOUT", `clicked loadout ${target} (menu slot ${slot}) #${s.clicks}`);
+  const res = loadout.tick(target);
+  if (!res) return;
+  run.ld = null;
+  log("LOADOUT", res.why);
+  if (!res.ok) return finish(false, res.why);
+  if (onDone) onDone();
+  enter(next);
 }
 
 const loadoutSwap = () => !!swapSetting.value;
@@ -786,6 +741,12 @@ function lookError(p) {
 // one fight tick: tracks his hp and aims; true when the aim is on him (the caller holds right click then)
 function fightTick() {
   if (!holdBow()) return false;
+  const killed = run.shots && run.fightAt ? chat.find((c) => c.at >= run.fightAt && BAL_KILLED.test(c.text) && !PLAYER_LINE.test(c.text)) : null;
+  if (killed) {
+    log("BOSS", `dead: "${killed.text}" after ${run.shots} shots`);
+    if (run.fightHp) fullSize = sizeOf(run.fightHp);
+    return toClaim();
+  }
   const tag = findTag();
   const cube = entity.byId(run.cubeId);
   if (cube && !couldBeBal(cube)) {
@@ -1021,13 +982,13 @@ const STEPS = {
       return;
     }
     if (!onIt) log("WARN", `crosshair never landed on the claim block in ${CLAIM_LOOK_MS / 1000}s (on ${block ? `${block.x} ${block.y} ${block.z}` : "nothing"}), clicking anyway`);
-    const ok = player.leftClick();
+    if (!player.leftClick()) return;
     run.claimClicks = (run.claimClicks || 0) + 1;
     run.clickedAt = Date.now();
     if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
     // re-aim before the next click, in case the look drifted
     run.lookAt = 0;
-    log("CLAIM", `left click #${run.claimClicks} ok=${ok} on ${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "nothing"}, claim block ${b.x} ${b.y} ${b.z}`);
+    log("CLAIM", `left click #${run.claimClicks} on ${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "nothing"}, claim block ${b.x} ${b.y} ${b.z}`);
   },
 };
 
@@ -1062,6 +1023,8 @@ function start() {
 function stopEarly(reason) {
   script.chat(`§cBal: §c${reason}`);
   script.log(`[BAL] stopped before starting: ${reason}`);
+  stats.begin();
+  stats.end(false, reason);
   if (mod.enabled()) mod.toggle(false);
 }
 
@@ -1082,10 +1045,6 @@ on("worldLoad", () => {
 on("render2d", () => stats.draw());
 
 on("tick", () => {
-  if (equippedFlag !== -1) {
-    equippedLoadout = equippedFlag;
-    equippedFlag = -1;
-  }
   if (++tickNo % 20 === 0) watchBal();
   if (!run) return;
   run.stepTicks++;

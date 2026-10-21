@@ -16,6 +16,86 @@
 ### Not yet tested in game
 - The side step itself (no Divan hunt harness yet).
 
+
+## 2026-10-21: Divan loadout swap, Bal timed by when he can be fought
+
+### Added
+- **Divan Loadout Swap** / **Divan Loadout** / **Divan Return Loadout** (Mines of Divan section, off): swap to a
+  loadout (e.g. Mole pet: +25% Scavenged items) before the first treasure hunt and back after the Jade claim. Loadouts
+  include the pet (SkyHanni's loadout menu reads a pet slot). A failed swap warns and carries on.
+
+### Changed
+- Bal's `/loadout` swap moved into a shared `loadout.js` (identical in `bal_starter/` and `mines_of_divan/`, in the
+  build's shared list). Same clicks, waits and log lines; Bal's loadout scenarios pass unchanged.
+- Bal goes first when he'll be **fightable** (respawn + growth) by the time we get there (leg + 5 s), not when his
+  respawn shake is: the old rule arrived at the shake and stood through his ~25 s growth. Still first whenever he's up.
+  At his ledge, staying vs leaving keeps the respawn rule. Harness: `baldormant` 457.9 s → 420.8 s, the other bal
+  scenarios unchanged; `baldead` now fits Precursor in before him.
+
+### Not yet tested in game
+- Both changes.
+
+## 2026-10-21: Divan Etherwarp Hunt setting
+
+### Added
+- **Etherwarp Hunt** (Mines of Divan section, off by default): a treasure more than 10 blocks away or 3+ blocks
+  up/down goes by one direct etherwarp onto a full-block stand spot beside it that `etherwarp.canReach` says is in
+  sight, instead of walking there. It is checked before the walk pricing, so a warp also skips that `nav.distances`
+  freeze. No such spot walks as before; probes, repositions and climbs always walk. Stand spots keep to the area's
+  floor (`minFeetY`) like walked ones. Harness: `locate_dry.js divan` with `HUNT=plain EWHUNT=1` (hunt 4.2 s walking,
+  0.6 s with the fake warp).
+
+### Not yet tested in game
+- The whole setting.
+
+## 2026-10-21: Claims are confirmed, refused clicks are retried, and failures stop ending the session
+
+### Fixed
+- A module that clicked the crystal with no claim line (`no claim message seen`) ended ok and the governor counted the
+  crystal, so the placer stopped at 4/5. The governor now confirms every claim that doesn't prove itself: the
+  `✦ CRYSTAL FOUND` box naming the crystal, or the tab widget showing it found/placed, within 8 s (`CONFIRM` lines).
+  Otherwise it is a retryable failure. With no crystal widget in the tab list it is counted, as before.
+- Precursor: `That's not one of the components I need!` (the robot refusing what you hold) matched the hand-in regex
+  and the run walked off to a crystal it hadn't earned. Only the cut-off `compon-` line, `This will work just fine` or
+  `opened its storage compartment` count now.
+- `player.leftClick()`/`rightClick()` return false when no click went out (right after a hotbar swap or another
+  click), and that was ignored: the try was counted and its 1.5-2.5 s reply wait started on a click that never happened. Every click site (jungle key + skip + claim, precursor, goblin, divan keepers,
+  chests and claim, bal claim, placer) now retries next tick instead. The skip no longer logs a refused click as
+  "nothing sent" (that switched ride clicks to `legitRightClick()` for no reason).
+- `HOPELESS` matched every reason with "structure scanner" in it, so a travel stall (`couldn't get to the structure
+  scanner's King Yolkar: stopped getting closer`) skipped the crystal on its first try. Only "hasn't found" / "turn on"
+  are hopeless now. Early stops (`finishEarly`, Bal's `stopEarly`) report their reason to the governor instead of
+  "stopped without a result"; divan's never ended its stats at all.
+- The forced warp after the last crystal leaked into the next loop's first leg (placer branch returned before it was
+  cleared). Cleared in `placed()`.
+- One tick of the area reading something other than the Hollows (tab rebuild) ended the run: 3 s grace now.
+- A task that keeps killing you was retried forever: 3 deaths in one task skip it.
+- Goblin: a run with no egg but King's Scent still on (tab footer's Active Effects, or the Active Effects tab widget;
+  e.g. a retry after the hand-in) refused to start and the crystal was skipped. `This egg will help me stomach my pain.` counts as the stench line too.
+- Goblin: a den placed from the scanner estimate kept its claim spot after the cauldron scan replaced it (queen point
+  flipping 6 blocks); the den trip re-reads it once a second and follows the scanned spot.
+- Jungle: `You have already obtained/placed this Crystal` ends the claim as done (bal already did this).
+- Divan: one reading that matches no known spot no longer wipes the candidates (kept for up to 2 in a row).
+- Shared travel: `etherwarp.findPathAsync` returns `unavailable` both when there's no async planner and when the
+  route's data isn't ready yet or the script has too many queries running (its `error()` text says which). Every `unavailable` used to switch straight to the planner on data that wasn't there, and each planner
+  give-up counted toward the 4 that end a trip. "Not ready" / the query cap now retries in 2 s while walking on.
+- Precursor and Goblin only take the straight W walk to the claim spot when there's floor under the whole line
+  (`world.canWalkBetween` ignores height: a straight walk once slid off a step and fell 8 blocks).
+
+### Changed
+- Retries only `/warp nucleus` when the failure was more than 60 blocks from the area; a failure at the area retries
+  from there. A warp started within 6 blocks of the nucleus is skipped (and no longer teaches a 1 s warp time).
+- `/warp nucleus`: `You haven't unlocked this fast travel destination!` switches every leg to walking for the session;
+  a refused warp (`Couldn't warp you`, combat) waits 2 s and retries; no `Warping...` within 3 s resends it (a command sent
+  right after another can be dropped silently).
+- Grabbers buy as soon as `You have no X in your Sacks!` arrives instead of waiting out the 3 s `/gfs` window.
+- Bal: the kill line (`looks weak and tired` / `retreats into the lava`, player chat ignored) ends the fight once we
+  have shot; his shrink comes only after he walks back to his spawn.
+- Divan: chest reach 4.3 (was 3.5), chest click gap 250-350 ms (was 600-800).
+- The governor's per-tick tab reads use the 1 s cache.
+
+### Not yet tested in game
+- The whole change. Harness: 119/119.
 ## 2026-10-21: Bal goes back to the ledge when knocked off it (user)
 
 ### Fixed

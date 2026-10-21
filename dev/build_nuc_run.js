@@ -16,7 +16,7 @@ const MODULES = [
   { prefix: "bal", dir: "bal_starter" },
   { prefix: "placer", dir: "crystal_placer" },
 ];
-const SHARED = ["travel", "locate", "runstat", "storage"];
+const SHARED = ["travel", "locate", "runstat", "storage", "loadout"];
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 

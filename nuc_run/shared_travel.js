@@ -51,6 +51,7 @@ const MAX_BELOW_GOAL = 20;
 // etherwarp routes are checked off-thread (findPathAsync) while still walking; a miss on every landing waits until
 // this much closer before checking again. etherwarp.scan was dropped: it froze the game ~7s from the nucleus
 const ETHER_RETRY_GAIN = 15;
+const QUERY_NOT_YET = /not ready|at most \d+ path queries/i;
 // nothing loaded to stand on yet: a bare point this far out at our height, which nav did walk to from the nucleus
 const BARE_HOP = 100;
 const SAME_SPOT = 5;
@@ -618,14 +619,20 @@ module.exports = function createTravel(opts) {
     t.etherQuery = null;
     const ms = Date.now() - t.etherQueryAt;
     // an edge landing is only a stepping stone: warp onto it, then walk on
-    if ((status === "found" || status === "unavailable") && t.etherLanding.edge) t.hopLanding = t.etherLanding;
+    const noAsync = status === "unavailable" && !QUERY_NOT_YET.test(q.error() || "");
+    if ((status === "found" || noAsync) && t.etherLanding.edge) t.hopLanding = t.etherLanding;
     if (status === "found") {
       const path = q.result() || [];
       return toPlanner(`etherwarp route found in ${ms}ms (${path.length} nodes, ${path.filter((n) => n.type === "ETHERWARP").length} warps), ${d.toFixed(1)} out`);
     }
     // no async planning on this client: fall back to switching straight over
-    if (status === "unavailable") return toPlanner(`async route check unavailable, ${d.toFixed(1)} out`);
+    if (noAsync) return toPlanner(`async route check unavailable, ${d.toFixed(1)} out`);
     log("TRAVEL", `no etherwarp route to ${fmt(t.etherLanding)} (${status}${q.error() ? `: ${q.error()}` : ""}) after ${ms}ms, still walking`);
+    if (status === "unavailable") {
+      t.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;
+      log("TRAVEL", `planner data not ready yet, checking again in ${PLANNER_RETRY_MS / 1000}s`);
+      return;
+    }
     if (!(opts.nextLanding && opts.nextLanding())) {
       t.etherRetryD = retryDistance(d, ETHER_RETRY_GAIN);
       t.plannerRetryAt = Date.now() + PLANNER_RETRY_MS;

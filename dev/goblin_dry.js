@@ -9,10 +9,11 @@ const store = {};
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: (k) => (k in store ? store[k] : null), set: (k, v) => { store[k] = String(v); } };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
-global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [], tablistFooter: () => "" }, global.skyblock || {});
 const inv = Array(36).fill(null);
 inv[1] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
-inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
+if (process.env.GOBLIN_NOEGG) global.skyblock.tablistFooter = () => "§a§lActive Effects\n§6King's Scent I §f18m 2s";
+else inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
 let held = 0;
 // GOBLIN_ROUTE: unset = nav.followPath throws (as it used to), the den is reached by shared travel;
 // "follow" = followPath works; "nuc" = followPath works and the planned route from the king makes a long detour, so
@@ -78,9 +79,11 @@ global.etherwarp = {
 const tracer = { start() {}, stop(r) { logs.push("STOP " + r); }, log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), chatSince: (ms, re) => chat.find((c) => c.ms >= ms && c.ms <= now && re.test(c.text)) || null };
 function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js")); return m.exports; }
 const createRunner = load("run.js");
-const den = { claim: { x: 509.7, y: 123, z: 616.15, yaw: 270, pitch: -25 }, transform: "rot 0", aim: { x: 512.5, y: 126.5, z: 616.5 } };
+const den = { claim: { x: 509.7, y: 123, z: 616.15, yaw: 270, pitch: -25 }, transform: "rot 0", aim: { x: 512.5, y: 126.5, z: 616.5 }, from: "scan" };
 let ended = null;
-const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff" });
+const estimate = { ...den, claim: { ...den.claim, z: den.claim.z + 6 }, from: "structure" };
+const getDen = () => (process.env.GOBLIN_DENMOVE && now - 1e6 < 7000 ? estimate : den);
+const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), getDen, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff" });
 r.start();
 for (let i = 0; i < 20 * 120 && r.running(); i++) {
   now += 50; P.px = P.x; P.pz = P.z;

@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21: Goblin hands the egg over with a left click, never through a player (user)
+
+### Fixed
+- 08:37: 36 clicks on King Yolkar got no reply at all (not even "Bring me a Goblin Egg"); a player was standing on
+  him. `crosshairOnKing` counted any entity within 1.5 of his feet as him, so every click went into that player.
+  Nearby entities still count (his body is often unnamed under the nameplate), players never do.
+- The give is a left click now (user), like the Precursor robot. `entity.interact` was a right click, so a
+  crosshair that won't land on him re-aims instead and logs what it was on.
+
+### Not yet tested in game
+- Left click on the king.
+
 ## 2026-10-21: Divan never clicks a chest blind, steps off a chest it stands over (user)
 
 ### Fixed

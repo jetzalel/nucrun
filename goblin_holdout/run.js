@@ -329,12 +329,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return { x: origin.x, y: origin.y - 1, z: origin.z, fallback: true, unloaded };
   }
 
-  // his body is often unnamed under a hologram nameplate, so anything just around his feet counts
+  // his body is often unnamed under a hologram nameplate, so anything just around his feet counts, except a player
+  // standing on him (08:37: 36 clicks all went into one, the king never answered)
   function crosshairOnKing() {
     const e = entity.mouseOver();
     if (!e) return false;
     if (e.id === run.king.id || KING_NAME.test(util.stripColor(e.name || ""))) return true;
-    return Math.hypot(e.x - (run.origin.x + 0.5), e.z - (run.origin.z + 0.5)) < 1.5;
+    return !e.player && Math.hypot(e.x - (run.origin.x + 0.5), e.z - (run.origin.z + 0.5)) < 1.5;
   }
 
   function trackStall() {
@@ -530,7 +531,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.king ? `never reached the king (${d.toFixed(1)} blocks away)` : "at his logged spot but King Yolkar isn't there");
     },
 
-    // hold the egg, face him, keep right clicking until the stench line; entity.interact if the crosshair won't land
+    // hold the egg, face him, keep left clicking until the stench line (user). entity.interact is a right click, so a
+    // crosshair that won't land on him re-aims instead
     give() {
       if (run.stepTicks === 1) planFromHere();
       if (run.clickedAt) {
@@ -566,18 +568,18 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
       const onIt = crosshairOnKing();
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
-      if (onIt && !player.rightClick()) return;
+      if (onIt && !player.leftClick()) return;
       run.clicks++;
       run.clickedAt = Date.now();
       if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
       run.nextClickAt = run.clickedAt + rand(GIVE_GAP_MS[0], GIVE_GAP_MS[1]);
       // stays aimed between clicks; only re-aims after a miss
       if (onIt) {
-        tracer.log("GIVE", `right click #${run.clicks} on the king held="${player.heldItemName()}"`);
+        tracer.log("GIVE", `left click #${run.clicks} on the king held="${player.heldItemName()}"`);
       } else {
         run.aimedAt = 0;
-        const ok = entity.interact(k.id);
-        tracer.log("GIVE", `crosshair not on the king, entity.interact #${run.clicks} ok=${ok}`);
+        const e = entity.mouseOver();
+        tracer.log("GIVE", `crosshair not on the king after ${CROSSHAIR_WAIT_MS}ms (on ${e ? `${e.id} "${util.stripColor(e.name || "")}"${e.player ? " (player)" : ""}` : "nothing"}), aiming again (try #${run.clicks})`);
       }
     },
 

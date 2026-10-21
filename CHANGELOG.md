@@ -16,9 +16,14 @@
   Bal is pushed back by his fightable time when leaving is quicker. The 15 s rule only remains for no reading at all.
 - The Bal timer takes these readings, learns the respawn delay (kill to growth start) and growth time, and shows
   `Bal grown in Ns` while he grows. The shake line sets his grown time too.
-- The fight starts the moment he reaches his full size (676 unless a fight showed otherwise) instead of 2 s after.
-- Dry tests 91/91: bal dormant/grow/full-size/shrink readings, governor growing stays, shrinking and dormant pushed
-  back at once.
+- The fight starts the moment he reaches his full size (676 unless a fight showed otherwise) instead of 2 s after,
+  including when he's already full on his spawn block as we arrive.
+- Checkers to skip waiting (user, 05:04 log: arrived at hp 25, he shrank to dormant in 3 s, the run sat 68 s): his
+  cube is tracked from travel and the loadout swap, not just the ledge, and the governor acts on readings during
+  travel (turning around before the ledge). 0.1 is dormant, hp 1 is a step he passes both ways (not called dormant),
+  0.1 -> 1 is the growth start. Step time is only learned between two observed steps.
+- Dry tests 94/94: bal dormant/grow/full-size/shrink/size-1/full-on-arrival readings, governor growing stays,
+  shrinking pushed back at once (also from travel), dormant stays when leaving costs as much.
 
 ## 2026-10-21: Precursor hands the apparatus over with a left click (user)
 

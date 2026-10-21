@@ -62,6 +62,9 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   // GROW=1: he respawns on his spawn block one size a second (1 -> 576 over 24s) and only roams once grown;
   // GROW=26: grows to his usual full 676; SHRINK=1: someone else kills him as we arrive (676 down one size a second)
   if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(process.env.GROW === "1" ? 24 : +process.env.GROW, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
+  // ARRIVE=one: he's at size 1 when we get there and grows from it; ARRIVE=full: already full and sitting on his spawn
+  else if (process.env.ARRIVE === "one") { const size = Math.min(26, Math.max(1, Math.floor(t - 1))); if (shots === 0) bal.health = bal.maxHealth = size * size; }
+  else if (process.env.ARRIVE === "full") { if (shots === 0) bal.health = bal.maxHealth = 676; }
   else if (process.env.SHRINK) { const size = Math.max(1, 26 - Math.floor(t)); bal.health = size <= 1 ? 0.1 : size * size; }
   else {
     if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }

@@ -20,6 +20,7 @@ const PREP_STEPS = /^fetch$/;
 const SILENT_END_MS = 1500;
 // no reading of bal at all after this long at his ledge (his cube never loaded): assume he died as we got there
 const BAL_IDLE_MS = 15000;
+const BAL_RETHINK_STEPS = /^(travel|wait|grow)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
@@ -374,8 +375,9 @@ module.exports = function createGovernor(env) {
           return failed(`${key} stopped without a result (it said why in chat)`);
         }
       } else g.silentAt = 0;
-      // waiting on bal with other crystals left: every reading of him (and the no-reading fallback) replans
-      if (key === "bal" && (g.lastStep === "wait" || g.lastStep === "grow") && needed().some((k) => k !== "bal")) {
+      // on the way to bal or waiting on him with other crystals left: every reading of him (and the no-reading
+      // fallback) replans. never mid loadout swap: its menu may be open, the reading waits for the wait step
+      if (key === "bal" && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
         if (!g.balRead && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS && env.balTimer.state() !== "up") {
           env.balTimer.dormantSince(g.balWaitAt);
           g.balRead = true;

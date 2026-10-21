@@ -75,6 +75,11 @@ function run(scenario) {
           emit(key, { type: "step", title, step: "grow" });
           return;
         }
+        // baltravel: his shrinking cube loads while we're still on the way: turn around before the ledge
+        if (scenario === "baltravel" && key === "bal" && live.step === "travel" && !fakeModule.balRead && now - live.start >= 1000) {
+          fakeModule.balRead = true;
+          emit(key, { type: "signal", title, bal: "dead", size: 20, killAt: now - 6000 });
+        }
         // balshrink: someone killed him 10s before we got there; baldormantsig: he's dormant on arrival
         if ((scenario === "balshrink" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
           fakeModule.balRead = true;
@@ -153,7 +158,7 @@ function run(scenario) {
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["baldormant", "balgrow", "balshrink", "baldormantsig"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["baldormant", "balgrow", "balshrink", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();

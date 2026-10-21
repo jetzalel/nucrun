@@ -147,6 +147,9 @@ const CHEST_CLICK_FALLBACK_MS = 400;
 const CHEST_MIN_FLAT = 1.0;
 const SIDE_STAND_FLAT = 2;
 const CHEST_OFF_AIMS = 2;
+// a chest is 0.875 tall
+const CHEST_TOP_AIM = 0.8;
+const AIM_MARGIN = 0.12;
 const CHEST_SIDE_STEPS = 2;
 const LOS_STEP = 0.05;
 const EYE_HEIGHT = 1.62;
@@ -156,6 +159,7 @@ const REAPPROACH_REPLAN = 2;
 const REAPPROACH_DROP = 4;
 const APPROACH_PITCH = 25;
 const APPROACH_RELEASE = 0.3;
+const APPROACH_JUMP_DIST = 1.9;
 const APPROACH_MAX_DIST = 7;
 const APPROACH_MAX_TICKS = 100;
 const APPROACH_STALL_TICKS = 15;
@@ -428,16 +432,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // closest stand spot to `b` that you can get to: walkable first, then direct etherwarp sight, then the full planner
   // with `wantSight`, spots whose eye can reach `b` over a clear line rank first (the treasure chest gets clicked from there)
-  function planReach(b, radius, wantSight, noWalk, preferWarp, minFlat) {
+  function planReach(b, radius, wantSight, noWalk, preferWarp, minFlat, avoid) {
     const cands = [], t0 = Date.now();
-    const aim = { x: b.x + 0.5, y: b.y + 0.4, z: b.z + 0.5 };
     for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -REACH_DY; dy <= REACH_DY; dy++) {
       const x = b.x + dx, y = b.y + dy, z = b.z + dz;
-      if (y + 1 < minFeetY() || !standable(x, y, z) || Math.hypot(dx, dz) < (minFlat || 0)) continue;
+      if (y + 1 < minFeetY() || !standable(x, y, z) || Math.hypot(dx, dz) < (minFlat || 0) || (avoid && avoid.has(`${x},${y},${z}`))) continue;
       let score = Math.hypot(dx, dz) + Math.abs(dy) * 0.5;
       if (wantSight) {
         const eye = { x: x + 0.5, y: y + 1 + EYE_HEIGHT, z: z + 0.5 };
-        const sight = Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z) <= CHEST_REACH - 0.3 && !blockedBy(eye, aim, b);
+        const sight = chestAims(b, eye).some((a) => Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z) <= CHEST_REACH - 0.3 && !blockedBy(eye, a, b));
         if (!sight) score += NO_SIGHT_PENALTY;
       }
       cands.push({ x, y, z, score });
@@ -1119,7 +1122,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       player.setKey("sneak", true);
       // a treasure below the floor is clicked from the edge, never stood on
       player.setKey("forward", d > (canStandOn ? APPROACH_RELEASE : 1.0));
-      player.setKey("jump", rise > 0.5 && rise < 1.3 && d < 1.8 && player.onGround());
+      // pressed against a block in front of a treasure two out leaves you exactly 1.8 away
+      player.setKey("jump", rise > 0.5 && rise < 1.3 && d < APPROACH_JUMP_DIST && player.onGround());
     },
 
     // standing on it normally finds it; if a chest shows up instead, click it
@@ -1143,7 +1147,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!chest && seen && h.clicks < CHEST_CLICKS) {
         // went out of reach or behind a block while aiming: walk in again
         const eye = world.eyePos();
-        const wall = blockedBy(eye, { x: seen.x + 0.5, y: seen.y + 0.4, z: seen.z + 0.5 }, seen);
+        const wall = blockedBy(eye, { x: seen.x + 0.5, y: seen.y + CHEST_TOP_AIM, z: seen.z + 0.5 }, seen) || blockedBy(eye, { x: seen.x + 0.5, y: seen.y + 0.4, z: seen.z + 0.5 }, seen);
         h.reapproaches = (h.reapproaches || 0) + 1;
         tracer.log("HUNT", `chest at ${fmtB(seen)} not openable from ${fmt(player.pos())}: ${wall ? `blocked by ${fmtB(wall)} ${world.blockAt(wall.x, wall.y, wall.z)}` : "out of reach"} (#${h.reapproaches})`);
         if (h.reapproaches > REAPPROACH_DROP) return dropGoal(h);
@@ -1165,7 +1169,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const eyeFlat = flatDist(world.eyePos(), { x: chest.x + 0.5, z: chest.z + 0.5 });
         if (eyeFlat < CHEST_MIN_FLAT) return sideStep(h, chest, `eye ${eyeFlat.toFixed(2)} flat from the chest (over it)`);
         if (!h.chestAimedAt) {
-          rotation.generalRotateToVec(chest.aim.x, chest.aim.y, chest.aim.z);
+          // each off aim moves on to the chest's next clear point before a side step
+          const aim = chest.aims[(h.offAims || 0) % chest.aims.length];
+          rotation.generalRotateToVec(aim.x, aim.y, aim.z);
           h.chestAimedAt = Date.now();
           return;
         }
@@ -1176,7 +1182,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           h.offAims = (h.offAims || 0) + 1;
           h.chestAimedAt = 0;
           const why = `crosshair on ${mo ? `${fmtB(mo)} ${world.blockAt(mo.x, mo.y, mo.z)}` : "nothing"} after aiming at the chest at ${fmtB(chest)} (look ${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}, eye ${chest.dist.toFixed(2)} away, ${eyeFlat.toFixed(2)} flat)`;
-          if (h.offAims >= CHEST_OFF_AIMS) return sideStep(h, chest, why);
+          if (h.offAims >= Math.max(CHEST_OFF_AIMS, chest.aims.length)) return sideStep(h, chest, why);
           tracer.log("WARN", `${why}, aiming again (#${h.offAims})`);
           return;
         }
@@ -1330,6 +1336,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       return dropGoal(h);
     }
     tracer.log("HUNT", `${why}, stepping off to the side (#${h.sideSteps})`);
+    // the last side step re-picked the spot it was already on (10-21 19:23); never the same one twice per chest
+    const sb = supportBlock();
+    h.sideTried = h.sideTried || new Set();
+    h.sideTried.add(`${sb.x},${sb.y},${sb.z}`);
+    if (h.stand) h.sideTried.add(`${h.stand.x},${h.stand.y},${h.stand.z}`);
     Object.assign(h, { reach: undefined, clicks: 0, offAims: 0, chestAimedAt: 0, reapproaches: 0 });
     moveTo(h, h.goal, "treasure", TREASURE_REACH, SIDE_STAND_FLAT);
   }
@@ -1349,7 +1360,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     h.kind = kind;
     h.minFlat = minFlat || 0;
     // side steps are per chest; only sideStep() itself passes a minFlat
-    if (!h.minFlat) h.sideSteps = 0;
+    if (!h.minFlat) {
+      h.sideSteps = 0;
+      h.sideTried = new Set();
+    }
     h.goalFrom = player.pos();
     h.goAt = Date.now();
     h.goneAt = 0;
@@ -1361,7 +1375,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const p = player.pos();
     const far = flatDist(p, { x: b.x + 0.5, z: b.z + 0.5 }) > HUNT_WARP_MIN || Math.abs(p.y - (b.y + 1)) >= HUNT_WARP_DY;
     const preferWarp = kind === "treasure" && far && !!options.etherwarpHunt && options.etherwarpHunt();
-    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb", preferWarp, minFlat);
+    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb", preferWarp, minFlat, h.minFlat ? h.sideTried : null);
     if (!plan) {
       tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
       return dropGoal(h);
@@ -1412,11 +1426,29 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const c = nearbyChest(t);
     if (!c) return null;
     const eye = world.eyePos();
-    const aim = { x: c.x + 0.5, y: c.y + 0.4, z: c.z + 0.5 };
-    const dist = Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
-    if (dist > (reach || CHEST_REACH)) return null;
-    if (blockedBy(eye, aim, c)) return null;
-    return { x: c.x, y: c.y, z: c.z, aim, dist };
+    const aims = chestAims(c, eye).filter((a) => Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z) <= (reach || CHEST_REACH) && clearTo(eye, a, c));
+    if (!aims.length) return null;
+    const aim = aims[0];
+    return { x: c.x, y: c.y, z: c.z, aim, aims, dist: Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z) };
+  }
+
+  // its middle, then its top: a gold block beside it hides the middle but not the top (10-21 19:21). the far half of
+  // the top clears the block's edge by more than the near half
+  function chestAims(c, eye) {
+    const flat = Math.max(0.01, Math.hypot(eye.x - c.x - 0.5, eye.z - c.z - 0.5));
+    const ux = (eye.x - c.x - 0.5) / flat, uz = (eye.z - c.z - 0.5) / flat;
+    return [
+      { x: c.x + 0.5, y: c.y + 0.4, z: c.z + 0.5 },
+      { x: c.x + 0.5, y: c.y + CHEST_TOP_AIM, z: c.z + 0.5 },
+      { x: c.x + 0.5 - ux * 0.3, y: c.y + CHEST_TOP_AIM, z: c.z + 0.5 - uz * 0.3 },
+    ];
+  }
+
+  // the line and one either side of it: a single line passed a gold block's corner the crosshair then hit (10-21 19:23)
+  function clearTo(eye, aim, c) {
+    const flat = Math.max(0.01, Math.hypot(aim.x - eye.x, aim.z - eye.z));
+    const px = -(aim.z - eye.z) / flat * AIM_MARGIN, pz = (aim.x - eye.x) / flat * AIM_MARGIN;
+    return [0, 1, -1].every((k) => !blockedBy(eye, { x: aim.x + px * k, y: aim.y, z: aim.z + pz * k }, c));
   }
 
   // first solid block on the line before reaching `target`'s block, or null if clear.

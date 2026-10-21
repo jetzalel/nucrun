@@ -209,23 +209,54 @@ on("chatReceive", (text) => {
   chat.push(strip(text));
 });
 
-// a lobby change shows as a structure seen before turning up far away (the scanner adds structures as you explore,
-// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out,
-// and a lobby can hold several fairy grottos (a second one 531 away ended a run), so grottos are out too
+// a lobby change shows as structures seen before turning up far away (the scanner adds structures as you explore,
+// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out.
+// one name can stand for several structures in a lobby (two fairy grottos 531 apart; "Pete" kept reading "moved 153
+// blocks" near king yolkar, 2026-10-21, and ended runs), so every point seen under a name is kept, a name only counts
+// as moved when none of its points is near any it had, and it takes two names moving to call a new lobby. a world
+// load in the hollows is a new lobby on its own (the scanner check is for a script that missed the warp)
 const LOBBY_MOVE = 40;
+const LOBBY_NAMES = 2;
 let lobbySeen = new Map();
+let worldLoaded = false;
+on("worldLoad", () => {
+  worldLoaded = true;
+});
+const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= LOBBY_MOVE;
 function lobbyChanged() {
-  let moved = null;
   const now = new Map();
   for (const st of Array.from(skyblock.chStructures())) {
-    if (st.name === "Bal" || /Grotto/.test(st.name)) continue;
-    now.set(st.name, st);
-    const was = lobbySeen.get(st.name);
-    if (was && Math.hypot(st.x - was.x, st.z - was.z) > LOBBY_MOVE) moved = `${st.name} moved ${Math.hypot(st.x - was.x, st.z - was.z).toFixed(0)} blocks`;
+    if (st.name === "Bal") continue;
+    const pts = now.get(st.name) || [];
+    if (!pts.some((q) => near(q, st))) pts.push({ x: st.x, z: st.z });
+    now.set(st.name, pts);
   }
-  if (moved) lobbySeen = now;
-  else for (const [k, v] of now) lobbySeen.set(k, v);
-  return moved;
+  if (worldLoaded) {
+    worldLoaded = false;
+    const had = lobbySeen.size;
+    lobbySeen = now;
+    if (had) return "the world reloaded in the hollows";
+  }
+  const moved = [];
+  for (const [name, pts] of now) {
+    const was = lobbySeen.get(name);
+    if (was && !pts.some((p) => was.some((q) => near(p, q)))) {
+      const d = Math.min(...pts.map((p) => Math.min(...was.map((q) => Math.hypot(p.x - q.x, p.z - q.z)))));
+      moved.push(`${name} moved ${d.toFixed(0)} blocks`);
+    }
+  }
+  if (moved.length >= LOBBY_NAMES) {
+    lobbySeen = now;
+    return moved.join(", ");
+  }
+  if (moved.length) log("LOBBY", `${moved[0]}, but no other structure moved: same lobby (a second spot under that name)`);
+  // keep every point seen under each name this lobby
+  for (const [name, pts] of now) {
+    const was = lobbySeen.get(name) || [];
+    for (const p of pts) if (!was.some((q) => near(p, q))) was.push(p);
+    lobbySeen.set(name, was);
+  }
+  return null;
 }
 
 let tickNo = 0;

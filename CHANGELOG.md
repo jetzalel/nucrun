@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-21: Pete near King Yolkar no longer reads as a lobby change (user)
+
+### Fixed
+- Going to King Yolkar kept ending runs with "lobby changed": the scanner has more than one structure named "Pete" in a
+  lobby, and `lobbyChanged()` compared them as one, so it logged "Pete moved 153 blocks" (7 times in one session, same
+  lobby). Every point seen under a name is now kept; a name only counts as moved when none of its points is near any
+  it had before, and it takes **two** names moving to call a new lobby (a lone one logs "same lobby" once). A
+  `worldLoad` while in the Hollows also counts as a new lobby (`/warp nucleus` doesn't reload the world). The grotto
+  skip is folded into this. Harness: `governor_dry.js lobby`.
+
+### Not yet tested in game
+- The whole change.
+
 ## 2026-10-21: A second fairy grotto no longer reads as a lobby change
 
 ### Fixed

@@ -191,6 +191,9 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   API, so anything read from particles (the Wishing Compass trail) can't be done as a script.
 - Hooks (including `worldLoad`) only fire while a script's main module is on, and a script loaded or approved after
   a warp never saw the warp. So `worldLoad` alone can't clear per-lobby state: check it against the live scanner.
+- The structure scanner can hold several structures under one name in a lobby (two fairy grottos 531 apart; "Pete"
+  near King Yolkar 153 apart). Never key scanner points by name alone: keep every point per name. The governor's
+  lobby check needs two names moved (or a `worldLoad` in the Hollows) before it calls a new lobby.
 - `skyblock.chStructures()` must be called on the client thread (tick, timers), never from a packet or chat hook.
 - Polinex's own `[Polinex] » ...` chat lines are client-side and never reach `chatReceive`. Its `[Ether]` planner
   lines do land in `latest.log` ("routed to ... N warps", "route failed, replanning").

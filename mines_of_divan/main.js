@@ -13,8 +13,9 @@ const TRUSTED_SCORE = 8;
 const STRUCTURE_NAME = "Mines of Divan";
 const STRUCTURE_TO_CENTER = { x: 4, y: -5, z: 4 };
 // re-measured whenever the keepers give the centre and saved, so a lobby that disagrees corrects it for good;
-// the measured (4, -5, 4) above stands in until then
-const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset", fallback: STRUCTURE_TO_CENTER });
+// the measured (4, -5, 4) above stands in until then. the scanner's point jumped 7 blocks back and forth in one lobby
+// (z 445 / 452, 00:15), which threw the centre away as "another lobby" twice: 8 blocks of slack, like goblin's den
+const anchor = createAnchor({ log: (kind, msg) => script.log(`[MOD] ${kind} ${msg}`), match: /^mines of divan$/i, what: "the mines centre", key: "structureOffset", fallback: STRUCTURE_TO_CENTER, slack: 8 });
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const KEEPER_COLOR = { diamond: 0x55FFFF, lapis: 0x5555FF, emerald: 0x55FF55, gold: 0xFFAA00 };
 const CENTER_COLOR = 0xFFFFFF;
@@ -26,23 +27,29 @@ module.export(module.create({
   name: "Mines of Divan Waypoints",
   description: "Finds the Mines of Divan from its Keepers in the Crystal Hollows and marks the keepers and the metal detector solution",
   category: "QOL",
-  settings: [
-    ButtonSetting("Reset", "Forget the mines in this lobby and look for the keepers again", () => setCenter(null)),
-  ],
 }));
 
+const fromStorage = BooleanSetting("Tools From Storage", "Take the four Scavenged tools out of your storage before the run instead of metal-detecting them. Any not found are hunted", false);
+const toolStorages = StringSetting("Tool Storages", "Opened in order until all four are taken, e.g. ec 5, ec 6, bp 1", "");
+const shownWith = [[toolStorages, fromStorage]];
+
 const tracer = createTracer();
-const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false));
+const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false),
+  { fromStorage: () => !!fromStorage.value, storages: () => toolStorages.value });
 
 const runModule = module.create({
   name: "Mines of Divan Run",
   description: "Metal-detects the four Scavenged items, hands each to its Keeper, and claims the Jade crystal",
   category: "QOL",
+  settings: [fromStorage, toolStorages],
+  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
-// TEMPORARY, same as the other crystal scripts: the mines centre survives a script reload in the same lobby
+// the mines centre survives a script reload, same as the other crystal scripts
 const CENTER_KEY = "center";
 // the reload may have happened after a lobby change this script never saw, so a restored centre is unverified (score
 // -1) until this lobby's structure scanner or keepers confirm it

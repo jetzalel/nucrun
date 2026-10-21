@@ -2,6 +2,7 @@
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
+const { createItemGrab } = require("./grab");
 // polinex's structure scanner name for the city (feature list: "Precursor City")
 const STRUCTURE = /precursor/i;
 const ROBOT_NAME = /professor robot/i;
@@ -14,6 +15,8 @@ const PART_TAKEN = /professor robot.*thank(s| you) for bringing/i;
 // apparatus already handed in this lobby: "[NPC] Professor Robot: You've already completed the task! Go claim your
 // crystal!" (chat mods may append "(x3)"); counts as taken, and is the only way through without an apparatus
 const ALREADY_DONE = /professor robot.*(already completed the task|go claim your crystal)/i;
+// crystal claimed but not placed: he refuses the apparatus with "You haven't placed the Sapphire Crystal yet!" / "Go to the Crystal Nucleus to place it!"
+const CRYSTAL_UNPLACED = /professor robot.*(haven.t placed the|go to the crystal nucleus)/i;
 const ROBOT_REACH = 2.8;
 const APPROACH_TIMEOUT_MS = 8000;
 // the robot's block is taken by his hitbox, so the planner aims for a free floor block within this of him
@@ -31,6 +34,8 @@ const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
 const STALL_MOVE = 0.01;
 const CRYSTAL_ARRIVAL = 0.3;
+// nav can park on the slab without ever reporting finished (stood 13s at 0.41 once)
+const CRYSTAL_NAV_PARKED = 0.6;
 const CRYSTAL_STALL_TICKS = 10;
 const CRYSTAL_DIRECT_TIMEOUT_MS = 6000;
 const CRYSTAL_NAV_TIMEOUT_MS = 15000;
@@ -57,11 +62,14 @@ const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
-module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
+// opts.grab: { item, on(), amount(), slot() }, the Precursor Grabber settings
+module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
   let locating = null;
+  // the item grabber at the nucleus, before the run (or its locating trip) starts
+  let grabbing = null;
 
   function say(msg) {
     script.chat(`§bPrecursor: §f${msg}`);
@@ -139,6 +147,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
   function finishEarly(reason) {
     script.chat(`§bPrecursor: §c${reason}`);
     tracer.stop(reason);
+    if (stats.active()) stats.end(false, reason);
     onEnd(false);
   }
 
@@ -331,7 +340,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.robot ? `never reached the robot (${d.toFixed(1)} blocks away)` : "at his logged spot but Professor Robot isn't there");
     },
 
-    // hold the apparatus if it's in the hotbar, face him, right click; entity.interact if the crosshair won't land
+    // hold the apparatus if it's in the hotbar, face him, left click (user). entity.interact is a right click, so a
+    // crosshair that won't land on him re-aims instead
     give() {
       if (run.clickedAt) {
         const taken = tracer.chatSince(run.clickedAt, APPARATUS_TAKEN);
@@ -346,6 +356,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
           run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
+        const unplaced = tracer.chatSince(run.clickedAt, CRYSTAL_UNPLACED);
+        if (unplaced) return finish(true, `crystal already claimed, waiting to be placed: "${unplaced.text}"`);
         const part = tracer.chatSince(run.clickedAt, PART_TAKEN);
         if (part && !run.partLogged) {
           run.partLogged = true;
@@ -380,11 +392,11 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
       run.clickedAt = Date.now();
       run.aimedAt = 0;
       if (onIt) {
-        const ok = player.rightClick();
-        tracer.log("GIVE", `right click #${run.tries} on the robot ok=${ok} held="${player.heldItemName()}"`);
+        const ok = player.leftClick();
+        tracer.log("GIVE", `left click #${run.tries} on the robot ok=${ok} held="${player.heldItemName()}"`);
       } else {
-        const ok = entity.interact(r.id);
-        tracer.log("GIVE", `crosshair not on the robot, entity.interact #${run.tries} ok=${ok}`);
+        run.clickedAt = 0;
+        tracer.log("GIVE", `crosshair not on the robot after ${CROSSHAIR_WAIT_MS}ms, aiming again (try #${run.tries})`);
       }
     },
 
@@ -429,7 +441,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         if (walkFailed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
         if (nav.awaitingPath() || !walkSettled()) return;
         const released = coastRelease(target);
-        if (!released && !nav.finished() && d > CRYSTAL_ARRIVAL) {
+        const parked = d <= CRYSTAL_NAV_PARKED && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED;
+        if (!released && !nav.finished() && !parked && d > CRYSTAL_ARRIVAL) {
           if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) finish(false, `never reached the crystal slab (dist ${d.toFixed(2)})`);
           return;
         }
@@ -482,11 +495,20 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
 
   const api = {
     draw: () => stats.draw(),
-    running: () => run !== null || locating !== null,
+    running: () => run !== null || locating !== null || grabbing !== null,
 
     start() {
-      if (run || locating) return;
+      if (run || locating || grabbing) return;
       tracer.start("precursor run");
+      // the grab comes before anything moves; the stats go live for it, so a start after it skips it
+      if (opts.grab && opts.grab.on() && !stats.active()) {
+        const gr = opts.grab;
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        stats.begin();
+        stats.step("fetch");
+        grabbing.begin();
+        return;
+      }
       const origin = getOrigin();
       const spot = getCrystal();
       if (!origin) {
@@ -496,7 +518,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         say("Professor Robot not logged yet, heading for the structure scanner's Precursor City");
         return;
       }
-      if (!spot) return finishEarly("crystal spot not measured, stand on its slab and press Crystal Spot At My Feet");
+      if (!spot) return finishEarly("Professor Robot not placed yet, so there is no crystal spot");
       const app = findApparatus();
       const robot = findRobot(origin);
       const stand = standPoint(spot);
@@ -513,11 +535,16 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
       };
-      stats.begin();
+      if (!stats.active()) stats.begin();
       enter("travel");
     },
 
     abort(reason) {
+      if (grabbing) {
+        grabbing.stop();
+        grabbing = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       if (locating) {
         locating.stop();
         locating = null;
@@ -528,6 +555,15 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd) {
     },
 
     tick() {
+      if (grabbing) {
+        const res = grabbing.tick();
+        if (!res) return;
+        grabbing.stop();
+        grabbing = null;
+        // a failed grab still starts the run: its own item check says what's missing
+        if (res.why) say(`§e${res.why}`);
+        return api.start();
+      }
       if (locating) {
         if (player.health() < MIN_HEALTH) {
           locating.stop();

@@ -15,6 +15,10 @@ const COLOR_RETRY = 0xFFFFFF55 | 0;
 
 const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 
+// the nuc run governor listens here to hear when a module's run starts, changes step and ends (no-op standalone)
+const listeners = [];
+const emit = (ev) => { for (const fn of listeners) fn(ev); };
+
 // opts: tag ("[GBH]"), title ("Goblin"), optional slot (status line row, so two modules on screen don't overlap)
 module.exports = function createRunStats(opts) {
   let live = null;
@@ -34,6 +38,7 @@ module.exports = function createRunStats(opts) {
     begin() {
       live = { startedAt: Date.now(), step: null, stepAt: 0, steps: [], recoveries: [], note: null };
       result = null;
+      emit({ type: "begin", title: opts.title });
     },
 
     active: () => live !== null,
@@ -44,6 +49,7 @@ module.exports = function createRunStats(opts) {
       closeStep();
       live.step = name;
       live.stepAt = Date.now();
+      emit({ type: "step", title: opts.title, step: name });
     },
 
     // free text shown after the step on the status line (e.g. "Amber 2/5")
@@ -74,7 +80,9 @@ module.exports = function createRunStats(opts) {
       const retries = live.recoveries.length ? `, ${live.recoveries.length} retr${live.recoveries.length === 1 ? "y" : "ies"} (${live.recoveries.map((r) => `${r.from}->${r.to}`).join(", ")})` : "";
       script.log(`${opts.tag} SUMMARY ${opts.title}: ${ok ? "ok" : "failed"} in ${secs(total)}: ${steps}${retries}${ok ? "" : `; ${reason}`}`);
       result = { ok, text: `${opts.title} ${ok ? "done" : "stopped"} in ${secs(total)}${ok ? "" : `: ${reason}`}`, at: Date.now() };
+      const stepTimes = live.steps;
       live = null;
+      emit({ type: "end", title: opts.title, ok, reason, totalMs: total, steps: stepTimes });
     },
 
     // call from on("render2d")
@@ -97,3 +105,5 @@ module.exports = function createRunStats(opts) {
     },
   };
 };
+
+module.exports.listen = (fn) => listeners.push(fn);

@@ -7,6 +7,8 @@
   ## Governor
 
   The governor queues every task and schedules around **Bal**, specifically its respawn timer. Bal is the only task that can jump the queue.
+  It ships as one folder script, `nuc_run/`, built from the module folders with `node dev/build_nuc_run.js`; how it
+  orders the areas and when it warps to the nucleus is in `governor/README.md`.
 
   ### Bal priority rules
 
@@ -50,3 +52,4 @@
   | Goblin | ✅  Completed |
   | Bal | ✅  Completed |
   | Crystal Placer | 🧪  Built, not tested in game |
+  | Governor (`nuc_run/`) | 🧪  Built, not tested in game (see `governor/README.md`) |

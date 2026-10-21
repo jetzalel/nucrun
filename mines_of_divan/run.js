@@ -3,6 +3,7 @@
 const solver = require("./solver");
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
+const { createStorageGrab, parseStorages } = require("./storage");
 
 // keeper type -> the scavenged item it takes (name or skyblock id, colour codes stripped)
 const ITEMS = {
@@ -77,6 +78,8 @@ const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
+// a dropped spot that a later reading still points at gets this many more goes per search
+const REVIVE_MAX = 2;
 // a spot missing from the list still gets found: with this many readings from spread-out spots, solve for the block directly
 const FREE_SOLVE_MIN_READS = 3;
 const FREE_SOLVE_SPREAD = 3;
@@ -125,6 +128,9 @@ const KEY_TAP_TICKS = 2;
 const FLOOR_SLACK = 0.2;
 // "out of the area" only counts as having fallen below the floor this close to (or under) the estimated floor
 const BELOW_FLOOR_SLACK = 2;
+// the sidebar takes about a second to switch areas: out of the mines only counts once it has said so this long
+// (00:35, a climb back to y 69 read "outside" on 5 ticks in a row and the run gave up with 6 climbs in 0.5s)
+const OUT_CONFIRM_MS = 1200;
 // a detector reading this fresh, taken where you stand, proves you're inside (it only reads in the mines)
 const INSIDE_READ_MS = 1500;
 // a chest that vanishes before answering may come back: step this far off and read again instead of dropping the spot
@@ -175,9 +181,13 @@ const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
 
-module.exports = function createRunner(tracer, getCenter, onEnd) {
+// options: { fromStorage: () => bool, storages: () => "ec 5, bp 1" }, the Tools From Storage settings
+module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   let run = null;
+  // the Tool Storages text whose storages held none of the tools; later runs hunt without opening them until it changes
+  // (kept only while the script is loaded, like the stash script's full storages)
+  let emptyStorages = null;
 
   function say(msg) {
     script.chat(`§aMines Run: §f${msg}`);
@@ -239,6 +249,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
   function finish(ok, reason) {
     if (!run) return;
     if (!ok && recover(reason)) return;
+    if (run.fetch) run.fetch.stop();
     if (run.travel) run.travel.stop();
     releaseControls();
     etherwarp.stop();
@@ -314,8 +325,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return { x: run.center.x, y: run.center.y + FLOOR_DY, z: run.center.z };
   }
 
+  // not a chest: 04:27 picked the treasure chest's top as a stand spot and four etherwarps onto it never went
   function standable(x, y, z) {
-    return world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y + 1, z }) && !world.isSolid({ x, y: y + 2, z });
+    return world.isSolid({ x, y, z }) && !/chest/.test(world.blockAt(x, y, z)) && !world.isSolid({ x, y: y + 1, z }) && !world.isSolid({ x, y: y + 2, z });
   }
 
   // a floor block near `point` with room to stand, closest to you; null if none is loaded
@@ -363,6 +375,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     return !!r && player.onGround() && Date.now() - r.ms <= INSIDE_READ_MS && (!r.pos || Math.abs(r.pos.y - player.y()) < 0.5);
   }
 
+  // a treasure chest only spawns inside the mines, so feet level with it are in too. 04:26: floor 70 from the centre,
+  // chest at 69, every spot with sight of it was dropped and it stood on a ledge 4.5 off, out of reach, five times
+  function learnChestFloor(chest) {
+    if (!chest || chest.y <= run.badFloorY || chest.y >= minFeetY()) return false;
+    run.readFloorY = chest.y;
+    tracer.log("HUNT", `chest at ${fmtB(chest)}, floor now ${minFeetY()} (centre offset gave ${run.center.y + MIN_FEET_DY})`);
+    return true;
+  }
+
   // the detector only reads inside the area, so a fresh reading on the ground proves that floor is in.
   // the fixed centre offset was 2 too high once (feet 66 read fine, the chest was clickable from under it)
   // a reading right after a drop can still be from the height above (read at feet 65 on landing, 65 was outside)
@@ -389,7 +410,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
 
   // closest stand spot to `b` that you can get to: walkable first, then direct etherwarp sight, then the full planner
   // with `wantSight`, spots whose eye can reach `b` over a clear line rank first (the treasure chest gets clicked from there)
-  function planReach(b, radius, wantSight) {
+  function planReach(b, radius, wantSight, noWalk) {
     const cands = [], t0 = Date.now();
     const aim = { x: b.x + 0.5, y: b.y + 0.4, z: b.z + 0.5 };
     for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -REACH_DY; dy <= REACH_DY; dy++) {
@@ -416,7 +437,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       const total = c.score * 4 + cost * REACH_COST_WEIGHT;
       if (!best || total < best.total) best = { ...c, total, cost };
     });
-    if (best) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms${costs ? "" : " (no distances, used canReach)"}` };
+    if (best && !noWalk) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms${costs ? "" : " (no distances, used canReach)"}` };
     if (player.etherwarpSlot() < 0) return null;
     const warp = top.find((c) => etherwarp.canReach(c.x, c.y, c.z));
     if (warp) return { stand: warp, how: "warp", note: `none walkable of ${top.length}, ${warp.score.toFixed(1)} from the goal in etherwarp sight` };
@@ -525,12 +546,41 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
 
   function resetHunt(why) {
     // exclusions and readings only hold for one search: the next treasure can respawn on a spot just dug
-    run.h = { phase: "settle", candidates: [], excluded: new Set(), history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
+    run.h = { phase: "settle", candidates: [], excluded: new Set(), revived: {}, history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
     if (why) tracer.log("HUNT", `new search (${why})`);
   }
 
   // ---------------------------------------------------------------------------------------------------------
+  // in the mines already: straight to deciding, else the trip in
+  function setOff() {
+    if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), run.center) <= ARRIVE_FLAT)) decide();
+    else enter("travel");
+  }
+
   const STEPS = {
+    // tools from storage instead of the hunt: whatever no storage has is still hunted for afterwards
+    fetch() {
+      if (!run.fetch) {
+        const storages = parseStorages(options.storages(), (m) => say(`§e${m}`));
+        if (!storages.length) {
+          say("§eTools From Storage is on but no Tool Storages are set, hunting instead");
+          return setOff();
+        }
+        releaseControls();
+        run.fetch = createStorageGrab({ log: tracer.log, storages, items: TYPES.map((t) => ({ label: ITEMS[t].label, match: ITEMS[t] })) });
+        run.fetch.begin();
+      }
+      const res = run.fetch.tick();
+      if (!res) return;
+      run.fetch.stop();
+      run.fetch = null;
+      if (res.empty) {
+        emptyStorages = options.storages();
+        say("§eno Scavenged tools in your storages, metal-detecting them; storages won't be checked again until Tool Storages changes or the script reloads");
+      } else if (res.missing.length) say(`§e${res.missing.join(", ")} not taken (${res.why}), hunting for ${res.missing.length === 1 ? "it" : "them"}`);
+      setOff();
+    },
+
     // shared nuc run travel (nav hops while far or unloaded, then the etherwarp planner) to a stand spot at keeper
     // level in the middle of the mines; the centre may still be the structure scanner's estimate at this point
     travel() {
@@ -716,8 +766,20 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       // fell below the floor into the next area: climb back before anything else. only at or below the floor: arriving
       // at y 91 (02:14), above the mines, the sidebar hadn't switched yet, and taking that for "fell below" marked 91 as
       // outside, which blocked learning the real floor (67), so the chest there was never clicked
-      if (h.phase !== "go" && !inDivanArea() && player.onGround() && player.y() < minFeetY() + BELOW_FLOOR_SLACK) {
+      // a walk can route under the floor too (00:34, nav took a tunnel at y 64 through magma fields toward a
+      // treasure for 50 blocks): that one is stopped, and the rest of this hunt goes by warp
+      const walkingUnder = h.phase === "go" && h.how === "walk" && h.kind !== "climb" && player.y() < minFeetY() - 1;
+      const out = (h.phase !== "go" || walkingUnder) && player.onGround() && player.y() < minFeetY() + BELOW_FLOOR_SLACK && !inDivanArea();
+      if (!out) h.outSince = 0;
+      else if (!h.outSince) h.outSince = Date.now();
+      if (out && Date.now() - h.outSince >= OUT_CONFIRM_MS) {
+        h.outSince = 0;
         const p = player.pos();
+        if (walkingUnder) {
+          nav.stop();
+          h.noWalk = true;
+          tracer.log("WARN", `the walk to ${fmtB(h.stand)} went under the mines floor at ${fmt(p)}, warping for the rest of this hunt`);
+        }
         h.climbs = (h.climbs || 0) + 1;
         if (h.climbs > CLIMB_TRIES) return finish(false, `stuck outside the Mines of Divan ("${areaLine()}") at ${fmt(p)}`);
         // standing here proves this height is outside, so the climb has to aim above it
@@ -854,6 +916,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       h.history.push({ feet, d: r.d });
       let cands = solver.matching(run.center, feet, r.d, h.excluded, 0);
       if (!cands.length) cands = solver.matching(run.center, feet, r.d, h.excluded, 1);
+      if (!cands.length && h.excluded.size) cands = reviveDropped(h, feet, r.d);
       const before = h.candidates.length;
       if (before) {
         const keep = new Set(cands.map(solver.key));
@@ -941,6 +1004,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       h.approachTicks = 0;
       h.stall = 0;
       h.lastPos = at;
+      // the chest loaded on the way in and sits under the floor guess: the spot was picked without the ones beside it
+      if (learnChestFloor(nearbyChest(h.goal))) return moveTo(h, h.goal, "treasure", TREASURE_REACH);
       tracer.log("HUNT", `approaching ${fmtB(h.goal)}: block ${world.blockAt(h.goal.x, h.goal.y, h.goal.z)}, chest nearby ${nearbyChest(h.goal) ? fmtB(nearbyChest(h.goal)) : "none"}`);
     },
 
@@ -1197,7 +1262,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
     h.goStill = 0;
     h.goLastPos = player.pos();
     releaseControls();
-    const plan = planReach(b, radius, kind === "treasure");
+    if (kind === "treasure") learnChestFloor(nearbyChest(b));
+    // a walk this hunt already went under the floor: warp / planner only, except the short climbs back
+    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb");
     if (!plan) {
       tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
       return dropGoal(h);
@@ -1214,6 +1281,25 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       }
     }
     h.phase = "go";
+  }
+
+  // readings still pointing at a spot this search dropped (missed clicks, idle nav): reposition from there wandered
+  // off at random until the run gave up, so the spot gets another go with fresh chest counters
+  function reviveDropped(h, feet, d) {
+    for (const tol of [0, 1]) {
+      const back = solver.matching(run.center, feet, d, new Set(), tol)
+        .filter((b) => h.excluded.has(solver.key(b)) && (h.revived[solver.key(b)] || 0) < REVIVE_MAX);
+      if (!back.length) continue;
+      for (const b of back) {
+        const k = solver.key(b);
+        h.excluded.delete(k);
+        h.revived[k] = (h.revived[k] || 0) + 1;
+      }
+      Object.assign(h, { reach: undefined, clicks: 0, totalClicks: 0, stepIns: 0, reapproaches: 0, vanishes: 0, digTries: 0, chestSeenAt: 0 });
+      tracer.log("WARN", `reading ${d}m still points at dropped spot(s) ${back.map(fmtB).join(" ")}, trying again (#${h.revived[solver.key(back[0])]})`);
+      return back;
+    }
+    return [];
   }
 
   // a standable floor block a few blocks off, for a reading from a fresh angle
@@ -1326,17 +1412,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd) {
       const items = TYPES.filter((t) => findItem(ITEMS[t]).anywhere > 0);
       tracer.log("SETUP", `centre=${JSON.stringify(center)} detectorSlot=${det.hotbar} detectorAnywhere=${det.anywhere} carrying=[${items.join(",")}] `
         + `from ${fmt(player.pos())}`);
-      if (det.anywhere > 0 && det.hotbar < 0) return finishEarly("move the Metal Detector into your hotbar");
+      // with the tools from storage the detector may never be needed; decide() still stops if the hunt needs it
+      if (det.anywhere > 0 && det.hotbar < 0 && !(options && options.fromStorage())) return finishEarly("move the Metal Detector into your hotbar");
       run = {
         step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
         keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
-        detectorSlot: det.hotbar, h: null, travel: null, crystal: null, claim: null, claimYaw: 0, claimPitch: 0, lookAt: 0,
+        detectorSlot: det.hotbar, h: null, fetch: null, crystal: null, claim: null, claimYaw: 0, claimPitch: 0, lookAt: 0,
         claimedAt: 0, clicks: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
       stats.begin();
-      if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), center) <= ARRIVE_FLAT)) decide();
-      else enter("travel");
+      const fetchOn = options && options.fromStorage() && items.length < TYPES.length;
+      if (fetchOn && emptyStorages === options.storages()) {
+        tracer.log("STORAGE", "skipped: the tool storages were empty last time");
+        setOff();
+      } else if (fetchOn) enter("fetch");
+      else setOff();
     },
 
     abort(reason) {

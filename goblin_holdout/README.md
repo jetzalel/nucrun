@@ -13,11 +13,17 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
+| `grab.js` | **Goblin Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 
 ## Modules (QOL category)
 
-- **Goblin Holdout Waypoints**: logs the king and the throne. Buttons: Find Throne Again, Reset.
+- **Goblin Holdout Waypoints**: logs the king and the throne, and re-finds both in a new lobby.
 - **Goblin Holdout Run**: needs a plain **Goblin Egg** (coloured eggs are skipped so they aren't wasted).
+- **Goblin Grabber** (off by default), **Egg Amount** (1-10) and **Egg Slot** (1-9, default 8): first thing the run
+  does, before it moves. Carrying a Goblin Egg already: no fetch. Otherwise `/gfs goblin_egg <amount>`, and only if
+  nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
+  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
+  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
   Setting **Nucleus Shortcut** (on): allow `/warp nucleus` to the den when that route is faster.
 
 ## Finding the king and the den

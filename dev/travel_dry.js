@@ -1,4 +1,7 @@
-// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp>
+// dry run of travel.js edge cases with fake globals. usage: node travel_dry.js <travel.js> <unreachable|deadend|nowarp|queen|noprice|temple>
+// noprice: walkable but nav.distances gives nothing and no whole-way route, so every hop goes out unpriced
+// temple: all walkable, the temple's entry line lands mid-planner (noEtherwarp turns on): no warp after it, walks in
+// queen: all walkable, the goblin queen's den (scanner point) sits on the straight line and the whole-way route goes through it
 const fs = require("fs");
 const file = process.argv[2], mode = process.argv[3];
 let now = 1e6; Date.now = () => now;
@@ -8,24 +11,36 @@ const handlers = {};
 global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
 const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+// shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.world = {
   blockAt: (x, y, z) => (Math.hypot(x - P.x, z - P.z) > 96 ? "minecraft:void_air" : y < FLOOR ? "minecraft:stone" : "minecraft:air"),
   blockState: (p) => (Math.hypot(p.x - P.x, p.z - P.z) > 96 ? null : {}),
 };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => 0, resetWASD() {} };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {} };
-let navT = null, navWalkable = mode === "nowarp", navFailAt = 0;
+let navT = null, navWalkable = mode === "nowarp" || mode === "queen" || mode === "noprice" || mode === "temple", navFailAt = 0, farthestHop = 0;
+const QUEEN = { name: "Goblin Queen", x: 150, y: FLOOR, z: 0 };
+let closestToQueen = Infinity;
+if (mode === "queen") {
+  global.skyblock.chStructures = () => [QUEEN];
+  global.skyblock.scoreboard = () => [Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z) <= 35 ? "⏣ Goblin Queen's Den" : "⏣ Goblin Holdout"];
+}
 global.nav = {
-  walkTo(t) { navT = { ...t }; navFailAt = navWalkable ? 0 : now + 100; return true; },
+  walkTo(t) { if (!t.final) farthestHop = Math.max(farthestHop, Math.hypot(t.x - P.x, t.z - P.z)); navT = { ...t }; navFailAt = navWalkable ? 0 : now + 100; return true; },
   retarget(t) { return this.walkTo(t); },
   finished: () => !navT, failed: () => navFailAt && now >= navFailAt, awaitingPath: () => false, remainingNodes: () => 0,
   stop() { navT = null; navFailAt = 0; },
-  distances: (from, ts) => ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
-  findPathAsync: () => ({ status: () => (navWalkable ? "found" : "no_path"), result: () => [1], error: () => null, cancel() {} }),
+  distances: (from, ts) => mode === "noprice" ? null : ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
+  // the whole-way route is a straight line of nodes (through the den, in queen mode)
+  findPathAsync: (from, to) => ({ status: () => (navWalkable && mode !== "noprice" ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }),
 };
 let warp = null, blockedUntilX = mode === "nowarp" ? 30 : -1;
+let inTemple = false, plannerCalls = 0, warpCallsInside = 0;
 global.etherwarp = {
   pathfindTo(x, y, z) {
+    if (inTemple) warpCallsInside++;
+    if (mode === "temple" && ++plannerCalls === 5) inTemple = true;
     if (mode === "deadend") { warp = { fail: true }; return false; }
     if (!warp || warp.x !== x) warp = { x, z, n: 0 };
     warp.n++;
@@ -34,7 +49,7 @@ global.etherwarp = {
     P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; warp = null; return true;
   },
   stop() { warp = null; }, failed: () => !!(warp && warp.fail), pathfindFailed: () => false, range: () => 57,
-  findPathAsync: () => ({ status: () => (mode === "deadend" ? "no_path" : "found"), result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
+  findPathAsync: () => { if (inTemple) warpCallsInside++; return { status: () => (mode === "deadend" ? "no_path" : "found"), result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }; },
 };
 const mod = { exports: {} };
 new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, () => ({}));
@@ -47,6 +62,7 @@ const trip = createTravel({
   landing: () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: Math.floor(goal.z) }),
   distance: () => Math.hypot(P.x - goal.x, P.z - goal.z),
   arrived: () => Math.hypot(P.x - goal.x, P.z - goal.z) <= 3,
+  noEtherwarp: mode === "temple" ? () => inTemple : undefined,
 });
 trip.begin();
 let res = "moving";
@@ -54,6 +70,10 @@ for (let i = 0; i < 20 * 60 && res === "moving"; i++) {
   now += 50;
   if (navT && navWalkable) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); const s = Math.min(0.28, d); if (d > 0.01) { P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   res = trip.tick();
+  closestToQueen = Math.min(closestToQueen, Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z));
 }
 console.log(logs.filter((l) => !/ NAV /.test(l)).map((l) => l.slice(0, 200)).join("\n"));
 console.log(`==> ${mode}: ${res} at x=${P.x.toFixed(1)} after ${((now - 1e6) / 1000).toFixed(1)}s`);
+if (mode === "noprice") console.log(`farthest hop walked: ${farthestHop.toFixed(1)}`);
+if (mode === "temple") console.log(`planner calls before the temple: ${plannerCalls - warpCallsInside}, warp calls inside: ${warpCallsInside}`);
+if (mode === "queen") console.log(`closest to the queen: ${closestToQueen.toFixed(1)}`);

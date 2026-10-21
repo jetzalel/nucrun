@@ -1,7 +1,7 @@
 // already-completed dry run for precursor_city/run.js: robot beside you, the click answers with one of his lines
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
-const mode = process.argv[3]; // done (no apparatus, already done) | give (apparatus, normal) | none (no apparatus, not done)
+const mode = process.argv[3]; // done (no apparatus, already done) | give (apparatus, normal) | none (no apparatus, not done) | unplaced (apparatus, crystal claimed not placed)
 global.on = () => {};
 let now = 1e6; Date.now = () => now;
 const logs = [], chat = [], later = [];
@@ -9,12 +9,12 @@ global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 const inv = Array(36).fill(null);
 inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
-if (mode === "give") inv[4] = { name: "Precursor Apparatus", id: "PRECURSOR_APPARATUS" };
+if (mode === "give" || mode === "unplaced") inv[4] = { name: "Precursor Apparatus", id: "PRECURSOR_APPARATUS" };
 let held = 0;
 const R = { id: 9, name: "Professor Robot", x: 10.5, y: 60, z: 10.5 };
-const reply = { done: "[NPC] Professor Robot: You've already completed the task! Go claim your crystal! (x3)", give: "[NPC] Professor Robot: That's not one of the compon-", none: "[NPC] Professor Robot: Bring me the parts!" }[mode];
+const reply = { done: "[NPC] Professor Robot: You've already completed the task! Go claim your crystal! (x3)", give: "[NPC] Professor Robot: That's not one of the compon-", none: "[NPC] Professor Robot: Bring me the parts!", unplaced: "[NPC] Professor Robot: You haven't placed the Sapphire Crystal yet!" }[mode];
 global.player = { pos: () => ({ x: 9, y: 60, z: 9 }), x: () => 9, y: () => 60, z: () => 9, itemInfo: (s) => inv[s], etherwarpSlot: () => 0, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
-  heldItemName: () => (inv[held] || {}).name || "", rightClick: () => { later.push(() => chat.push({ ms: now, text: reply })); return true; },
+  heldItemName: () => (inv[held] || {}).name || "", leftClick: () => { later.push(() => chat.push({ ms: now, text: reply })); return true; }, rightClick: () => true,
   resetWASD() {}, setKey() {}, health: () => 20, onGround: () => true, motionX: () => 0, motionZ: () => 0, prevX: () => 9, prevZ: () => 9, yaw: () => 0 };
 global.entity = { near: () => [{ ...R, player: false }], byId: () => R, mouseOver: () => R, visiblePointOn: () => ({ x: R.x, y: 61.4, z: R.z }), interact: () => true };
 global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };

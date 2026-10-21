@@ -11,11 +11,13 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `main.js` | Temple waypoints (from Mado's Nucleus Utilities), module toggles, event hooks |
 | `run.js` | **Jungle Temple Run**: guardian → key → etherwarp green → orange → hands off to the skip |
 | `skip.js` | Armadillo wall clip and the crystal claim |
-| `trace.js` | `[JTS]` debug trace in `latest.log` (also the manual-run recorder) |
+| `trace.js` | `[JTS]` debug trace in `latest.log` |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
-| `skip.js` | **Jungle Temple Skip**: orange → armadillo clip → fall → crystal claim |
+| `temple.js` | Are we inside the temple: the trips there use the planner until then and only walk inside |
+| `grab.js` | **Jungle Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
+| `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
 | `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
 Stub tests (fake Polinex globals) live outside the scripts folder so Polinex doesn't scan them:
@@ -27,14 +29,20 @@ They're crude (no walls, instant clips); in-game logs are the real test.
 
 - **Jungle Temple Waypoints** — main module; must be on, its toggle gates every hook in the script.
   Auto-places once both Kalhuiki Door Guardians are loaded, or straight from Polinex's structure scanner
-  ("Jungle Temple") once the offset has been measured (see Finding the temple). Buttons: Place At My Feet, Reset, Show Anchor.
-  TEMPORARY: waypoints persist across script reloads (`script.set("origin")`) until the user says to remove it.
+  ("Jungle Temple") once the offset has been measured (see Finding the temple), and re-places itself in a new lobby.
+  Setting: Show Anchor.
+  Waypoints persist across script reloads (`script.set("origin")`).
   A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
 - **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
-- **Jungle Temple Skip** — start on the orange block (refuses if more than 5 blocks away). Setting **High Ping
-  Retry** (off by default): cornering or pushing on the armadillo without moving at all for 1.2 s, it holds sneak
-  to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
-- **Jungle Skip Recorder** — logs a manual run tick by tick (toggle on, play, toggle off; 90 s cap).
+- **Jungle Grabber** (off by default), **Key Amount** (1-10) and **Key Slot** (1-9, default 7): first thing the run
+  does, before it moves. Carrying a Jungle Key already: no fetch. Otherwise `/gfs jungle_key <amount>`, and only if
+  nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
+  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
+  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
+  It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
+  either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all
+  for 1.2 s, it holds sneak to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
+  The separate Skip and Skip Recorder toggles are gone (2026-10-20, user).
 
 ## Finding the temple
 
@@ -42,8 +50,7 @@ Polinex's structure scanner point for the temple is fixed relative to the temple
 an offset. The offset is measured the first time the guardians load (`[JTS] ANCHOR ...` in `latest.log`) and saved
 for good (`script.set("structureOffset")`); every later lobby places the waypoints from the scanner alone, and the
 guardians replace that estimate when they load. Before the first measurement, starting the run with no waypoints
-travels (`locate.js`) to the scanner's temple until the guardians load. Place At My Feet and restored origins are
-never replaced.
+travels (`locate.js`) to the scanner's temple until the guardians load.
 
 ## Geometry
 
@@ -83,6 +90,13 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use). No key at all is
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
+Trips to the temple and the guardian use the full planner (walk + etherwarp + IT) until `temple.js` says we're
+inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant). A
+`You cannot use this item here!` during a trip also keeps that trip walking to its end: the no-teleport zone starts a
+little before the entry line, and it covers a trip that starts inside. Out: the tablist `Speed:` rising above its
+lowest reading since the line (it lags the real speed by a second or so), or a world change. Never by distance: the
+scanner's temple point sits at its edge (entered 102 blocks from it, orange is 78 out). The guardian → green →
+orange warps and the orange → red walk don't use it.
 Key handoff: face + right click; if the crosshair misses the NPC, `entity.interact(id)` (used in the first loop).
 Accept chat: `[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you.`
 Already open: `[NPC] Kalhuiki Door Guardian: The door is open, go in!` counts as accepted (no key used).

@@ -19,8 +19,27 @@ a reload alone is not enough).
 | `bal_starter/` | Topaz (Bal, Magma Fields) | `[BAL]` | yes |
 | `crystal_placer/` | Places all five in the Crystal Nucleus | `[NUC]` | yes |
 
-The **Governor** in the root `README.md` (one script that queues the modules and schedules around Bal's respawn)
-is a plan, not code yet. Each module currently ends at its crystal; the governor will own travel between areas.
+The **Governor** (`governor/`, details in `governor/README.md`) queues the modules, picks the order and the
+`/warp nucleus` legs, and schedules around Bal's respawn. Each module still ends at its crystal and travels on its own.
+
+## The governor build (`nuc_run/`)
+
+`require()` only reads inside a script's own folder, so the shipped script is `nuc_run/`, **generated** by
+`node dev/build_nuc_run.js`: every module file becomes `<prefix>_<file>.js` (jungle, precursor, goblin, divan, bal,
+placer), wrapped in a function so `governor/main.js` hands each module its own `require` and its own script store
+keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
+`governor/*` as is. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
+The standalone module folders keep working on their own.
+
+- The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events); a module needs nothing
+  else to be driven. A run that ends ok with the title in `governor/main.js`'s `modules` table finishes its task
+  (Jungle: `Jungle Skip`, its run hands over to the skip). Any failed end fails the task.
+- The governor starts and stops modules through their run module toggles, never by calling into them. In the
+  bundle, the mount shim turns each module's `module.create` into an internal toggle (`internalModule` in
+  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page. A setting that should only show while another is on goes
+  in the module's `shownWith: [[setting, controller]]`, never a bare `dependsOn` (that overrides the section check
+  and shows it in every section); the module calls `dependsOn` itself only when its handle isn't `internal`.
+- `governor.js` reads the game only through its `env`, so `dev/governor_dry.js` runs it with fake modules.
 
 ## Layout of a module
 
@@ -33,6 +52,9 @@ is a plan, not code yet. Each module currently ends at its crystal; the governor
 - `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
   Precursor, Goblin, Divan; see below). It `require`s `./travel`.
 - `solver.js` (Divan only): treasure spots and metal detector maths.
+- `storage.js`: **shared**, takes items out of `/ec` pages and `/bp` slots (`createStorageGrab`, `parseStorages`).
+  Only Divan has it so far (its Tools From Storage step); the jungle key and precursor apparatus will reuse it with
+  an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
 - `runstat.js`: **shared run stats, identical in every module** (see below).
 
 ## Run stats and retries (`runstat.js`)
@@ -67,6 +89,9 @@ trip.begin();
 const res = trip.tick(); // "moving" | "arrived" | a failure reason string
 trip.stop();
 ```
+
+`noEtherwarp` is `true` or a function read every tick. When it turns on mid-trip, travel cancels its route checks,
+leaves the planner and walks from where it is (Jungle passes `temple.inside`).
 
 How it moves: while the target is far or its chunks are unloaded, `nav.walkTo` hops onto scanned standable blocks
 toward it (a fan of columns plus rings around the goal, priced together with `nav.distances`). Once the landing is

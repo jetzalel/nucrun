@@ -24,6 +24,7 @@ const BIG_HP = 400;
 const BAL_MAX_HP = 900;
 const BAL_TAG = /\bbal\b/i;
 const MAGMA = /magma/i;
+// only once the topaz crystal is done: while it's still needed the wait has no limit (user)
 const WAIT_TIMEOUT_MS = 180000;
 // bal is one persistent magma cube whose vanilla hp is its size^2: 0.1 while dormant on his spawn block (tag still there),
 // grows to 676-784 after "the ground starts to shake", stays full all fight, then shrinks back to 0.1 on his spawn block when he dies
@@ -36,6 +37,11 @@ const SPAWN_RADIUS = 1;
 const GONE_TICKS = 60;
 const TAG_RISE_DEFAULT = 15;
 const AIM_TOLERANCE = 6;
+// right click is held while aimed at him (a shortbow fires on its own while held) and let go for anything else; the
+// cloak waits this long after letting go so its swap doesn't happen with the key still down
+const USE_SETTLE_MS = 150;
+// after a cloak use, wait this long before holding again (it swaps slots and back)
+const USE_AFTER_CLOAK_MS = 300;
 const REAIM_MOVE = 0.75;
 const CLAIM_LOOK_MS = 3000;
 const CLAIM_WAIT_MS = 4000;
@@ -56,6 +62,13 @@ const VEIL_COOLDOWN = /on cooldown/i;
 const CLOAK_CONFIRM_MS = 1500;
 const CLOAK_TRIES = 3;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
+// loadout swap (user): fight loadout once on the ledge, return loadout before the claim. same menu clicks as the
+// commission claimer: /loadout, click the loadout's slot, wait for "Equipped Loadout N"
+const EQUIPPED = /equipped/i;
+const EQUIPPED_LOADOUT = /equipped loadout (\d{1,2})\b/i;
+const LOADOUT_OPEN_TIMEOUT_MS = 6000;
+const LOADOUT_CONFIRM_RETRY_MS = 600;
+const LOADOUT_MAX_CLICKS = 3;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
@@ -70,21 +83,21 @@ const watcher = module.create({
   name: "Bal Waypoints",
   description: "Finds Bal's barrier cage in each lobby (the Bal Starter's anchor)",
   category: "QOL",
-  settings: [
-    ButtonSetting("Mark Spot", "Log where you stand and look relative to Bal's cage anchor", () => { markPending = true; }),
-  ],
 });
 module.export(watcher);
 
+const weaponSlot = SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1);
+const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true);
+const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
+const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
+const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
+const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
-  settings: [
-    SliderSetting("Weapon Slot", "Hotbar slot (1-9) of your bow; ignored if it holds no bow, then the first bow in the hotbar is used", 1, 9, 1),
-    SliderSetting("Shot Delay", "Milliseconds between right clicks while shooting", 100, 1000, 250, 10),
-    BooleanSetting("Wither Cloak", "Keep the Wither Cloak's Creeper Veil on while fighting Bal (gets around his hit cooldown). Turn off if you don't have the cloak", true),
-  ],
+  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
+  shownWith,
   onEnable: () => start(),
   onDisable: () => {
     if (!run) return;
@@ -92,16 +105,20 @@ const mod = module.create({
     finish(false, "toggled off");
   },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!mod.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 let run = null;
 let firstBal = null;
 let lastBal = null;
 let cage = null;
 let lastCageMiss = null;
-let markPending = false;
 let balSpawn = null;
 let balCubeId = -1;
 let tickNo = 0;
+// last loadout the server confirmed, so a swap to the one already on is skipped; -1 when unknown
+let equippedLoadout = -1;
+let equippedFlag = -1;
 const chat = [];
 // cubes ruled out as bal this lobby (a yog with more hp than bal can have)
 const notBal = new Set();
@@ -123,9 +140,62 @@ function say(msg) {
   log("RUN", msg);
 }
 
+// the cage anchor and his spawn block survive a script reload (user: keep saved spots unless updated). a restored
+// cage is checked against the first Bal detection and dropped if it's from another lobby
+const SAVED_CAGE_KEY = "cage";
+const SAVED_SPAWN_KEY = "spawn";
+const CAGE_STALE = 40;
+function loadJson(key) {
+  try {
+    return JSON.parse(script.get(key) || "null");
+  } catch (e) {
+    return null;
+  }
+}
+function setCage(value) {
+  cage = value;
+  if (value) script.set(SAVED_CAGE_KEY, JSON.stringify(value));
+  else script.remove(SAVED_CAGE_KEY);
+}
+function setSpawn(value) {
+  balSpawn = value;
+  if (value) script.set(SAVED_SPAWN_KEY, JSON.stringify(value));
+  else script.remove(SAVED_SPAWN_KEY);
+}
+cage = loadJson(SAVED_CAGE_KEY);
+balSpawn = loadJson(SAVED_SPAWN_KEY);
+if (cage) {
+  cage.restored = true;
+  script.chat(`§cBal: §fcage restored from before the reload (${cage.x} ${cage.y} ${cage.z}), checking it against this lobby`);
+}
+
+// the tab list's crystal widget ("Topaz: ✖ Not Found"); with no topaz line it counts as needed, the run was asked for
+function topazNeeded() {
+  const line = Array.from(skyblock.tablist() || []).map(String).find((l) => /\btopaz\b/i.test(l));
+  if (!line) return true;
+  if (/not found|✖|❌/i.test(line)) return true;
+  return !/placed|found|✔|✓/i.test(line);
+}
+
+// a restored cage far from where bal is detected is from another lobby
+function checkRestoredCage(b) {
+  if (!cage || !cage.restored) return;
+  const d = Math.hypot(b.x - cage.x, b.z - cage.z);
+  if (d > CAGE_STALE) {
+    log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} is ${d.toFixed(0)} blocks from Bal this lobby, dropped`);
+    setCage(null);
+    setSpawn(null);
+    return;
+  }
+  log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} checks out (${d.toFixed(0)} blocks from Bal)`);
+  setCage({ x: cage.x, y: cage.y, z: cage.z });
+}
+
 // network thread: only queue it
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
+  const m = EQUIPPED_LOADOUT.exec(strip(text));
+  if (m) equippedFlag = parseInt(m[1], 10);
   if (chat.length > 40) chat.shift();
 });
 
@@ -164,8 +234,10 @@ function cloakTick() {
     log("WARN", `creeper veil never came on after ${c.tries} uses of slot ${c.slot + 1}, fighting without it`);
     return;
   }
+  if (!useReleased()) return;
   const cd = chatSince(c.usedAt || run.startedAt, VEIL_COOLDOWN);
   player.useItem(c.slot);
+  run.holdAfter = Date.now() + USE_AFTER_CLOAK_MS;
   c.tries++;
   c.usedAt = Date.now();
   c.nextUse = c.usedAt + CLOAK_CONFIRM_MS + (cd ? CLOAK_COOLDOWN_WAIT_MS : 0);
@@ -174,7 +246,7 @@ function cloakTick() {
 
 // set up at the start of a run; null when the option is off or there's no cloak in the hotbar
 function cloakSetup() {
-  if (!mod.setting("Wither Cloak")) return null;
+  if (!witherCloak.value) return null;
   const slot = findCloakSlot();
   if (slot < 0) {
     log("CLOAK", "Wither Cloak option is on but there's no Wither Cloak Sword in the hotbar, fighting without it");
@@ -183,12 +255,104 @@ function cloakSetup() {
   return { slot, wanted: false, active: false, tries: 0, usedAt: 0, nextUse: 0, gaveUp: false };
 }
 
+// switched off so it stops draining mana; a later "de-activated" line just confirms it
+function cloakOff() {
+  if (!run.cloak || !run.cloak.active) return;
+  hold(false);
+  player.useItem(run.cloak.slot);
+  log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
+}
+
+// /loadout, click the loadout's slot (3 per row from slot 14), wait for the "equipped" line, then onDone and `next`.
+// no confirmation after LOADOUT_MAX_CLICKS carries on anyway, like the commission claimer
+function loadoutStep(target, next, onDone) {
+  const s = run.ld || (run.ld = { stage: "send", clicks: 0 });
+  const now = Date.now();
+  const done = (why) => {
+    if (inventory.isOpen()) inventory.close();
+    run.ld = null;
+    log("LOADOUT", why);
+    if (onDone) onDone();
+    enter(next);
+  };
+  if (s.stage === "send") {
+    if (equippedLoadout === target) return done(`loadout ${target} is already on`);
+    releaseControls();
+    player.sendCommand("loadout");
+    Object.assign(s, { stage: "open", sentAt: now });
+    log("LOADOUT", `/loadout to equip loadout ${target} (was ${equippedLoadout < 0 ? "unknown" : equippedLoadout})`);
+    return;
+  }
+  if (s.stage === "open") {
+    if (!inventory.isOpen() || !/loadout/i.test(inventory.name())) {
+      if (now - s.sentAt > LOADOUT_OPEN_TIMEOUT_MS) finish(false, "loadout menu never opened");
+      return;
+    }
+    if (!s.clickAfter) {
+      s.clickAfter = now + rand(300, 600);
+      return;
+    }
+    if (now < s.clickAfter) return;
+    s.stage = "confirm";
+  }
+  const got = chatSince(s.sentAt, EQUIPPED);
+  if (got) {
+    const m = EQUIPPED_LOADOUT.exec(got.text);
+    equippedLoadout = m ? parseInt(m[1], 10) : target;
+    return done(`equipped loadout ${target} ("${got.text}") after ${s.clicks} click(s)`);
+  }
+  if (s.clicks && now - s.clickAt < LOADOUT_CONFIRM_RETRY_MS) return;
+  if (s.clicks >= LOADOUT_MAX_CLICKS) {
+    equippedLoadout = -1;
+    script.chat(`§cBal: §eno confirmation for loadout ${target}, carrying on`);
+    return done(`no "equipped" line after ${s.clicks} clicks on loadout ${target}, carrying on`);
+  }
+  if (!inventory.isOpen()) return;
+  const slot = 14 + Math.floor((target - 1) / 3) * 9 + (target - 1) % 3;
+  inventory.clickSlot(slot, 0, "PICKUP");
+  s.clicks++;
+  s.clickAt = now;
+  log("LOADOUT", `clicked loadout ${target} (menu slot ${slot}) #${s.clicks}`);
+}
+
+const loadoutSwap = () => !!swapSetting.value;
+const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
+const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
+
+function toClaim() {
+  rotation.generalStopRotation();
+  hold(false);
+  enter("disengage");
+}
+
+// holds or lets go of right click; each new hold counts as a shot (the shortbow fires while it's down)
+function hold(on) {
+  if (!run || !!run.holding === on) return;
+  player.setKey("use", on);
+  run.holding = on;
+  if (on) {
+    run.shots++;
+    if (run.shots % 10 === 1) log("SHOOT", `holding right click (#${run.shots})`);
+  } else run.releasedAt = Date.now();
+}
+
+// true once right click has been up long enough for a swap or a click
+function useReleased() {
+  hold(false);
+  return !run || Date.now() - (run.releasedAt || 0) >= USE_SETTLE_MS;
+}
+
 function releaseControls() {
   nav.stop();
   etherwarp.stop();
   rotation.generalStopRotation();
   rotation.pathFindStopRotation();
   player.resetWASD();
+  player.setKey("use", false);
+  if (run && run.holding) {
+    run.holding = false;
+    run.releasedAt = Date.now();
+  }
 }
 
 // a failed step goes back to an earlier one instead of ending the run, within runstat.js's budget; stops the player
@@ -214,11 +378,8 @@ function recover(reason) {
 function finish(ok, reason) {
   if (!run) return;
   if (!ok && recover(reason)) return;
-  if (run.cloak && run.cloak.active) {
-    // switched off so it stops draining mana; a later "de-activated" line just confirms it
-    player.useItem(run.cloak.slot);
-    log("CLOAK", `switching the creeper veil off (slot ${run.cloak.slot + 1})`);
-  }
+  if (run.ld && inventory.isOpen()) inventory.close();
+  cloakOff();
   if (run.trip) run.trip.stop();
   releaseControls();
   player.setKey("sprint", false);
@@ -253,6 +414,7 @@ function watchBal() {
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   const b = findBal();
   if (!b) return;
+  checkRestoredCage(b);
   const key = `${b.x} ${b.y} ${b.z}`;
   if (key !== lastBal) {
     lastBal = key;
@@ -266,7 +428,7 @@ function watchBal() {
   if (cage) return;
   const found = balCageAnchor(b.x, b.y, b.z);
   if (found.anchor) {
-    cage = found.anchor;
+    setCage(found.anchor);
     const a = cage;
     log("CAGE", `anchor ${a.x} ${a.y} ${a.z} from detection ${key} (${found.box}), detection rel (${b.x - a.x}, ${b.y - a.y}, ${b.z - a.z})`);
     say(`cage anchor found at ${a.x} ${a.y} ${a.z}`);
@@ -274,22 +436,6 @@ function watchBal() {
     lastCageMiss = found.box;
     log("CAGE", `no cage around detection ${key}: ${found.box}`);
   }
-}
-
-function markSpot() {
-  const p = player.pos();
-  const look = `${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)}`;
-  const block = player.mouseOverBlock();
-  const target = block ? ` target ${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "";
-  if (!cage) {
-    say(`no cage anchor yet, spot ${fmt(p)} look ${look}`);
-    log("MARK", `no anchor, at ${fmt(p)} look ${look}${target}`);
-    return;
-  }
-  const rel = { x: p.x - cage.x, y: p.y - cage.y, z: p.z - cage.z };
-  const relTarget = block ? ` target rel (${block.x - cage.x}, ${block.y - cage.y}, ${block.z - cage.z}) ${world.blockAt(block.x, block.y, block.z)}` : "";
-  say(`spot rel cage ${fmt(rel)} look ${look}`);
-  log("MARK", `at ${fmt(p)} rel cage ${fmt(rel)} look ${look}${relTarget} (anchor ${cage.x} ${cage.y} ${cage.z})`);
 }
 
 function enter(step) {
@@ -338,7 +484,7 @@ function isBow(slot) {
 // the etherwarp item is never a weapon: right clicking it casts instant transmission at bal
 function findBowSlot() {
   const ether = player.etherwarpSlot();
-  const wanted = Math.round(mod.setting("Weapon Slot")) - 1;
+  const wanted = Math.round(weaponSlot.value) - 1;
   if (wanted !== ether && isBow(wanted)) return wanted;
   for (let i = 0; i < 9; i++) if (i !== ether && isBow(i)) return i;
   return -1;
@@ -413,6 +559,48 @@ function lookError(p) {
   return Math.max(Math.abs(yawDelta(yaw, normYaw(player.yaw()))), Math.abs(pitch - player.pitch()));
 }
 
+// one fight tick: tracks his hp and aims; true when the aim is on him (the caller holds right click then)
+function fightTick() {
+  if (!holdBow()) return false;
+  const tag = findTag();
+  const cube = entity.byId(run.cubeId);
+  if (cube && !couldBeBal(cube)) {
+    log("BOSS", `locked cube ${cube.id} isn't Bal (hp ${cube.health}), back to waiting for him`);
+    balCubeId = -1;
+    Object.assign(run, { cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null, shots: 0 });
+    return enter("wait");
+  }
+  if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
+  // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
+  if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+    // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
+    if (!run.shots) {
+      log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
+      run.hp = null;
+      run.fightHp = 0;
+      return enter("wait");
+    }
+    log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
+    return toClaim();
+  }
+  if (tag && cube && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+  if (tag || cube) run.gone = 0;
+  else if (++run.gone >= GONE_TICKS) {
+    if (!run.shots) return finish(false, "lost Bal before shooting him");
+    log("BOSS", `nametag and cube ${run.cubeId} gone after ${run.shots} shots`);
+    return toClaim();
+  }
+  if (!cube) {
+    if (run.stepTicks % 20 === 0) log("FIGHT", `cube ${run.cubeId} not loaded, tag=${!!tag}, holding fire`);
+    return;
+  }
+  const p = aimPoint(cube);
+  aimAt(p);
+  const err = lookError(p);
+  if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} holds, ${run.holding ? "holding" : "not holding"}, aim error ${err.toFixed(1)}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
+  return err <= AIM_TOLERANCE;
+}
+
 const STEPS = {
   // shared nuc run travel (travel.js) onto the ledge
   travel() {
@@ -433,7 +621,7 @@ const STEPS = {
     run.trip = null;
     if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
     log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
-    enter("wait");
+    enter(afterLedge());
   },
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
@@ -468,7 +656,7 @@ const STEPS = {
       }
       if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
         if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
-        balSpawn = { x: cube.x, y: cube.y, z: cube.z, seen: true };
+        setSpawn({ x: cube.x, y: cube.y, z: cube.z, seen: true });
       }
       const roaming = balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SPAWN_RADIUS;
       const steady = Date.now() - run.hpAt >= GROWN_MS;
@@ -488,54 +676,41 @@ const STEPS = {
       const cubes = Array.from(entity.near(BOSS_SEARCH)).filter((e) => MAGMA.test(e.type || ""));
       log("WAIT", `no Bal yet: tag=${!!tag}, spawn ${balSpawn ? fmt(balSpawn) : "unknown"}, magma cubes ${cubes.map((e) => `${e.id}@${fmt(e)} hp ${e.health}/${e.maxHealth}`).join(" ") || "none"}`);
     }
-    if (elapsed() > WAIT_TIMEOUT_MS) finish(false, "Bal's nametag never showed");
+    if (elapsed() > WAIT_TIMEOUT_MS) {
+      if (!topazNeeded()) return finish(false, "Bal's nametag never showed (Topaz already done)");
+      if (!run.waitPastLogged) {
+        run.waitPastLogged = true;
+        log("WAIT", `past ${WAIT_TIMEOUT_MS / 1000}s with no Bal, still waiting: Topaz is still needed`);
+      }
+    }
   },
 
   fight() {
-    if (!holdBow()) return;
-    const tag = findTag();
-    const cube = entity.byId(run.cubeId);
-    if (cube && !couldBeBal(cube)) {
-      log("BOSS", `locked cube ${cube.id} isn't Bal (hp ${cube.health}), back to waiting for him`);
-      balCubeId = -1;
-      Object.assign(run, { cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null, shots: 0 });
-      return enter("wait");
-    }
-    if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
-    // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09
-    if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
-      // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
-      if (!run.shots) {
-        log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
-        run.hp = null;
-        run.fightHp = 0;
-        return enter("wait");
-      }
-      log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
-      rotation.generalStopRotation();
-      return enter("claim");
-    }
-    if (tag && cube && tag.y > cube.y) run.tagRise = tag.y - cube.y;
-    if (tag || cube) run.gone = 0;
-    else if (++run.gone >= GONE_TICKS) {
-      if (!run.shots) return finish(false, "lost Bal before shooting him");
-      log("BOSS", `nametag and cube ${run.cubeId} gone after ${run.shots} shots`);
-      rotation.generalStopRotation();
-      return enter("claim");
-    }
-    if (!cube) {
-      if (run.stepTicks % 20 === 0) log("FIGHT", `cube ${run.cubeId} not loaded, tag=${!!tag}, holding fire`);
-      return;
-    }
-    const p = aimPoint(cube);
-    aimAt(p);
-    const err = lookError(p);
-    if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} shots, aim error ${err.toFixed(1)}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
-    if (Date.now() < run.nextShot || err > AIM_TOLERANCE) return;
-    player.rightClick();
-    run.shots++;
-    run.nextShot = Date.now() + rand(0.9, 1.1) * mod.setting("Shot Delay");
-    if (run.shots % 20 === 1) log("SHOOT", `shot #${run.shots} at cube ${cube.id} ${fmt(p)} hp=${cube.health}`);
+    const aimed = fightTick();
+    // fightTick may have moved on (claim, wait) or ended the run: only hold while still fighting and on target
+    hold(!!run && run.step === "fight" && aimed === true && Date.now() >= (run.holdAfter || 0));
+  },
+
+  // right click is up: switch the veil off and swap back before the claim (the swap rearranges the hotbar, so the
+  // cloak's slot is only right before it)
+  disengage() {
+    if (!useReleased()) return;
+    if (!loadoutSwap()) return enter("claim");
+    cloakOff();
+    run.cloak = null;
+    enter("returnLoadout");
+  },
+
+  // the new loadout's hotbar is different: find the bow and the cloak again
+  fightLoadout() {
+    loadoutStep(loadoutNo(fightLoadout), "wait", () => {
+      run.bowSlot = undefined;
+      run.cloak = cloakSetup();
+    });
+  },
+
+  returnLoadout() {
+    loadoutStep(loadoutNo(returnLoadout), "claim");
   },
 
   // face the claim block on the cage roof and click it, up to CLAIM_CLICKS times until the claim line shows
@@ -576,26 +751,27 @@ function start() {
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return stopEarly("not in the Crystal Hollows");
   const live = findBal();
   if (!live) return stopEarly("Bal not detected yet, turn on Polinex's structure scanner for Bal and get near him");
+  checkRestoredCage(live);
   if (!cage) {
     const found = balCageAnchor(live.x, live.y, live.z);
     if (!found.anchor) return stopEarly(`couldn't find Bal's barrier cage (${found.box}), get closer so it loads`);
-    cage = found.anchor;
+    setCage(found.anchor);
   }
-  if (!balSpawn) balSpawn = { x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false };
+  if (!balSpawn) setSpawn({ x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false });
   const off = Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
   const landing = { x: cage.x + off, y: cage.y + STAND_DY - 1, z: cage.z + STAND_DZ };
   const stand = { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 };
   const claim = { x: landing.x + Math.max(-CLAIM_IN, Math.min(CLAIM_IN, -off)), y: landing.y, z: landing.z - CLAIM_BACK };
   run = {
     bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
-    gone: 0, aim: null, shots: 0, nextShot: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
+    gone: 0, aim: null, shots: 0, holding: false, releasedAt: 0, holdAfter: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
   };
   run.cloak = cloakSetup();
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
     + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
-  enter(distToStand() <= ARRIVED ? "wait" : "travel");
+  enter(distToStand() <= ARRIVED ? afterLedge() : "travel");
 }
 
 function stopEarly(reason) {
@@ -607,9 +783,9 @@ function stopEarly(reason) {
 on("worldLoad", () => {
   firstBal = null;
   lastBal = null;
-  cage = null;
+  setCage(null);
   lastCageMiss = null;
-  balSpawn = null;
+  setSpawn(null);
   balCubeId = -1;
   notBal.clear();
   if (run) {
@@ -621,11 +797,11 @@ on("worldLoad", () => {
 on("render2d", () => stats.draw());
 
 on("tick", () => {
-  if (++tickNo % 20 === 0) watchBal();
-  if (markPending) {
-    markPending = false;
-    markSpot();
+  if (equippedFlag !== -1) {
+    equippedLoadout = equippedFlag;
+    equippedFlag = -1;
   }
+  if (++tickNo % 20 === 0) watchBal();
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);

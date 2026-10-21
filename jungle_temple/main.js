@@ -16,7 +16,6 @@ const COLORS = [0x55FF55, 0xFFAA00, 0xFF5555];
 const SCAN_RADIUS = 128;
 // guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
 const SAME_GUARDIAN_DIST_SQ = 16;
-const RECORD_LIMIT_MS = 90_000;
 // polinex's structure scanner point for the temple is fixed relative to it, so the guardian origin is that point plus
 // an offset measured the first time the guardians load (then saved for every lobby)
 const STRUCTURE = /jungle temple/i;
@@ -28,65 +27,36 @@ module.export(module.create({
   name: "Jungle Temple Waypoints",
   description: "Renders Mado's 3 jungle temple skip waypoints once both Door Guardians are loaded in the Crystal Hollows",
   category: "QOL",
-  settings: [
-    showAnchor,
-    ButtonSetting("Place At My Feet", "Manual mode: use your feet as the origin instead of the guardian", () => placeFrom(player.blockPos(), "your feet", "manual")),
-    ButtonSetting("Reset", "Clear the waypoints and look for the guardians again", () => setOrigin(null)),
-  ],
+  settings: [showAnchor],
 }));
 
 const tracer = createTracer();
-const highPing = BooleanSetting("High Ping Retry", "For high ping: on the armadillo but not moving at all, get off and mount again (up to 2 times)", false);
-const skip = createSkip(tracer, () => skipModule.toggle(false), { highPing: () => highPing.value });
-
-// both need the waypoints module on too, since its toggle gates every hook in this script
-const skipModule = module.create({
-  name: "Jungle Temple Skip",
-  description: "Start on the orange waypoint with your rod in the hotbar. Runs the armadillo clip into the temple, then turns itself off",
-  category: "QOL",
-  settings: [highPing],
-  onEnable: () => {
-    const wp = waypoints();
-    if (!wp) {
-      script.chat("§bJungle Skip: §cno waypoints placed yet");
-      skipModule.toggle(false);
-      return;
-    }
-    skip.start(wp);
-  },
-  onDisable: () => { if (skip.running()) skip.abort("toggled off"); },
-});
-
-const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, () => runModule.toggle(false));
+const highPing = BooleanSetting("High Ping Retry", "Remount the armadillo (up to twice) if it doesn't move. For high ping", false);
+// the run hands over to the skip and stays on through it, so turning the run off stops either one
+const skip = createSkip(tracer, () => runModule.toggle(false), { highPing: () => highPing.value });
+const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
+const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-9) the Jungle Key is moved to", 1, 9, 7, 1);
+const grab = { item: { label: "Jungle Key", id: "JUNGLE_KEY", name: "Jungle Key" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
+const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, (ok) => { if (!ok) runModule.toggle(false); }, { grab });
 
 const runModule = module.create({
   name: "Jungle Temple Run",
   description: "From anywhere in the temple: give the Jungle Key (hotbar) to the door guardian, etherwarp to green then orange, then run the skip and claim the crystal",
   category: "QOL",
+  settings: [highPing, grabOn, grabAmount, grabSlot],
+  shownWith,
   onEnable: () => runner.start(),
-  onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
-});
-
-let recordUntil = 0;
-const recordModule = module.create({
-  name: "Jungle Skip Recorder",
-  description: "Logs a manual skip tick by tick to latest.log ([JTS] lines). Toggle on, do the skip, toggle off. Stops itself after 90s",
-  category: "QOL",
-  onEnable: () => {
-    const wp = waypoints();
-    tracer.start("manual recording", wp ? wp.red : null);
-    if (wp) tracer.log("SETUP", `orange=${JSON.stringify(wp.orange)} red=${JSON.stringify(wp.red)} distToOrange=${Math.hypot(player.x() - wp.orange.x, player.z() - wp.orange.z).toFixed(2)}`);
-    recordUntil = Date.now() + RECORD_LIMIT_MS;
-    script.chat("§bJungle Skip: §frecording, toggle the recorder off when you're in the temple");
-  },
   onDisable: () => {
-    if (!tracer.active() || skip.running()) return;
-    tracer.stop("recorder toggled off");
-    script.chat("§bJungle Skip: §frecording saved to latest.log");
+    if (runner.running()) runner.abort("toggled off");
+    if (skip.running()) skip.abort("toggled off");
   },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
-// TEMPORARY (user asked, remove when told): waypoints survive a script reload in the same lobby. the reload may have
+// waypoints survive a script reload (user: keep saved spots unless updated). the reload may have
 // happened after a lobby change this script never saw, so a restored origin is only a guess until this lobby's
 // structure scanner (or the guardians) confirm it
 const SAVED_ORIGIN_KEY = "origin";
@@ -98,7 +68,7 @@ function loadSavedOrigin() {
     const saved = JSON.parse(script.get(SAVED_ORIGIN_KEY) || "null");
     if (!saved) return null;
     script.chat(`§bJungle Temple: §fwaypoints restored from before the reload (${saved.x}, ${saved.y}, ${saved.z}), checking them against this lobby`);
-    return saved.from === "manual" ? saved : { ...saved, from: "restored" };
+    return { ...saved, from: "restored" };
   } catch (e) {
     return null;
   }
@@ -111,7 +81,7 @@ function setOrigin(value) {
 }
 
 // from: "guardian" (measured this lobby), "structure" (scanner + saved offset, replaced once the guardians load),
-// "restored" (from before a script reload, may be another lobby's) or "manual" (Place At My Feet, never replaced)
+// or "restored" (from before a script reload, may be another lobby's)
 function placeFrom(feet, source, from) {
   setOrigin({ x: Math.floor(feet.x), y: Math.floor(feet.y), z: Math.floor(feet.z), from });
   script.chat(`§bJungle Temple: §fwaypoints placed from ${source} (${origin.x}, ${origin.y}, ${origin.z})`);
@@ -142,7 +112,7 @@ let lastCheck = 0;
 function checkLobby() {
   if (Date.now() - lastCheck < 250 || skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   lastCheck = Date.now();
-  if (origin && origin.from !== "manual") {
+  if (origin) {
     const st = anchor.stale(origin);
     if (st) {
       script.log(`[JTS] ANCHOR held origin (${origin.x}, ${origin.y}, ${origin.z}, ${origin.from}) is from another lobby: ${st.why}`);
@@ -176,16 +146,10 @@ on("tick", () => {
   tracer.onTick();
   runner.tick();
   skip.tick();
-  if (recordModule.enabled() && !skip.running() && Date.now() > recordUntil) {
-    tracer.stop("recording hit the 90s limit");
-    recordModule.toggle(false);
-    script.chat("§bJungle Skip: §frecording stopped after 90s, saved to latest.log");
-  }
-
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   checkLobby();
-  // only a scanner estimate, a restored origin or nothing is worth replacing; the guardians or your feet are final
+  // only a scanner estimate, a restored origin or nothing is worth replacing; the guardians are final
   if (origin && origin.from !== "structure" && origin.from !== "restored") return;
   const feet = findGuardianFeet();
   if (feet) {

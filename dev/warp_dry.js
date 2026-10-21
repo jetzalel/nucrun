@@ -8,6 +8,8 @@ const logs = [], chat = [];
 global.on = () => {};
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")) };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+// shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 const inv = Array(36).fill(null);
 inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
 inv[3] = { name: "Jungle Key", id: "JUNGLE_KEY" };

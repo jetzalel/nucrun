@@ -14,15 +14,21 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
+| `grab.js` | **Precursor Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 
 Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|noslab|nucleus|noether|plannerfail]`.
 
 ## Modules (QOL category)
 
 - **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
-  (cyan outline) and fills the crystal slab (blue). Buttons: Crystal Spot At My Feet, Reset.
-  The robot spot survives script reloads in the same lobby (same TEMPORARY persistence as the jungle).
+  (cyan outline) and fills the crystal slab (blue). Both follow the robot into each new lobby on their own.
+  The robot spot survives script reloads in the same lobby (same persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
+- **Precursor Grabber** (off by default), **Apparatus Amount** (1-10) and **Apparatus Slot** (1-9, default 9): first thing the run
+  does, before it moves. Carrying a Precursor Apparatus already: no fetch. Otherwise `/gfs precursor_apparatus <amount>`, and only if
+  nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
+  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
+  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
   (it's held for the click only when it's in the hotbar).
 
 ## Finding the robot
@@ -38,9 +44,8 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
 
 - Robot spot = feet block of Professor Robot. His nameplate is usually a hologram stand above an unnamed body,
   so the lowest entity within 1.2 blocks under the nameplate is taken as his feet.
-- Crystal slab = robot + a saved offset (`script.set("crystalOffset")`). It was given as 648 114 764 in the
-  lobby where the city sat at 658 112 749; the first time the robot is logged within 40 blocks of that, the
-  offset is measured and saved. Re-measure by standing on the slab and pressing Crystal Spot At My Feet.
+- Crystal slab = robot + (-10, 2, 15), built in (measured from 648 114 764 in the lobby where the robot stood at
+  658 112 749, matched in others). A `crystalOffset` saved by an older version still wins.
   Assumes the city is never rotated between lobbies, same as the jungle temple.
 - Standing on a bottom slab puts your feet at slab y + 0.5. If the block isn't a slab (or the given y is the
   air above one) the run falls back to a full block. The arrival check is flat distance only.
@@ -54,7 +59,7 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
    instead of letting the planner recalculate a last hop around hard stone.
 2. **approach**: walks the last bit if the planner landed more than 2.8 blocks out, and waits for his entity
    (entities only load nearby).
-3. **give**: face him and right click, or `entity.interact` if the crosshair misses. Confirmed by
+3. **give**: face him and left click (user); a crosshair that misses him re-aims (counts as a try). Confirmed by
    `[NPC] Professor Robot: That's not one of the compon...` (Mado's hand-in line), or by the apparatus leaving
    the inventory. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
    `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as

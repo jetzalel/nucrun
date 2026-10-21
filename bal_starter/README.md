@@ -13,11 +13,13 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 ## Modules
 
-- **Bal Waypoints**: finds the cage. Button **Mark Spot** logs where you stand and look relative to the cage
-  anchor (used to measure the stand and claim spots).
+- **Bal Waypoints**: finds the cage.
 - **Bal Starter**: the run. Settings: **Weapon Slot** (hotbar slot of your bow; if it holds no bow the first
-  bow in the hotbar is used), **Shot Delay** (ms between right clicks) and **Wither Cloak** (on: keep the
+  bow in the hotbar is used; **use a shortbow**, the run holds right click) and **Wither Cloak** (on: keep the
   creeper veil on during the fight; turn off if you don't have a Wither Cloak Sword).
+  **Loadout Swap** (off) with **Fight Loadout** / **Return Loadout** (1-12): once on the ledge it swaps to the fight
+  loadout through `/loadout` (same clicks as the commission claimer), and swaps to the return loadout after Bal
+  dies, before the claim. The veil is switched off before the return swap, since the hotbar moves. `LOADOUT` lines.
 
 ## Geometry (verified in game 2026-10-17)
 
@@ -43,7 +45,11 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    one with 400+ max hp within 40 of it). A magma cube over 900 hp is never Bal (his max is 784): a Yog near his
    spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once his hp is above 1 and he's either off his spawn block
    (already fighting) or his hp hasn't changed for 2 s (done growing).
-3. **fight**: bow held, aim and right click every Shot Delay. Ends when his hp drops to a whole size² below
+   No time limit while the tab list says Topaz is still needed (or doesn't show it); once Topaz is found or placed,
+   it stops after 180 s with no Bal.
+3. **fight**: bow in hand, aim at him and hold right click while the aim is on him (within 6°), so a shortbow fires
+   on its own. Right click is let go whenever the aim is off, for each cloak use, and the moment he dies
+   (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when his hp drops to a whole size² below
    the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
    With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run switches the creeper veil on once Bal is
@@ -54,6 +60,9 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 ## Untested in game
 
+- Holding right click with `player.setKey("use", true)`: whether a held shortbow keeps firing (the dry run assumes
+  one arrow per tick held). `SHOOT holding right click` lines count the holds.
+- Loadout Swap: confirmation assumed from an `Equipped Loadout N` chat line; with none after 3 clicks it carries on.
 - The Wither Cloak: chat lines assumed `Creeper Veil Activated!` / `Creeper Veil De-activated!`.
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).

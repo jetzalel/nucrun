@@ -1,69 +1,30 @@
-// crystal placer: places all five crystals in the crystal nucleus. the governor will start it once all five are
-// collected; for now it's a module of its own
+// crystal placer: places all five crystals in the crystal nucleus. the governor starts it once all five are
+// collected; it also works as a module of its own
 const createTracer = require("./trace");
 const createRunner = require("./run");
-const { findSlots, logEntities, textOf } = require("./run");
 
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
-const RECORD_LIMIT_MS = 120000;
-
-module.export(module.create({
-  name: "Crystal Placer",
-  description: "Marks the five crystal slots around the Crystal Nucleus (needs to be on for the run too)",
-  category: "QOL",
-  settings: [
-    ButtonSetting("Log Nucleus Entities", "Writes every entity around the nucleus to latest.log ([NUC] lines), to check the slot matching", () => {
-      const n = logEntities((kind, msg) => script.log(`[NUC] ${kind} ${msg}`));
-      script.chat(`§dCrystal Placer: §f${n} entities around the nucleus written to latest.log`);
-    }),
-  ],
-}));
 
 const tracer = createTracer();
-const clickUncollected = BooleanSetting("Click Uncollected", "Test switch: click slots whose crystal isn't collected yet too (the game answers 'You have not found this Crystal yet!')", false);
-const runner = createRunner(tracer, () => runModule.toggle(false), { clickUncollected: () => clickUncollected.value });
+const runner = createRunner(tracer, () => runModule.toggle(false));
 
-// manual mode: place a crystal by hand with this on and it logs exactly what you clicked (the block and entity under
-// your crosshair, where you stood, what you held) and the chat that came back, so the run can click the same thing
-let recordUntil = 0;
-const clicks = [];
-const recordModule = module.create({
-  name: "Crystal Placer Recorder",
-  description: "Logs what you right click at the nucleus ([NUC] REC lines in latest.log). Toggle on, place a crystal by hand, toggle off. Stops after 2 min",
+// one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind
+// did nothing)
+// polinex restores a module's saved toggle on load; a run must never start from that, only from a real toggle
+const loadedAt = Date.now();
+const RESTORE_MS = 3000;
+let restoredOn = false;
+const runModule = module.create({
+  name: "Crystal Placer",
+  description: "Etherwarps beside each crystal box at the Crystal Nucleus, places all five, then walks onto the loot",
   category: "QOL",
   onEnable: () => {
-    tracer.start("manual placing recording");
-    recordUntil = Date.now() + RECORD_LIMIT_MS;
-    for (const s of findSlots()) script.log(`[NUC] REC slot ${s.key} ${s.name || "?"} stands ${s.ids.join(",")} "${s.text}"`);
-    script.chat("§dCrystal Placer: §frecording, place a crystal by hand, then toggle the recorder off");
+    if (Date.now() - loadedAt < RESTORE_MS) restoredOn = true;
+    else runner.start();
   },
-  onDisable: () => {
-    if (!tracer.active() || runner.running()) return;
-    tracer.stop("recorder toggled off");
-    script.chat("§dCrystal Placer: §frecording saved to latest.log ([NUC] REC lines)");
-  },
-});
-
-function logClick(c) {
-  const p = player.pos();
-  const block = player.mouseOverBlock();
-  const e = entity.mouseOver();
-  const near = findSlots().sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))[0];
-  script.log(`[NUC] REC ${c.name} at ${p.x.toFixed(2)} ${p.y.toFixed(2)} ${p.z.toFixed(2)} look ${player.yaw().toFixed(1)}/${player.pitch().toFixed(1)} held "${util.stripColor(player.heldItemName() || "")}"`
-    + ` | block ${block ? `${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "none"}`
-    + ` | entity ${e ? `${e.id} ${e.type} at ${e.x.toFixed(2)} ${e.y.toFixed(2)} ${e.z.toFixed(2)} "${textOf(e)}"` : "none"}`
-    + ` | nearest slot ${near ? `${near.key} ${near.name || "?"} "${near.text}" ${Math.hypot(near.x - p.x, near.z - p.z).toFixed(1)} out` : "none"}`);
-}
-
-const runModule = module.create({
-  name: "Crystal Placer Run",
-  description: "Walks to each crystal slot at the Crystal Nucleus and places all five crystals",
-  category: "QOL",
-  settings: [clickUncollected],
-  onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
-
+module.export(runModule);
 
 on("worldLoad", () => {
   if (runner.running()) runner.abort("world changed");
@@ -76,24 +37,14 @@ on("death", (message) => {
 
 on("chatReceive", (message) => tracer.onChat(message));
 
-// clicks are only stamped here and logged from the tick (crosshair reads belong on the client thread)
-const CLICK_PACKETS = [packet.SERVERBOUND_USE_ITEM_ON, packet.SERVERBOUND_INTERACT, packet.SERVERBOUND_USE_ITEM];
-on("packetSend", (ev) => {
-  if (recordModule.enabled() && CLICK_PACKETS.includes(ev.name)) clicks.push({ name: ev.name, ms: Date.now() });
-});
-
 on("tick", () => {
+  if (restoredOn) {
+    restoredOn = false;
+    script.log("[NUC] Crystal Placer was saved as on, switched off instead of starting a run on load");
+    runModule.toggle(false);
+  }
   tracer.onTick();
   runner.tick();
-  if (clicks.length) {
-    // one line per tick is enough: a right click often sends two of these at once
-    const c = clicks.splice(0);
-    logClick({ name: [...new Set(c.map((x) => x.name))].join("+") });
-  }
-  if (recordModule.enabled() && Date.now() > recordUntil) {
-    recordModule.toggle(false);
-    script.chat("§dCrystal Placer: §frecording stopped after 2 min, saved to latest.log");
-  }
 });
 
 on("render2d", () => runner.draw());

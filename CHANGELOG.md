@@ -1,5 +1,313 @@
 # Changelog
 
+## 2026-10-21: Precursor hands the apparatus over with a left click (user)
+
+### Changed
+- The give step left clicks Professor Robot instead of right clicking. The `entity.interact` fallback is gone (it's a
+  right click): a crosshair that won't land on him re-aims and counts as a try.
+
+## 2026-10-21: Jungle trips warp until the temple, walk inside (user)
+
+### Changed
+- The trips to the temple and to the Door Guardian walked the whole way, even from the nucleus. They now use the
+  full planner (walk + etherwarp + IT) until the `You are entering the jungle temple` line, then walk only. A
+  refused warp (`You cannot use this item here!`) keeps that trip walking too, which covers starting inside. The
+  tablist speed rising again after its temple drop, or a lobby change, lets them warp again. No distance checks: the
+  first in-game try counted "60+ from the scanner point" as out the moment it entered (that point is at the temple's
+  edge) and kept warping inside. Green, orange and the skip are unchanged.
+- Shared travel takes `noEtherwarp` as a function too; turning on mid-trip drops the planner and walks from there.
+## 2026-10-21: Precursor works on a fresh install (user)
+
+### Fixed
+- The crystal slab offset from the robot (-10, 2, 15) is built in. It used to be measured only in one lobby
+  (648 114 764) or set with the removed Crystal Spot At My Feet button, so anyone without the saved value got
+  "crystal spot not measured" on every run.
+
+## 2026-10-21: Divan wandered off after a missed chest (user)
+
+### Fixed
+- A treasure spot dropped mid-search (clicks with no reply, nav idle on the way, chest out of reach) stayed dropped,
+  so every later reading near the real chest matched nothing and the hunt repositioned at random until it gave up
+  ("6 readings matched none"). A reading that still points at a dropped spot now brings it back with fresh chest
+  counters, up to 2 more goes per search.
+
+## 2026-10-21: travel freeze sent to limbo (user)
+
+### Fixed
+- Hop pricing (`nav.distances`) sometimes gives nothing mid-walk. All scanned spots then went out unpriced, and the
+  first was a goal ring spot 115 blocks out with no walking route: the synchronous `walkTo` froze the game ~17s and
+  Hypixel sent the player to limbo ("Out of sync"). Unpriced, only spots within 60 blocks are walked; further ones
+  go to the off-thread warp check.
+
+## 2026-10-21: Precursor stuck on the slab, unplaced Sapphire (user)
+
+### Fixed
+- The walk to the crystal slab counts as arrived once nav has parked within 0.6 of the stand point. Nav can go idle
+  there without reporting finished; the run stood 13s at 0.41 and timed out.
+- "You haven't placed the Sapphire Crystal yet!" / "Go to the Crystal Nucleus to place it!" after a click on the
+  robot ends the run as done (crystal already claimed), instead of three refused clicks and a retry. The tab list
+  can still say the crystal is missing right after a claim, so the governor may send the run back to the robot.
+
+## 2026-10-21: item grabbers for Precursor, Goblin and Jungle (user)
+
+### Added
+- **Precursor / Goblin / Jungle Grabber** (off by default), each in its own section with an Amount (1-10) and a
+  hotbar Slot (1-9). Before the run moves, at the nucleus: `/gfs <id> <amount>`; only when nothing comes out of the
+  sacks does it insta-buy the amount from the bazaar (capped at 1.5x the bazaar price). Nothing is fetched while one
+  is already carried. Items match by exact id, so a coloured Goblin Egg never counts as a Goblin Egg. The time is
+  logged as the `fetch` step, kept out of the travel speed like Divan's tools.
+- **Grab Menu Command** (main section, default `av`): the scripting API can't open the player inventory, so the
+  grabbed item is swapped into its hotbar slot inside this menu (anything that shows your inventory, e.g. `et`).
+  The etherwarp item's slot is never swapped out.
+- A run that stops before it starts (no item, structure not found) now ends its stats with the reason, instead of
+  the governor reporting it stopped without a result.
+
+## 2026-10-20: Nuc Run always loops, no Show in main GUI attempt (user)
+
+### Removed
+- The load-time attempt to turn on the macro's **Show in main GUI**: Polinex refused it on every load, and Nuc Run
+  is in the macro list without it (the switch only adds a second card under Scripts).
+- **Loop**, the Nuc Run macro's setting to stop after one run. After placing all five it always starts the next run
+  in the same lobby; stop the macro to end it. The `[GOV] LOOP` line now lists what the run did.
+
+## 2026-10-20: sub-settings only show in their own section (user)
+
+### Fixed
+- Tool Storages showed in every section of the Nuc Run macro page while Tools From Storage was on (Fight / Return
+  Loadout the same with Loadout Swap): a setting's `dependsOn` overrides the section's `visibleWhen`. Modules now
+  pass `shownWith: [[setting, controller]]` in `module.create`; the governor folds it into the section check, and
+  a standalone module (not `handle.internal`) still calls `dependsOn` itself.
+
+## 2026-10-20: Nuc Run shows one card under Scripts (user)
+
+### Changed
+- The areas' modules (Jungle Temple Waypoints/Run, Precursor, Goblin Holdout, Mines of Divan, Bal Starter and
+  Watcher, Crystal Placer) are no longer Polinex modules in the bundle: the mount shim gives each an internal toggle
+  that the governor flips, so Scripts only lists **Nuc Run Watchers** (the gate, which Polinex needs to run the
+  script's hooks). Their settings were already on the macro page. Standalone module folders are unchanged.
+- Nuc Run Watchers lost its Start / Stop button; start from the macro or the Toggle Nuc Run keybind.
+
+## 2026-10-20: Crystal Placer has no settings (user)
+
+### Removed
+- **Click Uncollected**, the placer's only setting (a test switch that also clicked crystals not collected yet), and
+  the code behind it. The Section dropdown no longer lists Crystal Placer.
+
+## 2026-10-20: Divan takes the Scavenged tools out of storage instead of hunting them (user)
+
+### Added
+- Mines of Divan: **Tools From Storage** (off by default) and **Tool Storages** (`ec 5, ec 6, bp 1`), in the Mines
+  of Divan section of the Nuc Run macro. With it on, the run's first step (`fetch`) opens each storage in order and
+  shift-clicks out every tool still missing before moving on, the Divan Tool Stash in reverse. Whatever no storage
+  had is metal-detected as before. Storages that held none of them aren't opened again on later runs until the
+  setting changes or the script reloads.
+- `storage.js`, a shared file (in `SHARED` for the nuc_run build) so the jungle key and apparatus can reuse it.
+- Governor: a `fetch` step is kept out of the leg's travel time (it's added to the module's work time), so it
+  doesn't drag the learned travel speed down.
+- Dry runs: `storage_dry.js` (5 scenarios), Divan fetch/empty runs in `locate_dry.js`, a governor `divanfetch` case.
+
+## 2026-10-20: Nuc Run macro under Crystal Hollows, every setting on the macro page (user)
+
+### Changed
+- The Nuc Run macro moved from its own "Nuc Run" subcategory to "Crystal Hollows" (the macros tab). The Islands view
+  still lists it under Anywhere: Polinex has no island setting for script macros. A probe macro with each of island,
+  islands, location, locations, area, world, requiredLocation and category set to Crystal Hollows was accepted
+  silently and still listed under Anywhere (2026-10-20). Foldable toggle headers were tried in place of the
+  dropdown and dropped; the dropdown read cleaner.
+- Every setting moved onto the macro's own settings page (it only had "Show in main GUI"), with a **Section** dropdown:
+  Nuc Run (Loop, HUD Panel), Jungle Temple, Goblin Holdout, Bal, Crystal Placer. The bundled module cards have no
+  settings now; values reset to their defaults once. Start / Stop stays on Nuc Run Watchers.
+- Bal Starter reads its settings from the setting handles instead of `mod.setting(name)`, so they work wherever
+  they're attached.
+
+## 2026-10-20: travel only keeps 25 blocks clear of the Goblin Queen's crystal, not the whole den (user)
+
+### Changed
+- Shared travel (every module): the keep-out circle is now 25 blocks around the scanner's "Goblin Queen" point (her
+  throne, ~3 blocks from the crystal), down from 40. The rest of the den can be walked and warped through.
+- The sidebar saying "Goblin Queen's Den" no longer stops the walk and replans while the scanner has the queen point;
+  it's only the fallback (remember the spot, replan) when the scanner hasn't found her yet.
+- travel dry run (queen): passes the queen at 26.1 blocks, inside the den's sidebar range, without a replan.
+
+## 2026-10-20: Nuc Run HUD panel redesigned (user)
+
+### Changed
+- The panel sized itself to a fixed 230 wide, so at the HUD's scale "found already" was cut to "found alr..." and the
+  average row's two halves drew over each other. Every column is now measured each frame and the panel grows to fit.
+- New layout: run number and clock in the header, a per-crystal progress bar, crystal dots in their colours, the
+  running area highlighted with its step, and Bal / ETA / AVG as three cells (Bal's respawn as a filling bar), with
+  best, runs per hour and run count on a footer line. The background is near opaque so HUDs under it don't show through.
+
+## 2026-10-20: Divan stands beside chests below the floor guess, never on them (user)
+
+### Fixed
+- 04:26: the floor guess (centre - 21 = 70) was above the treasure chest at y 69, so every spot level with it, the
+  only ones with a clear line to it, was thrown out. It stood on a ledge 4.5 blocks off, couldn't reach the chest,
+  stepped down to 69.8, took that for "below the floor" and went back to the same ledge, five times. A treasure chest
+  only spawns inside the mines, so a seen chest now lowers the floor to its y (unless that y was proven outside), and
+  if that happens while approaching, the stand spot is picked again.
+- Chests aren't stand spots any more: after a climb back in, the run picked the top of the treasure chest and four
+  etherwarps onto it timed out without moving.
+
+## 2026-10-20: Crystal Placer no longer trusts the tab list's "Not Found" (user)
+
+### Fixed
+- 03:54: the placer skipped Jade as not collected and the run stopped at 4/5. Divan had claimed Jade in the same tick
+  the placer started, and the tab widget still said `Jade: ✖ Not Found`. Only `✔ Placed` skips a slot now; unfound
+  slots are caught by their label up close, as before.
+
+## 2026-10-20: Nuc Run HUD panel (user)
+
+### Added
+- **HUD Panel** (Nuc Run Watchers, on by default): a draggable panel while the macro runs with every area's state
+  and time, the current step, Bal's timer, the plan's ETA, and after a full run the average, best and runs per hour
+  (session, or all time from `gov.runStats`). It replaces the orange status line at the top of the screen.
+- `RUN` log line with each run's time. Runs that started with crystals already found aren't counted in the averages.
+
+### Changed
+- The macro card's line is shorter: task, step, how many left, Bal, run number.
+
+## 2026-10-20: Crystal Placer reads the tab list (user)
+
+### Changed
+- Before travelling, the placer reads the tab list's crystal widget: `Sapphire: ✔ Placed` counts as already placed
+  and `✖ Not Found` as not collected yet (Click Uncollected still clicks those), so neither gets an etherwarp or a
+  click. Before, it only found out up close from the slot's label or the click's reply.
+
+## 2026-10-20: tab list "Not Placed" counts as found (user)
+
+### Fixed
+- The crystal widget says `Sapphire: ✖ Not Placed` for a crystal you found but haven't placed. The ✖ made the
+  governor read it as missing, so it would have run that area again. "Not Placed" is now found (skipped), and only
+  `<Crystal>:` lines count, so a commission naming a gemstone can't change a crystal's state.
+
+## 2026-10-20: every leg after a module goes through /warp nucleus (user)
+
+### Changed
+- The governor warps to the nucleus after every module (`ALWAYS_NUC` in governor/governor.js), and when it leaves
+  a dormant Bal. Only the first leg, from where you start the macro, still picks direct or nucleus. In the 03:31 run
+  it priced Goblin direct from Precursor at ~13.3 s (straight line); Precursor City isn't fully enclosed but walking
+  out is a maze, and 60 s later it was still 326 blocks from the king. Issue #16 tracks bringing direct legs back
+  once the mining pathfinder is in.
+
+## 2026-10-20: Nuc Run keybind and tidier settings (user)
+
+### Added
+- **Toggle Nuc Run** keybind (Polinex keybinds list, unbound until you set it) starts or stops the Nuc Run macro, like
+  the Start / Stop button. Ignored while a menu or chat is open.
+
+### Changed
+- Every module nuc_run/ makes (the gate, the waypoints and the runs) sits under one **Nuc Run** header in QOL instead
+  of 13 loose cards; the macro is under a Nuc Run subcategory too.
+- Shorter setting descriptions on Nuc Run Watchers, Bal Starter, Jungle Temple Run and Crystal Placer; the button is
+  just **Start / Stop**. Setting names are unchanged, so saved values carry over.
+- Bal Starter: Fight Loadout and Return Loadout only show while Loadout Swap is on.
+
+## 2026-10-20: Bal waits as long as it takes while Topaz is needed (user)
+
+### Changed
+- Bal: the 180 s "Bal's nametag never showed" limit on waiting only applies once the tab list says Topaz is found or
+  placed. While it's still needed (or the tab list doesn't show it) the wait has no limit, and logs once when it
+  passes 180 s. The 03:12 run had stopped on that limit.
+
+## 2026-10-20: travel keeps out of the Goblin Queen's Den; Goblin etherwarps the end of the den trip (user)
+
+### Changed
+- Shared travel (every module): trips not going there keep out of the Goblin Queen's Den, a 40-block circle around
+  the scanner's "Goblin Queen" point (her throne; the sidebar showed the den from 35 blocks off it). Hop spots inside
+  it, or whose line crosses it, are dropped; spots past its edge on either side are added; a whole-way walking route
+  with a node in it is turned down. If the sidebar still says "Goblin Queen's Den" mid-trip, the walk stops and
+  replans, and the spot is remembered for the rest of the script run. The 02:21 and 02:37 king trips walked through it
+  and one stalled at (400, 124, 571).
+- Goblin's trip to the crystal is the one allowed in (it's in the den).
+- Goblin: the planned den route is only walked until 60 blocks from the claim spot; the shared travel etherwarps the
+  rest, like the other scripts' endings.
+
+## 2026-10-20: every saved spot survives a script reload (user)
+
+### Changed
+- Reload persistence is permanent now (it was marked TEMPORARY): Jungle's origin, Precursor's robot spot, Goblin's
+  king and Divan's centre were already saved; Goblin's den and Bal's cage and spawn block are saved too. Each comes
+  back unverified and is replaced only by an update (this lobby's scanner, the den block scan, or Bal's detection
+  more than 40 blocks from the saved cage). A world change still clears them as before.
+
+## 2026-10-20: Crystal Placer etherwarps to SkyHanni's boxes, then takes the loot (user)
+
+### Changed
+- Crystal Placer: the five slots are SkyHanni's crystal boxes (`NucleusBarriersBox.kt`), fixed in every lobby, in place
+  of hologram stands found by shape. Each slot gets an etherwarp onto open floor beside its box (eyes within 3.8 of
+  it), then the aim goes at the box's near face. With no etherwarp item, or a warp that fails, it walks there instead.
+- After all five are in, it walks onto the loot spot (513.5, 106, 551.5): picking some up claims the rest (user).
+- Removed the stand-column search, the standing spot 6.5 blocks in, and the label-column aim.
+- Crystal Placer and Crystal Placer Run are one module now, **Crystal Placer**, which runs the placer. The 02:38 test
+  never placed anything because only the old marker module (with a keybind) was turned on; it did nothing alone.
+- Crystal Placer lands a block closer: eyes within 2.8 of the box, 3.8 only where nothing closer is open (user).
+- Nuc Run: script macros get a "Show in main GUI" setting that starts off, which kept it out of the macro list. The
+  script turns it on once; after that it's left to you.
+- Nuc Run's settings are on **Nuc Run Watchers** in the script's own settings: Loop, and a Start / Stop Nuc Run
+  button (the macro's settings only showed under Macros).
+
+## 2026-10-20: Divan fixes from the 00:34 run, governor lobby check
+
+### Fixed
+- Divan stopped "stuck outside the Mines of Divan" at y 69: after a climb the sidebar still said Magma Fields for a
+  moment, and each tick of that counted as another failed climb (6 in 0.5 s). Out of the area now has to hold for
+  1.2 s before it counts.
+- Divan's walk to a treasure took a tunnel under the mines floor (y 64, Magma Fields) for 50 blocks, unchecked since
+  the area check skipped walks. A walk more than a block under the floor that stays out of the area is now stopped,
+  climbed back from, and the rest of that hunt warps instead of walking.
+- Divan's scanner point jumped 7 blocks back and forth in one lobby, which threw the mines centre away as "another
+  lobby" twice; the anchor now has 8 blocks of slack (like Goblin's den).
+- Governor: "new lobby" fired every few seconds because the scanner keeps adding structures as you explore. It now
+  needs a structure it saw before to turn up more than 40 blocks away.
+
+## 2026-10-20: Bal holds right click, fewer buttons (user)
+
+### Changed
+- Bal: shoots by **holding right click** while the aim is on him (use a shortbow), instead of a click every Shot
+  Delay (the setting is gone). Right click is let go for every cloak use, whenever the aim is off, and the moment he
+  dies (new **disengage** step, before the veil goes off, the return loadout swap and the claim).
+- Jungle: the **Jungle Temple Skip** and **Jungle Skip Recorder** toggles are gone; Jungle Temple Run stays on through
+  the skip it hands over to, and turning it off stops either. **High Ping Retry** moved to Jungle Temple Run.
+
+### Removed
+- Buttons that new lobbies made pointless: Jungle's Place At My Feet and Reset, Goblin's Find Throne Again and Reset,
+  Divan's Reset, Precursor's Crystal Spot At My Feet and Reset (the slab follows the robot). Debug tools: Bal's Mark Spot, the placer's Log Nucleus Entities and Crystal Placer Recorder.
+- The governor's Bal timer takes the disengage step as our kill.
+
+### Not yet tested in game
+- Holding right click with a shortbow (`player.setKey("use", true)`).
+
+## 2026-10-19: the governor (`nuc_run/`)
+
+### Added
+- `governor/` and the built `nuc_run/` folder script (`node dev/build_nuc_run.js`): every module in one script, run by
+  the **Nuc Run** macro. It times every order of the crystals left and runs the fastest, choosing per leg between
+  going straight on and `/warp nucleus` first (the nucleus must win by 1.5 s). After Jungle it always warps to the
+  nucleus (no teleports in the temple). Bal goes first when he's up or his respawn beats the trip there, otherwise
+  his wait is part of the timing. Failed modules retry once from the nucleus. Ends with the crystal placer, and
+  loops in the same lobby with **Loop** on.
+- Bal timer from Mado's Nucleus Utilities (60 s from the kill lines, player chat filtered, topaz fallback), plus our
+  Bal run's own kill/fight steps and the ground shake line. Unknown (`Bal ???`) until the first kill we see.
+- `runstat.js`: `listen()` for begin / step / end events (all six copies; nothing changes standalone).
+- `dev/governor_dry.js`: 9 scenarios (order, forced warp after Jungle, Bal timer, tab list, retry, dormant Bal,
+  mounting the built folder). `dev/run_all.js`: 47/47.
+
+### Not yet tested in game
+- All of it. `governor/README.md` lists what to check first.
+
+## 2026-10-19: Bal loadout swap
+
+### Added
+- Bal: **Loadout Swap** setting on Bal Starter (off by default), with **Fight Loadout** and **Return Loadout** (1-12).
+  Once on the ledge, the run opens `/loadout`, clicks the fight loadout (menu slot 14 + row*9 + column, like the
+  commission claimer) and waits for `Equipped Loadout N`, clicking again after 0.6 s up to 3 times. Then it finds the
+  bow and the Wither Cloak in the new hotbar and fights as before. After Bal dies it switches the creeper veil off,
+  swaps to the return loadout the same way, and claims. A loadout already confirmed on is not swapped to again.
+
+### Not yet tested in game
+- The swap. If the menu title doesn't contain "loadout" or the chat line differs, the log's `LOADOUT` lines say so.
+
 ## 2026-10-19: Bal wither cloak, Jungle high ping retry, Goblin den route planning (PR #14)
 
 ### Added

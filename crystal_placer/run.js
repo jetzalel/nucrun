@@ -1,6 +1,6 @@
-// crystal placer: at the crystal nucleus, walk to each of the five crystal slots and right click it until
-// "✦ You placed the <name> Crystal!", nearest first. the slots are found from their hologram stands, not fixed
-// coordinates, so a layout this script has never seen still works (Log Nucleus Entities shows what it sees)
+// crystal placer: at the crystal nucleus, etherwarp next to each of the five crystal boxes and click it until
+// "✦ You placed the <name> Crystal!", nearest first, then walk onto the loot spot. the boxes are skyhanni's
+// (NucleusBarriersBox.kt): the same barrier volumes it draws, fixed in every lobby
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 
@@ -10,28 +10,28 @@ const CRYSTAL_NAME = /\b(amber|amethyst|jade|sapphire|topaz)\b/i;
 const NUCLEUS = { x: 513.5, y: 106, z: 513.5 };
 const WARP_SPOT = { x: 513.5, y: 106, z: 526.5 };
 const NEAR_NUCLEUS = 30;
-// the five slots (seen 00:55 in game): a column of 3 hologram stands each, ~110-111 high, 35-38 blocks out from the
-// middle, at (547.5, 529.5), (547.5, 497.5), (513.5, 478.5), (479.5, 497.5), (479.5, 529.5). their text only loads
-// up close (from 14 blocks one read "Sapphire Crystal / Find this Crystal in the Precursor Remnants / and place it
-// here!", the rest were blank "Armor Stand"), so slots are found by that shape and named once their text shows
-const RING_MIN = 25;
-const RING_MAX = 45;
-const SLOT_MIN_DY = 2;
-const SLOT_MAX_DY = 10;
-const SLOT_MIN_STANDS = 2;
-const SAME_COLUMN = 0.6;
-const FIND_WAIT_MS = 1500;
-const LABEL_WAIT_MS = 1200;
-// placing is a right click on the slot's barrier blocks (recorded 01:07: every manual click hit a barrier at y 111-112
-// ~4-5 blocks in from the slot, from where the user stood ~7-8 blocks in from it toward the middle, at y 109). the
-// floating stands themselves don't take clicks ("CLICK TO PLACE" Topaz ignored 6 clicks on them)
-const STAND_IN = 6.5;
-// a second approach when no barrier was in reach from the first spot
-const STAND_IN_CLOSER = 4.5;
-const STAND_ARRIVAL = 1.2;
-const BARRIER_BOX = 6;
-const BARRIER_Y = [108, 115];
+// skyhanni's boxes, block corners (max is the far edge): each is a 11x13x11 volume of barriers over the slot's pit
+const BOXES = [
+  { name: "Amber", min: { x: 474, y: 111, z: 524 }, max: { x: 485, y: 124, z: 535 } },
+  { name: "Amethyst", min: { x: 474, y: 111, z: 492 }, max: { x: 485, y: 124, z: 503 } },
+  { name: "Topaz", min: { x: 508, y: 111, z: 473 }, max: { x: 519, y: 124, z: 484 } },
+  { name: "Jade", min: { x: 542, y: 111, z: 492 }, max: { x: 553, y: 124, z: 503 } },
+  { name: "Sapphire", min: { x: 542, y: 111, z: 524 }, max: { x: 553, y: 124, z: 535 } },
+];
+// a slot's hologram stands float over the middle of its box; their text only loads within ~15 blocks
+const STAND_MAX_DY = 10;
 const CLICK_REACH = 4.5;
+// landing spots for the etherwarp: eyes this close to the box (a block closer than 3.8, the user's call; 3.8 only
+// where nothing closer is open), at least this far out from it (not in the pit)
+const LAND_REACH = 2.8;
+const LAND_REACH_FALLBACK = 3.8;
+const LAND_MIN_GAP = 1;
+const LAND_SEARCH = 5;
+const LAND_FLOORS = [112, 104];
+const WARP_TIMEOUT_MS = 6000;
+// aim this far inside the box's face so the crosshair ray lands on a barrier, not the edge between two
+const AIM_INSET = 0.3;
+const STAND_ARRIVAL = 1.2;
 const WALK_TIMEOUT_MS = 12000;
 const CLICK_TRIES = 3;
 const CONFIRM_MS = 1500;
@@ -40,6 +40,12 @@ const AFTER_PLACE_MS = [150, 300];
 // see walk() / walkFailed()
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
+// once all five are in, the bundle's loot lands on the floor south of the middle; walking onto it picks a few up and
+// the rest goes straight to the inventory (user, 2026-10-20: stood at 513.4, 106, 551.9)
+const LOOT_SPOT = { x: 513.5, y: 106, z: 551.5 };
+const LOOT_ARRIVAL = 1.5;
+const LOOT_TIMEOUT_MS = 15000;
+const LOOT_LINGER_MS = 1200;
 
 // "✦ You placed the Sapphire Crystal!" (seen 23:48 in game); the others are guesses at the refusals, only logged
 const PLACED = /you placed the (amber|amethyst|jade|sapphire|topaz) crystal/i;
@@ -48,64 +54,86 @@ const ALREADY = /already placed/i;
 const NOT_FOUND = /ha(ve|s)n'?t (found|obtained)|have not found this crystal|don'?t have|need to find/i;
 // the slot's own label for a crystal you haven't got yet
 const UNCOLLECTED = /find this crystal/i;
-const BUNDLE = /crystal nucleus loot bundle/i;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
-const cap = (w) => w[0].toUpperCase() + w.slice(1).toLowerCase();
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // a stand's own text, without the default "Armor Stand" name the blank ones report
+// the tab list's crystal widget: "Sapphire: ✔ Placed", "Sapphire: ✖ Not Placed" (have it)
+function tabCrystals() {
+  const out = {};
+  for (const raw of Array.from(skyblock.tablist() || [])) {
+    const m = /^(amber|amethyst|jade|sapphire|topaz):\s*(.*)$/i.exec(String(raw).replace(/§./g, "").trim());
+    if (!m) continue;
+    const name = m[1][0].toUpperCase() + m[1].slice(1).toLowerCase();
+    if (/not placed/i.test(m[2])) out[name] = "have";
+    else if (/placed/i.test(m[2])) out[name] = "placed";
+  }
+  return out;
+}
+
 function textOf(e) {
   const parts = [e.customName || "", ...(e.nametagLines || []), e.name || ""].map((t) => util.stripColor(t).trim());
   return [...new Set(parts.filter((t) => t && t !== "Armor Stand"))].join(" / ");
 }
 
-// every column of hologram stands in the slot ring, nearest the middle first; name/state filled from their text
+const inBox = (b, x, y, z) => x >= b.min.x && x < b.max.x && y >= b.min.y && y < b.max.y && z >= b.min.z && z < b.max.z;
+// distance from a point to the box (0 inside)
+function boxDist(b, p) {
+  const dx = Math.max(b.min.x - p.x, 0, p.x - b.max.x);
+  const dy = Math.max(b.min.y - p.y, 0, p.y - b.max.y);
+  const dz = Math.max(b.min.z - p.z, 0, p.z - b.max.z);
+  return Math.hypot(dx, dy, dz);
+}
+const RING_SCAN = 90;
+const flatGap = (b, x, z) => Math.hypot(Math.max(b.min.x - x, 0, x - b.max.x), Math.max(b.min.z - z, 0, z - b.max.z));
+
+// the five boxes, each with the text of whatever stands float over it (blank from afar)
 function findSlots() {
-  const cols = [];
-  for (const e of entity.near(RING_MAX + NEAR_NUCLEUS + 10)) {
-    if (e.player || !/armor_stand/.test(e.type || "")) continue;
-    const r = flatDist(e, NUCLEUS);
-    if (r < RING_MIN || r > RING_MAX || e.y < NUCLEUS.y + SLOT_MIN_DY || e.y > NUCLEUS.y + SLOT_MAX_DY) continue;
-    let c = cols.find((q) => flatDist(q, e) < SAME_COLUMN);
-    if (!c) cols.push(c = { x: e.x, z: e.z, stands: [] });
-    c.stands.push({ id: e.id, y: e.y, text: textOf(e) });
-  }
-  return cols.filter((c) => c.stands.length >= SLOT_MIN_STANDS).map((c) => {
-    c.stands.sort((a, b) => a.y - b.y);
-    const text = c.stands.slice().reverse().map((s) => s.text).filter(Boolean).join(" / ");
-    const m = CRYSTAL_NAME.exec(text);
+  const stands = entity.near(RING_SCAN).filter((e) => !e.player && /armor_stand/.test(e.type || ""));
+  return BOXES.map((b) => {
+    const mine = stands.filter((e) => inBox(b, e.x, b.min.y, e.z) && e.y >= NUCLEUS.y && e.y <= b.min.y + STAND_MAX_DY);
+    mine.sort((a, c) => c.y - a.y);
+    const text = [...new Set(mine.map(textOf).filter(Boolean))].join(" / ");
     return {
-      key: `${c.x.toFixed(1)},${c.z.toFixed(1)}`, x: c.x, z: c.z, y: c.stands[0].y, topY: c.stands[c.stands.length - 1].y,
-      id: c.stands[0].id, ids: c.stands.map((s) => s.id), text, name: m ? cap(m[1]) : null, uncollected: UNCOLLECTED.test(text),
+      key: b.name, name: b.name, box: b, x: (b.min.x + b.max.x) / 2, z: (b.min.z + b.max.z) / 2,
+      ids: mine.map((e) => e.id), text, uncollected: UNCOLLECTED.test(text),
     };
   });
 }
 
-// block ids under a slot's column, for working out what the clickable part is
-function columnBlocks(s) {
-  const x = Math.floor(s.x), z = Math.floor(s.z);
-  const out = [];
-  for (let y = Math.floor(s.topY) + 1; y >= Math.floor(s.y) - 5; y--) out.push(`${y}:${world.blockAt(x, y, z).replace("minecraft:", "")}`);
-  return out.join(" ");
-}
-
-// where to stand for a slot: on the line from it to the middle, STAND_IN blocks in, on the first open floor near y 109
-function standSpot(s, standIn) {
-  const dx = NUCLEUS.x - s.x, dz = NUCLEUS.z - s.z, d = Math.hypot(dx, dz) || 1;
-  const x = s.x + dx / d * standIn, z = s.z + dz / d * standIn;
-  const bx = Math.floor(x), bz = Math.floor(z);
-  const air = (y) => !world.isSolid({ x: bx, y, z: bz });
-  for (const feet of [109, 110, 108, 111, 107, 112, 106]) {
-    if (world.isSolid({ x: bx, y: feet - 1, z: bz }) && air(feet) && air(feet + 1)) return { x: bx + 0.5, y: feet, z: bz + 0.5 };
+// where to etherwarp for a slot: an open floor block outside its box, eyes within LAND_REACH of it, nearest the
+// middle of the nucleus first (that side always has floor; the outer side is the cave wall)
+function landingSpot(s, maxReach) {
+  const b = s.box;
+  let best = null;
+  for (let x = b.min.x - LAND_SEARCH; x < b.max.x + LAND_SEARCH; x++) {
+    for (let z = b.min.z - LAND_SEARCH; z < b.max.z + LAND_SEARCH; z++) {
+      if (flatGap(b, x + 0.5, z + 0.5) < LAND_MIN_GAP) continue;
+      for (let y = LAND_FLOORS[0]; y >= LAND_FLOORS[1]; y--) {
+        if (!world.isSolid({ x, y, z }) || world.blockAt(x, y, z) === "minecraft:barrier") continue;
+        if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) break;
+        const reach = boxDist(b, { x: x + 0.5, y: y + 1 + 1.62, z: z + 0.5 });
+        if (reach > maxReach) break;
+        const score = flatDist({ x: x + 0.5, z: z + 0.5 }, NUCLEUS);
+        if (!best || score < best.score) best = { x, y, z, reach, score };
+        break;
+      }
+    }
   }
-  return { x: bx + 0.5, y: 109, z: bz + 0.5 };
+  return best;
 }
 
-// where a player aims to place: the slot's column just above its floating labels (the user's screenshot, 01:45: the
-// crosshair on the label column, with minecraft outlining the barrier box there). looking at it from the standing
-// spot, the crosshair ray meets the slot's barrier wall first, which is the block every manual click hit
-const aimPoint = (s) => ({ x: s.x, y: Math.floor(s.topY) + 1.5, z: s.z });
+// where to aim: the point of the box nearest your eyes, pulled AIM_INSET inside, so the ray meets its near face
+function aimPoint(s) {
+  const b = s.box, eye = world.eyePos();
+  return {
+    x: clamp(eye.x, b.min.x + AIM_INSET, b.max.x - AIM_INSET),
+    y: clamp(eye.y, b.min.y + AIM_INSET, b.max.y - AIM_INSET),
+    z: clamp(eye.z, b.min.z + AIM_INSET, b.max.z - AIM_INSET),
+  };
+}
 
 // the first barrier of the slot along the line from your eyes to its aim point, as the crosshair will meet it
 function aimedBarrier(s) {
@@ -120,30 +148,8 @@ function aimedBarrier(s) {
   return null;
 }
 
-// the slot's barrier block nearest your eyes, in click reach, or null
-function nearestBarrier(s) {
-  const eye = world.eyePos();
-  let best = null;
-  for (let x = Math.floor(s.x - BARRIER_BOX); x <= Math.floor(s.x + BARRIER_BOX); x++) {
-    for (let z = Math.floor(s.z - BARRIER_BOX); z <= Math.floor(s.z + BARRIER_BOX); z++) {
-      for (let y = BARRIER_Y[0]; y <= BARRIER_Y[1]; y++) {
-        if (world.blockAt(x, y, z) !== "minecraft:barrier") continue;
-        const d = Math.hypot(x + 0.5 - eye.x, y + 0.5 - eye.y, z + 0.5 - eye.z);
-        if (d <= CLICK_REACH && (!best || d < best.d)) best = { x, y, z, d };
-      }
-    }
-  }
-  return best;
-}
-
-// roughly where the slot's barrier wall faces the middle (the user's clicks hit it 4.5-5.5 blocks in, y 111-112):
-// something to look at while walking up, instead of the empty air the stands float in
-function wallPoint(s) {
-  const dx = NUCLEUS.x - s.x, dz = NUCLEUS.z - s.z, d = Math.hypot(dx, dz) || 1;
-  return { x: s.x + dx / d * 4.5, y: 111.5, z: s.z + dz / d * 4.5 };
-}
-
-const inSlotBox = (b, s) => !!b && Math.abs(b.x + 0.5 - s.x) <= BARRIER_BOX + 0.5 && Math.abs(b.z + 0.5 - s.z) <= BARRIER_BOX + 0.5;
+const eyeReach = (s) => boxDist(s.box, world.eyePos());
+const inSlotBox = (blk, s) => !!blk && inBox(s.box, blk.x, blk.y, blk.z);
 
 // a hotbar slot to click with: empty first, else anything but a teleport item (the aspect of the void tried to warp on
 // the user's own clicks). anything else is fine, the user said, a terminator shooting included
@@ -160,21 +166,15 @@ function harmlessSlot() {
   return -1;
 }
 
-// for the button: everything around the nucleus, so the slot matching can be checked against what's really there
+// everything around the nucleus, for checking the boxes against what's really there
 function logEntities(log) {
-  const list = entity.near(RING_MAX + NEAR_NUCLEUS + 10).filter((e) => !e.player && flatDist(e, NUCLEUS) <= RING_MAX + 5);
-  log("ENTITIES", `${list.length} non-player entities within ${RING_MAX + 5} of the nucleus (${NUCLEUS.x}, ${NUCLEUS.z}), you at ${fmt(player.pos())}`);
-  for (const e of list) {
-    const head = (e.equipment || []).find((q) => q.slot === "head");
-    log("ENTITY", `${e.id} ${e.type} at ${fmt(e)} text="${textOf(e)}"${head ? ` head="${util.stripColor(head.name || "")}" ${head.id || ""}` : ""}`);
-  }
-  for (const s of findSlots()) log("COLUMN", `slot ${s.key} ${s.name || "?"}: ${columnBlocks(s)}`);
+  const list = entity.near(RING_SCAN).filter((e) => !e.player && flatDist(e, NUCLEUS) <= 50);
+  log("ENTITIES", `${list.length} non-player entities within 50 of the nucleus (${NUCLEUS.x}, ${NUCLEUS.z}), you at ${fmt(player.pos())}`);
+  for (const e of list) log("ENTITY", `${e.id} ${e.type} at ${fmt(e)} text="${textOf(e)}"`);
   return list.length;
 }
 
-// opts.clickUncollected(): test switch, click slots whose label says the crystal isn't collected yet (the server
-// answers "You have not found this Crystal yet!", which shows the click works)
-module.exports = function createRunner(tracer, onEnd, opts = {}) {
+module.exports = function createRunner(tracer, onEnd) {
   let run = null;
   const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
@@ -185,6 +185,7 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
 
   function release() {
     if (run && run.trip) run.trip.stop();
+    etherwarp.stop();
     nav.stop();
     rotation.generalStopRotation();
     player.resetWASD();
@@ -263,14 +264,12 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
     return false;
   }
 
-  const testing = () => !!(opts.clickUncollected && opts.clickUncollected());
   const slot = () => run.slots[run.current];
-  const reachOf = (s) => Math.hypot(player.x() - s.x, player.z() - s.z);
-  const label = (s) => s.name || `the slot at (${s.x.toFixed(1)}, ${s.z.toFixed(1)})`;
-  // re-read a slot's text (it only loads up close)
+  const label = (s) => s.name;
+  // re-read a slot's label (it only loads up close)
   function refresh(key) {
     const now = findSlots().find((q) => q.key === key);
-    if (now && now.text) Object.assign(run.slots[key], { text: now.text, name: now.name, uncollected: now.uncollected, ids: now.ids, id: now.id });
+    if (now && now.text) Object.assign(run.slots[key], { text: now.text, uncollected: now.uncollected, ids: now.ids });
     return run.slots[key];
   }
 
@@ -296,123 +295,133 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       enter("find");
     },
 
-    // the stands load with the chunks; give them a moment, then go with whatever was found
+    // the boxes are fixed, so this only reads whatever labels have loaded
     find() {
-      const found = findSlots();
-      if (found.length < CRYSTALS.length && elapsed() < FIND_WAIT_MS) return;
-      if (!found.length) {
-        logEntities(tracer.log);
-        return finish(false, "no crystal slots found around the nucleus (the entity list is in latest.log, [NUC] ENTITY lines)");
-      }
       run.slots = {};
-      for (const f of found) {
+      for (const f of findSlots()) {
         run.slots[f.key] = f;
-        tracer.log("SLOT", `${f.key} ${f.name || "?"} stands ${f.ids.join(",")} y ${f.y.toFixed(2)}-${f.topY.toFixed(2)} "${f.text}" column ${columnBlocks(f)}`);
+        tracer.log("SLOT", `${f.name} box (${f.box.min.x}, ${f.box.min.y}, ${f.box.min.z})-(${f.box.max.x}, ${f.box.max.y}, ${f.box.max.z}) label "${f.text}"`);
       }
-      if (found.length < CRYSTALS.length) {
-        tracer.log("WARN", `only ${found.length} of ${CRYSTALS.length} slots found`);
-        logEntities(tracer.log);
-      }
-      run.todo = found.map((f) => f.key);
+      // placed slots aren't travelled to. "Not Found" isn't trusted: the widget lags, and read in the tick divan
+      // claimed jade it still said not found (03:54). the slot's label catches unfound ones up close instead
+      const tab = tabCrystals();
+      run.todo = Object.keys(run.slots).filter((k) => {
+        const name = run.slots[k].name, state = tab[name];
+        if (state === "placed") {
+          run.already.push(name);
+          tracer.log("SLOT", `${name}: tab list says placed, skipping`);
+          return false;
+        }
+        return true;
+      });
       enter("next");
     },
 
     // nearest slot not done yet
     next() {
       if (!run.todo.length) return wrapUp();
-      // never walk up to a slot with the aspect of the void (or a rod/bow) in hand: a right click there tries to warp.
-      // switched before a slot is picked, so the tick spent switching doesn't skip one
-      if (!holdHarmless()) return;
-      stats.note(`${run.placed.length + run.already.length}/${CRYSTALS.length} placed`);
       const p = player.pos();
-      run.todo.sort((a, b) => flatDist(p, run.slots[a]) - flatDist(p, run.slots[b]));
+      run.todo.sort((a, b) => boxDist(run.slots[a].box, p) - boxDist(run.slots[b].box, p));
       run.current = run.todo.shift();
       run.tries = 0;
       run.clickedAt = 0;
       run.aimedAt = 0;
       run.walk = null;
-      run.labelWaitAt = 0;
       run.missedAims = 0;
       run.swapTicks = 0;
       run.reapproached = false;
       run.target = null;
       run.spot = null;
       const s = refresh(run.current);
-      if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
-      tracer.log("SLOT", `${label(s)}: ${reachOf(s).toFixed(1)} blocks away`);
-      enter(aimedBarrier(s) && aimedBarrier(s).d <= CLICK_REACH ? "click" : "walkTo");
+      if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
+      tracer.log("SLOT", `${label(s)}: eyes ${eyeReach(s).toFixed(1)} blocks from its box`);
+      if (eyeReach(s) <= LAND_REACH) return enter("click");
+      run.spot = landingSpot(s, LAND_REACH) || landingSpot(s, LAND_REACH_FALLBACK);
+      if (!run.spot) {
+        tracer.log("WARN", `no open floor within ${LAND_REACH_FALLBACK} of ${label(s)}'s box, walking`);
+        return enter("walkTo");
+      }
+      enter(player.etherwarpSlot() >= 0 ? "warp" : "walkTo");
+    },
+
+    // etherwarp onto the landing spot beside the box (polinex aims, picks the etherwarp item and sneaks)
+    warp() {
+      const s = slot(), l = run.spot;
+      if (run.stepTicks === 1) tracer.log("WARP", `to ${label(s)}: landing (${l.x}, ${l.y}, ${l.z}) ${world.blockAt(l.x, l.y, l.z)}, eyes ${l.reach.toFixed(1)} from the box, from ${fmt(player.pos())}`);
+      if (etherwarp.pathfindTo(l.x, l.y, l.z)) {
+        etherwarp.stop();
+        tracer.log("WARP", `landed at ${fmt(player.pos())}, eyes ${eyeReach(s).toFixed(1)} from ${label(s)}'s box`);
+        return enter("click");
+      }
+      const failed = etherwarp.failed() || etherwarp.pathfindFailed();
+      if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
+      etherwarp.stop();
+      tracer.log("WARN", `etherwarp to ${label(s)} ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, walking instead`);
+      enter("walkTo");
     },
 
     walkTo() {
       const s = slot();
-      const d = reachOf(s);
       if (run.stepTicks === 1) {
-        // the stands float over a pit in the slot: stand where a player does, a few blocks in toward the middle
-        run.spot = standSpot(s, run.reapproached ? STAND_IN_CLOSER : STAND_IN);
-        const started = walk(run.spot, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: wallPoint(s) });
-        tracer.log("WALK", `to ${label(s)}: standing spot ${fmt(run.spot)} from ${d.toFixed(1)} blocks, started=${started}`);
+        if (!run.spot) return skip("no open floor in reach of its box");
+        const to = { x: run.spot.x + 0.5, y: run.spot.y + 1, z: run.spot.z + 0.5 };
+        const started = walk(to, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: aimPoint(s) });
+        tracer.log("WALK", `to ${label(s)}: ${fmt(to)} from ${fmt(player.pos())}, started=${started}`);
         if (!started) return skip("no path to it");
         return;
       }
-      const ds = flatDist(player.pos(), run.spot);
-      if (ds <= STAND_ARRIVAL && player.onGround() && (walkDone() || run.stepTicks > 3)) {
+      const to = { x: run.spot.x + 0.5, z: run.spot.z + 0.5 };
+      const ds = flatDist(player.pos(), to);
+      if ((ds <= STAND_ARRIVAL || eyeReach(s) <= LAND_REACH) && player.onGround() && (walkDone() || run.stepTicks > 3)) {
         nav.stop();
         player.resetWASD();
         return enter("click");
       }
       if (walkFailed()) return skip(`the path there failed ${ds.toFixed(1)} blocks away`);
-      if (walkDone() && ds > STAND_ARRIVAL) return skip(`the walk ended ${ds.toFixed(1)} blocks from the standing spot`);
-      if (elapsed() > WALK_TIMEOUT_MS) skip(`never got there (${d.toFixed(1)} blocks away)`);
+      if (walkDone() && ds > STAND_ARRIVAL) return skip(`the walk ended ${ds.toFixed(1)} blocks from the spot`);
+      if (elapsed() > WALK_TIMEOUT_MS) skip(`never got there (${ds.toFixed(1)} blocks away)`);
     },
 
-    // up close: read the slot's label (skip a crystal you haven't got), then face its lowest stand and click it
+    // in reach: aim at the box's near face and left click until the server answers
     click() {
-      const s = run.slots[run.current];
+      const s = slot();
       if (!run.clickedAt && !run.tries) {
         refresh(run.current);
-        if (s.uncollected && !testing()) return skip(`not collected yet (its label: "${s.text}")`, true);
-        if (!s.text && !run.labelWaitAt) run.labelWaitAt = Date.now();
-        if (!s.text && Date.now() - run.labelWaitAt < LABEL_WAIT_MS) return;
+        if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       }
       if (run.clickedAt) {
         const placed = tracer.chatSince(run.clickedAt, PLACED);
         if (placed) {
-          const name = cap(PLACED.exec(placed.text)[1]);
-          s.name = name;
-          run.placed.push(name);
-          tracer.log("PLACE", `${name} placed at ${s.key} after ${run.tries} click(s): "${placed.text}"`);
+          run.placed.push(s.name);
+          tracer.log("PLACE", `${s.name} placed after ${run.tries} click(s): "${placed.text}"`);
           run.nextAt = Date.now() + rand(AFTER_PLACE_MS[0], AFTER_PLACE_MS[1]);
           return enter("pause");
         }
         const already = tracer.chatSince(run.clickedAt, ALREADY);
         if (already) {
-          run.already.push(label(s));
-          tracer.log("PLACE", `${label(s)} was already placed: "${already.text}"`);
+          run.already.push(s.name);
+          tracer.log("PLACE", `${s.name} was already placed: "${already.text}"`);
           return enter("next");
         }
         const notFound = tracer.chatSince(run.clickedAt, NOT_FOUND);
-        if (notFound) {
-          if (testing()) tracer.log("PLACE", `${label(s)}: the click worked, the server answered "${notFound.text}"`);
-          return skip(`not collected yet ("${notFound.text}")`, true);
-        }
+        if (notFound) return skip(`not collected yet ("${notFound.text}")`, true);
         if (Date.now() - run.clickedAt < CONFIRM_MS) return;
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
+      // never click with the aspect of the void in hand: a right click there tries to warp
       if (!holdHarmless()) return;
       if (!run.aimedAt) {
-        // aim where a player does (the label column); only if that line is blocked or out of reach, the nearest barrier
-        const viaLabel = aimedBarrier(s);
-        run.target = viaLabel && viaLabel.d <= CLICK_REACH ? viaLabel : nearestBarrier(s);
-        run.aimAt = viaLabel && viaLabel.d <= CLICK_REACH ? aimPoint(s) : run.target && { x: run.target.x + 0.5, y: run.target.y + 0.5, z: run.target.z + 0.5 };
-        if (!run.target) {
-          if (run.reapproached) return skip("no barrier block of it in reach");
+        run.target = aimedBarrier(s);
+        if (!run.target || run.target.d > CLICK_REACH) {
+          if (run.reapproached || !run.spot) return skip(`no barrier of its box in reach from ${fmt(player.pos())}`);
           run.reapproached = true;
-          tracer.log("WARN", `no barrier of ${label(s)} within ${CLICK_REACH} blocks from ${fmt(player.pos())}, walking ${STAND_IN_CLOSER} blocks in from it`);
+          tracer.log("WARN", `no barrier of ${label(s)} in reach from ${fmt(player.pos())}, walking to the landing spot`);
           return enter("walkTo");
         }
+        run.aimAt = aimPoint(s);
         rotation.generalRotateToVec(run.aimAt.x, run.aimAt.y, run.aimAt.z);
         run.aimedAt = Date.now();
-        tracer.log("AIM", `${label(s)}: aiming at ${fmt(run.aimAt)} (${viaLabel && viaLabel.d <= CLICK_REACH ? "its label column, like a player" : "nearest barrier, the label column was blocked or out of reach"}), expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
+        tracer.log("AIM", `${s.name}: aiming at ${fmt(run.aimAt)} on its box, expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
         return;
       }
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
@@ -421,20 +430,43 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
       run.aimedAt = 0;
       if (!onIt) {
-        run.missedAims = (run.missedAims || 0) + 1;
-        tracer.log("WARN", `crosshair not on ${label(s)}'s barrier (${block ? `on ${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "on nothing"}), aimed at ${run.target.x} ${run.target.y} ${run.target.z}`);
-        if (run.missedAims >= CLICK_TRIES) return skip("couldn't get the crosshair onto its barrier");
+        run.missedAims++;
+        tracer.log("WARN", `crosshair not on ${s.name}'s box (${block ? `on ${block.x} ${block.y} ${block.z} ${world.blockAt(block.x, block.y, block.z)}` : "on nothing"}), aimed at ${run.target.x} ${run.target.y} ${run.target.z}`);
+        if (run.missedAims >= CLICK_TRIES) return skip("couldn't get the crosshair onto its box");
         return;
       }
       run.tries++;
       run.clickedAt = Date.now();
       // a plain left click on the barrier (the user's call: no right click needed)
       const ok = player.leftClick();
-      tracer.log("CLICK", `${label(s)} #${run.tries} left click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
+      tracer.log("CLICK", `${s.name} #${run.tries} left click ok=${ok} on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
     },
 
     pause() {
       if (Date.now() >= run.nextAt) enter("next");
+    },
+
+    // all five in: walk onto the loot spot, picking some up claims the rest
+    loot() {
+      if (run.stepTicks === 1) {
+        const started = walk(LOOT_SPOT, { arrivalRange: LOOT_ARRIVAL - 0.5 });
+        tracer.log("LOOT", `walking to the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}, started=${started}`);
+        if (!started) return endRun("couldn't path to the loot spot");
+        return;
+      }
+      const d = flatDist(player.pos(), LOOT_SPOT);
+      if (d <= LOOT_ARRIVAL) {
+        if (!run.lootAt) {
+          run.lootAt = Date.now();
+          nav.stop();
+          player.resetWASD();
+          tracer.log("LOOT", `on the loot spot at ${fmt(player.pos())}`);
+        }
+        if (Date.now() - run.lootAt >= LOOT_LINGER_MS) endRun("loot picked up");
+        return;
+      }
+      if (walkFailed()) return endRun(`the path to the loot spot failed ${d.toFixed(1)} blocks away`);
+      if (elapsed() > LOOT_TIMEOUT_MS) endRun(`never reached the loot spot (${d.toFixed(1)} blocks away)`);
     },
   };
 
@@ -468,14 +500,20 @@ module.exports = function createRunner(tracer, onEnd, opts = {}) {
       }
     }
     const done = run.placed.length + run.already.length;
-    const bundle = tracer.chatSince(run.startedAt, BUNDLE);
     const parts = [`${done}/${CRYSTALS.length} placed`];
     if (run.placed.length) parts.push(`now: ${run.placed.join(", ")}`);
     if (run.already.length) parts.push(`already: ${run.already.join(", ")}`);
     if (run.uncollected.length) parts.push(`not collected yet: ${run.uncollected.join(", ")}`);
     if (run.skipped.length) parts.push(`skipped: ${run.skipped.join(", ")}`);
-    if (bundle) parts.push("loot bundle is at the Nucleus Vault");
-    finish(done === CRYSTALS.length, `${parts.join("; ")} in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
+    run.summary = parts.join("; ");
+    run.allIn = done === CRYSTALS.length;
+    if (run.allIn) return enter("loot");
+    endRun();
+  }
+
+  function endRun(lootNote) {
+    const why = [run.summary, lootNote].filter(Boolean).join("; ");
+    finish(run.allIn, `${why} in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
   }
 
   return {

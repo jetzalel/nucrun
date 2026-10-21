@@ -1,0 +1,70 @@
+# Nuc Run (governor)
+
+One folder script with every crystal module in it, run by the **Nuc Run** macro. Copy `nuc_run/` into
+`polinex/scripts/`, approve it, turn on **Nuc Run Watchers** (QOL, under the **Nuc Run** header; the bundle's only card, Polinex
+only runs a script's hooks while its gate module is on) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
+(unbound at first). Grep `latest.log` for `[GOV]`.
+
+Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows): pick a **Section** (Nuc Run, Jungle Temple,
+Goblin Holdout, Mines of Divan, Bal) to show that area's settings. The areas' waypoint and run modules aren't Polinex modules in the bundle (no cards
+under Scripts): they're internal toggles the governor flips.
+
+Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
+would watch and click at once. Their learned structure offsets don't carry over (each script has its own store), so
+the first lobby re-learns them like the first run did.
+
+## What it does
+
+1. Reads the tab list's crystal widget and skips crystals already found or placed (logs a `TAB` line).
+2. Times every order of the crystals left (`PLAN` line) and runs the fastest. Each leg is either straight from where
+   the last crystal was claimed, or `/warp nucleus` first. The nucleus has to win by 1.5 s, like Goblin's den route.
+3. **After every module it warps to the nucleus** for now (`ALWAYS_NUC`, #16): straight-line pricing sent Goblin
+   walking out of Precursor City's maze. Only the first leg, from wherever you start, can still be walked. After Jungle
+   it would warp anyway: the temple blocks every teleport item. Starting the macro inside the temple warps first too.
+4. Bal goes first when he's up, or when his respawn shake will come before we'd get there (at least 5 s ahead).
+   Otherwise his wait is part of the timing, so he's fitted in where the wait costs least.
+5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
+6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
+   lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
+
+Modules still do all their own travel; the governor only picks the order and the warps.
+
+## HUD
+
+The macro card shows one line: task, step, crystals left, Bal, run number. The **HUD Panel** (on by default,
+in the Nuc Run macro's settings; move it in the HUD editor) shows while the macro runs:
+
+- a header with the run number and run clock, and a bar with one segment per crystal in its colour: solid once
+  done, faded if found or placed already per the tab list, pulsing while that area runs.
+- each area with its crystal: a solid dot and its time when done this run, faded `found`/`placed`, `✖ skipped`, a
+  hollow dot still to do. The running area is highlighted with its step and time. A `Placing` row while the placer runs.
+- three cells: Bal (respawn countdown with a bar filling over the 60s, `up` and for how long, `due`, or `?`), the
+  plan's ETA, and the average run.
+- after a full run, a footer with best run, runs per hour and how many runs, this session's, or all time (`gov.runStats` in the
+store) until this session has one. Only runs that started with all five to do count; a `RUN` log line has each time.
+
+## Bal timer
+
+From Mado's Nucleus Utilities (`BalTimer`, `ChatLines`): 60 s from `looks weak and tired` / `retreats into the lava`
+(player chat ignored, repeats within 5 s ignored), and a `topaz crystal` line that isn't `you placed` as a fallback.
+Ours on top: our Bal run reaching its claim step is a kill, a fight that goes back to waiting means someone else killed
+him, `The ground starts to shake` means he's up. A fresh lobby shows `Bal ???` until the first kill we see (nothing
+shows Bal from afar: scripts get no boss bar names or particles, and the sidebar has no Bal line). If the Bal run
+waits 15 s at a dormant Bal with other crystals left, the governor assumes the latest respawn (60 s from when it
+started waiting), goes to do the others and comes back.
+
+## Timings it learns
+
+Saved in the script store as `gov.model`, logged on every `LEARN` line: travel speed (blocks/s from each module's
+travel step), `/warp nucleus` time, each module's work time, Bal's growth time. First guesses: 14 b/s, 3.5 s per
+nucleus warp, 2 s per leg.
+
+## Not yet checked in game
+
+- Everything. First things to look for in the log: the macro shows under MACROS without `macro.export` (the gate has
+  to be the watchers module), the `TAB` line (crystal widget lines: `Jade: ✖ Not Found`, `Sapphire: ✖ Not Placed` = found, seen in game 2026-10-20; the placed line is still a guess),
+  the scanner names in `PLAN` (a `WARN ... quadrant` line means a name didn't match), and whether `/warp nucleus`
+  counts as a world change (it would stop running modules; `LOBBY` lines say when the governor saw one).
+- Bal's run going from fighting back to waiting reads as "someone else killed him". It also does that when it finds
+  it locked onto a Yog, which would start the timer early; a claim resets it, so watch `BAL kill (he died before we
+  shot)` lines that weren't a real kill.

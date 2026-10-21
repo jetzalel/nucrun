@@ -11,8 +11,8 @@ const BODY_RADIUS = 1.2;
 const BODY_BELOW = 3.5;
 // the crystal slab the user gave (648 114 764) in the lobby where the city sat at 658 112 749. city placement
 // changes per lobby, so it's stored as an offset from the robot, measured the first time he's seen near it
-const REFERENCE_CRYSTAL = { x: 648, y: 114, z: 764 };
-const CALIBRATE_RANGE = 40;
+// crystal slab from the robot's feet block, the same in every lobby (measured at 648 114 764, matched 619 117 660)
+const DEFAULT_CRYSTAL_OFFSET = { x: -10, y: 2, z: 15 };
 // polinex's structure scanner point for the city is fixed relative to it, so the robot's spot is that point plus an
 // offset measured the first time he loads (then saved for every lobby)
 const STRUCTURE = /precursor/i;
@@ -25,31 +25,36 @@ module.export(module.create({
   name: "Precursor Waypoints",
   description: "Logs where Professor Robot stands in the Crystal Hollows and marks the Sapphire crystal spot",
   category: "QOL",
-  settings: [
-    ButtonSetting("Crystal Spot At My Feet", "Stand on the crystal slab and press this to re-measure it from the robot", () => calibrateFromFeet()),
-    ButtonSetting("Reset", "Forget the robot's spot and look for him again", () => setOrigin(null)),
-  ],
 }));
 
 const tracer = createTracer();
-const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalSpot(), () => runModule.toggle(false));
+const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the run: /gfs the Precursor Apparatus, or insta-buy it from the bazaar if your sacks have none", false);
+const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuss to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-9) the Precursor Apparatus is moved to", 1, 9, 9, 1);
+const grab = { item: { label: "Precursor Apparatus", id: "PRECURSOR_APPARATUS", name: "Precursor Apparatus" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
+const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalSpot(), () => runModule.toggle(false), { grab });
 
 const runModule = module.create({
   name: "Precursor Run",
   description: "Gives Professor Robot the Precursor Apparatus, walks to the crystal slab and claims the Sapphire crystal",
   category: "QOL",
+  settings: [grabOn, grabAmount, grabSlot],
+  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
-// TEMPORARY, same as the jungle waypoints: the robot spot survives a script reload in the same lobby
+// the robot spot survives a script reload, same as the jungle waypoints
 const SAVED_ORIGIN_KEY = "origin";
 const OFFSET_KEY = "crystalOffset";
 // the reload may have happened after a lobby change this script never saw, so a restored spot is only a guess until
 // this lobby's structure scanner (or the robot) confirms it
 let origin = loadJson(SAVED_ORIGIN_KEY);
 if (origin) origin = { ...origin, from: "restored" };
-let crystalOffset = loadJson(OFFSET_KEY);
+const crystalOffset = loadJson(OFFSET_KEY) || DEFAULT_CRYSTAL_OFFSET;
 let tickCount = 0;
 
 if (origin) script.chat(`§bPrecursor: §frobot spot restored from before the reload (${origin.x}, ${origin.y}, ${origin.z}), checking it against this lobby`);
@@ -68,29 +73,9 @@ function setOrigin(value) {
   else script.remove(SAVED_ORIGIN_KEY);
 }
 
-function setCrystalOffset(offset, how) {
-  crystalOffset = offset;
-  script.set(OFFSET_KEY, JSON.stringify(offset));
-  const msg = `crystal offset from the robot (${offset.x}, ${offset.y}, ${offset.z}) ${how}`;
-  script.chat(`§bPrecursor: §f${msg}`);
-  script.log(`[PCR] ${msg}`);
-}
-
 function crystalSpot() {
-  if (!origin || !crystalOffset) return null;
+  if (!origin) return null;
   return { x: origin.x + crystalOffset.x, y: origin.y + crystalOffset.y, z: origin.z + crystalOffset.z };
-}
-
-function calibrateFromFeet() {
-  if (!origin) {
-    script.chat("§bPrecursor: §cno robot logged yet, get him loaded first");
-    return;
-  }
-  const feet = player.blockPos();
-  const fy = Math.floor(feet.y);
-  // on a bottom slab your feet block is the slab itself; on a full block it's the air above it
-  const y = /slab/.test(world.blockAt(Math.floor(feet.x), fy, Math.floor(feet.z))) ? fy : fy - 1;
-  setCrystalOffset({ x: Math.floor(feet.x) - origin.x, y: y - origin.y, z: Math.floor(feet.z) - origin.z }, "measured from your feet");
 }
 
 function findRobotFeet() {
@@ -114,12 +99,6 @@ function placeFromRobot(found) {
   script.chat(`§bPrecursor: §f${msg}`);
   script.log(`[PCR] ${msg}: feet ${f.id}:"${util.stripColor(f.name || "")}" (${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)}), `
     + `nameplate ${found.tag.id} y ${found.tag.y.toFixed(2)}, ${found.named} name matches`);
-  const ref = REFERENCE_CRYSTAL;
-  if (!crystalOffset && Math.hypot(ref.x - origin.x, ref.z - origin.z) <= CALIBRATE_RANGE) {
-    setCrystalOffset({ x: ref.x - origin.x, y: ref.y - origin.y, z: ref.z - origin.z }, "measured from 648 114 764 in this lobby");
-  } else if (!crystalOffset) {
-    script.chat("§bPrecursor: §ccrystal spot not measured yet, stand on its slab and press Crystal Spot At My Feet");
-  }
 }
 
 // structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and

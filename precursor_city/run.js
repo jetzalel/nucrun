@@ -517,7 +517,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         say("Professor Robot not logged yet, heading for the structure scanner's Precursor City");
         return;
       }
-      if (!spot) return finishEarly("crystal spot not measured, stand on its slab and press Crystal Spot At My Feet");
+      if (!spot) return finishEarly("Professor Robot not placed yet, so there is no crystal spot");
       const app = findApparatus();
       const robot = findRobot(origin);
       const stand = standPoint(spot);

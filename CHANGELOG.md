@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-10-21: Precursor works on a fresh install (user)
+
+### Fixed
+- The crystal slab offset from the robot (-10, 2, 15) is built in. It used to be measured only in one lobby
+  (648 114 764) or set with the removed Crystal Spot At My Feet button, so anyone without the saved value got
+  "crystal spot not measured" on every run.
+
 ## 2026-10-21: Divan wandered off after a missed chest (user)
 
 ### Fixed

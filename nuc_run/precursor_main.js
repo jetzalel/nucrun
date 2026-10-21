@@ -13,8 +13,8 @@ const BODY_RADIUS = 1.2;
 const BODY_BELOW = 3.5;
 // the crystal slab the user gave (648 114 764) in the lobby where the city sat at 658 112 749. city placement
 // changes per lobby, so it's stored as an offset from the robot, measured the first time he's seen near it
-const REFERENCE_CRYSTAL = { x: 648, y: 114, z: 764 };
-const CALIBRATE_RANGE = 40;
+// crystal slab from the robot's feet block, the same in every lobby (measured at 648 114 764, matched 619 117 660)
+const DEFAULT_CRYSTAL_OFFSET = { x: -10, y: 2, z: 15 };
 // polinex's structure scanner point for the city is fixed relative to it, so the robot's spot is that point plus an
 // offset measured the first time he loads (then saved for every lobby)
 const STRUCTURE = /precursor/i;
@@ -56,7 +56,7 @@ const OFFSET_KEY = "crystalOffset";
 // this lobby's structure scanner (or the robot) confirms it
 let origin = loadJson(SAVED_ORIGIN_KEY);
 if (origin) origin = { ...origin, from: "restored" };
-let crystalOffset = loadJson(OFFSET_KEY);
+const crystalOffset = loadJson(OFFSET_KEY) || DEFAULT_CRYSTAL_OFFSET;
 let tickCount = 0;
 
 if (origin) script.chat(`§bPrecursor: §frobot spot restored from before the reload (${origin.x}, ${origin.y}, ${origin.z}), checking it against this lobby`);
@@ -75,16 +75,8 @@ function setOrigin(value) {
   else script.remove(SAVED_ORIGIN_KEY);
 }
 
-function setCrystalOffset(offset, how) {
-  crystalOffset = offset;
-  script.set(OFFSET_KEY, JSON.stringify(offset));
-  const msg = `crystal offset from the robot (${offset.x}, ${offset.y}, ${offset.z}) ${how}`;
-  script.chat(`§bPrecursor: §f${msg}`);
-  script.log(`[PCR] ${msg}`);
-}
-
 function crystalSpot() {
-  if (!origin || !crystalOffset) return null;
+  if (!origin) return null;
   return { x: origin.x + crystalOffset.x, y: origin.y + crystalOffset.y, z: origin.z + crystalOffset.z };
 }
 
@@ -109,12 +101,6 @@ function placeFromRobot(found) {
   script.chat(`§bPrecursor: §f${msg}`);
   script.log(`[PCR] ${msg}: feet ${f.id}:"${util.stripColor(f.name || "")}" (${f.x.toFixed(2)}, ${f.y.toFixed(2)}, ${f.z.toFixed(2)}), `
     + `nameplate ${found.tag.id} y ${found.tag.y.toFixed(2)}, ${found.named} name matches`);
-  const ref = REFERENCE_CRYSTAL;
-  if (!crystalOffset && Math.hypot(ref.x - origin.x, ref.z - origin.z) <= CALIBRATE_RANGE) {
-    setCrystalOffset({ x: ref.x - origin.x, y: ref.y - origin.y, z: ref.z - origin.z }, "measured from 648 114 764 in this lobby");
-  } else if (!crystalOffset) {
-    script.chat("§bPrecursor: §ccrystal spot not measured yet (it's measured once from 648 114 764's lobby)");
-  }
 }
 
 // structures move between lobbies: whatever is held gets checked against this lobby's scanner (every second, and

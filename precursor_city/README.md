@@ -44,9 +44,8 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
 
 - Robot spot = feet block of Professor Robot. His nameplate is usually a hologram stand above an unnamed body,
   so the lowest entity within 1.2 blocks under the nameplate is taken as his feet.
-- Crystal slab = robot + a saved offset (`script.set("crystalOffset")`). It was given as 648 114 764 in the
-  lobby where the city sat at 658 112 749; the first time the robot is logged within 40 blocks of that, the
-  offset is measured and saved.
+- Crystal slab = robot + (-10, 2, 15), built in (measured from 648 114 764 in the lobby where the robot stood at
+  658 112 749, matched in others). A `crystalOffset` saved by an older version still wins.
   Assumes the city is never rotated between lobbies, same as the jungle temple.
 - Standing on a bottom slab puts your feet at slab y + 0.5. If the block isn't a slab (or the given y is the
   air above one) the run falls back to a full block. The arrival check is flat distance only.

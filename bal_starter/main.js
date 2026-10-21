@@ -5,11 +5,24 @@ const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLoadoutSwap } = require("./loadout");
 
-// stand on the cage roof's south (+z) edge row, any block from x -5 to +5 (user's lobby: anchor 692 41 673, edge 687..697 54 678)
+// stand on the cage roof's edge row closest to bal, any block from -5 to +5 along it (user's lobby: anchor 692 41 673,
+// +z edge 687..697 54 678): shooting across the roof, the topaz crystal on it eats arrows
 const STAND_HALF_WIDTH = 5;
 const STAND_DY = 13;
-const STAND_DZ = 5;
-// claim clicks the roof block 2 back (-z) and up to 2 toward the centre x from the stand block
+const STAND_EDGE = 5;
+// outward normals; +z is his spawn side
+const EDGES = [
+  { name: "+z", nx: 0, nz: 1 },
+  { name: "-z", nx: 0, nz: -1 },
+  { name: "+x", nx: 1, nz: 0 },
+  { name: "-x", nx: -1, nz: 0 },
+];
+// he roams the arena mid-fight: move edges once he's this much further out past another edge than ours, for this
+// long, so a walk along the corner diagonal doesn't flip back and forth
+const SHIFT_MARGIN = 3;
+const SHIFT_HOLD_MS = 1500;
+const SHIFT_COOLDOWN_MS = 5000;
+// claim clicks the roof block 2 in from the stand block's edge and up to 2 toward the middle along it
 const CLAIM_BACK = 2;
 const CLAIM_IN = 2;
 const ARRIVED = 1.2;
@@ -346,7 +359,8 @@ function cloakTick() {
     c.nextUse = cd.at + (secs ? parseFloat(secs[1]) * 1000 + 250 : CLOAK_COOLDOWN_WAIT_MS);
     log("CLOAK", `on cooldown ("${cd.text}"), next use in ${((c.nextUse - now) / 1000).toFixed(1)}s`);
   }
-  if (!c.wanted || c.active || now < c.nextUse) return;
+  // the cast swaps slots, which would pull the etherwarp item out of hand mid-travel
+  if (!c.wanted || c.active || now < c.nextUse || run.step === "travel") return;
   // the fight stops holding while cloakDue(), so this settles within USE_SETTLE_MS
   if (!useReleased()) return;
   c.tries++;
@@ -436,8 +450,14 @@ function checkLedge() {
     finish(false, `kept leaving the ledge (${why})`);
     return true;
   }
+  log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
   // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
-  run.resumeStep = run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : "wait";
+  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : "wait");
+  return true;
+}
+
+function toTravel(resume) {
+  run.resumeStep = resume;
   hold(false);
   releaseControls();
   if (run.cloak && run.cloak.seq) {
@@ -445,8 +465,46 @@ function checkLedge() {
     run.cloak.seq = null;
   }
   Object.assign(run, { aim: null, lookAt: 0, drop: null });
-  log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
   enter("travel");
+}
+
+// how far past an edge's row a point is, outward
+const edgeOut = (e, p) => (p.x - cage.x) * e.nx + (p.z - cage.z) * e.nz;
+const edgeToward = (p) => EDGES.reduce((best, e) => (edgeOut(e, p) > edgeOut(best, p) ? e : best));
+
+// the stand block on an edge, `off` along it, and the claim block in from there
+function edgeSpot(edge, off) {
+  const landing = {
+    x: cage.x + edge.nx * STAND_EDGE + (edge.nx ? 0 : off),
+    y: cage.y + STAND_DY - 1,
+    z: cage.z + edge.nz * STAND_EDGE + (edge.nz ? 0 : off),
+  };
+  const along = Math.max(-CLAIM_IN, Math.min(CLAIM_IN, -off));
+  const claim = {
+    x: landing.x - edge.nx * CLAIM_BACK + (edge.nx ? 0 : along),
+    y: landing.y,
+    z: landing.z - edge.nz * CLAIM_BACK + (edge.nz ? 0 : along),
+  };
+  return { edge, off, landing, claim, stand: { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 } };
+}
+
+const randomOff = () => Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
+
+// mid-fight, the edge he's moved off to once he's been clearly past it for a moment
+function shiftCheck(cube) {
+  const best = edgeToward(cube);
+  const now = Date.now();
+  if (best === run.edge || run.drop || edgeOut(best, cube) - edgeOut(run.edge, cube) < SHIFT_MARGIN || now - (run.shiftedAt || 0) < SHIFT_COOLDOWN_MS) {
+    run.shiftSince = 0;
+    return false;
+  }
+  if (!run.shiftSince) run.shiftSince = now;
+  if (now - run.shiftSince < SHIFT_HOLD_MS) return false;
+  const from = run.edge.name;
+  Object.assign(run, edgeSpot(best, randomOff()), { shiftedAt: now, shiftSince: 0 });
+  log("SHIFT", `Bal at ${fmt(cube)} is off the ${best.name} edge, moving there from ${from}: stand ${fmt(run.stand)}, claim ${run.claim.x} ${run.claim.y} ${run.claim.z}`);
+  // back into the fight, not the wait: a death during the walk still reads as a drop from his fight hp
+  toTravel("fight");
   return true;
 }
 
@@ -798,6 +856,7 @@ function fightTick() {
     if (run.stepTicks % 20 === 0) log("FIGHT", `cube ${run.cubeId} not loaded, tag=${!!tag}, holding fire`);
     return;
   }
+  if (run.stepTicks % 5 === 0 && shiftCheck(cube)) return false;
   const p = aimPoint(cube);
   aimAt(p);
   const err = lookError(p);
@@ -1004,18 +1063,18 @@ function start() {
     setCage(found.anchor);
   }
   if (!balSpawn) setSpawn({ x: cage.x + SPAWN_OFFSET.dx, y: cage.y + SPAWN_OFFSET.dy, z: cage.z + SPAWN_OFFSET.dz, seen: false });
-  const off = Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
-  const landing = { x: cage.x + off, y: cage.y + STAND_DY - 1, z: cage.z + STAND_DZ };
-  const stand = { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 };
-  const claim = { x: landing.x + Math.max(-CLAIM_IN, Math.min(CLAIM_IN, -off)), y: landing.y, z: landing.z - CLAIM_BACK };
+  // his cube is tracked by id at any range once seen, so a roaming bal picks the edge before we're there
+  const seen = balCubeId >= 0 ? entity.byId(balCubeId) : null;
+  const spot = edgeSpot(edgeToward(seen || balSpawn), randomOff());
+  const { stand, landing, claim } = spot;
   run = {
-    bal: live, stand, landing, claim, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
+    bal: live, ...spot, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
     gone: 0, aim: null, shots: 0, holding: false, releasedAt: 0, holdAfter: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
   };
   run.cloak = cloakSetup();
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
-  log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand x off ${off} ${fmt(stand)}, `
+  log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand ${spot.edge.name} edge off ${spot.off}${seen ? ` (Bal at ${fmt(seen)})` : ""} ${fmt(stand)}, `
     + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
   enter(distToStand() <= ARRIVED ? afterLedge() : "travel");
 }

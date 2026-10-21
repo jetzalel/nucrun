@@ -25,9 +25,13 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 - Polinex's Bal detection drifts and tracks a barrier in the cage, **not Bal**. The run anchors on the
   barrier cage itself: a solid barrier box 11 x 11 x 13 (e.g. x687-697 y41-53 z668-678, anchor 692 41 673).
-- Stand: cage roof, +z edge row, anchor + `(random -5..5, 13, 5)`, block centre. Reached by shared travel.
+- Stand: cage roof, on the edge row closest to Bal, any block -5..5 along it, block centre (+z edge = anchor +
+  `(random -5..5, 13, 5)`). Reached by shared travel. Shooting across the roof, the Topaz crystal on it blocks arrows.
+  The edge comes from his remembered cube if it's loaded, else his spawn block (the +z edge). Mid-fight, once he's
+  3+ blocks further past another edge than ours for 1.5 s (5 s apart at most, never while he's dying), the run
+  travels to a fresh random block on that edge and goes straight back to the fight. `SHIFT` lines.
 - Bal's spawn block = anchor + `(2, 0, 16)` (same in both lobbies measured).
-- Claim: left click the roof block 2 back (-z) and up to 2 toward the centre x from the stand block.
+- Claim: left click the roof block 2 in from the stand block's edge and up to 2 toward the middle along it.
 
 ## Bal's lifecycle (from logs)
 

@@ -651,8 +651,12 @@ const STEPS = {
       if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
       if (cube.health !== run.hp) {
         log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
+        const rising = run.hp != null && cube.health > run.hp;
         run.hp = cube.health;
         run.hpAt = Date.now();
+        // a growing bal has respawned: off the wait step so the governor doesn't leave him for dormant mid-grow
+        if (rising && cube.health > DORMANT_HP && run.step === "wait") enter("grow");
+        else if (!rising && run.step === "grow") enter("wait");
       }
       if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
         if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
@@ -683,6 +687,10 @@ const STEPS = {
         log("WAIT", `past ${WAIT_TIMEOUT_MS / 1000}s with no Bal, still waiting: Topaz is still needed`);
       }
     }
+  },
+
+  grow() {
+    STEPS.wait();
   },
 
   fight() {

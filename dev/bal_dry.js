@@ -57,8 +57,12 @@ starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
   const t = (now - 1e6) / 1000;
-  if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
-  if (t > 6) { bal.x = 705; }
+  // GROW=1: he respawns on his spawn block one size a second (1 -> 576 over 24s) and only roams once grown
+  if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(24, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
+  else {
+    if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
+    if (t > 6) { bal.x = 705; }
+  }
   if (shots >= 20 && bal.health === 576) bal.health = 529;
   later.splice(0).forEach((f) => f());
   emit("tick");

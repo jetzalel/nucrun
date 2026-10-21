@@ -65,9 +65,10 @@ module.exports = function createBalTimer(log, opts = {}) {
     // means someone else killed him before we shot
     onBalStep(step, prev) {
       if (step === "fight") up("bal run is fighting");
+      else if (step === "grow") up("bal run sees him growing");
       // the run lets go of right click (disengage) as soon as he dies, before any loadout swap or the claim
       else if (step === "disengage") kill("our bal run saw him die");
-      else if (step === "wait" && prev === "fight") kill("he died before we shot");
+      else if (step === "wait" && (prev === "fight" || prev === "grow")) kill("he died before we shot");
     },
 
     // the bal run waited this long from the shake to a fight: that's the growth time

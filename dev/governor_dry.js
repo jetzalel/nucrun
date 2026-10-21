@@ -68,6 +68,21 @@ function run(scenario) {
           live.workAt = now;
           emit(key, { type: "step", title, step: live.step });
         }
+        // balgrow: he starts growing 5s into the wait and takes 26s, past the governor's 15s dormant cutoff
+        if (scenario === "balgrow" && key === "bal" && live.step === "wait" && !live.fought) {
+          if (now - live.workAt < 5000) return;
+          live.step = "grow";
+          emit(key, { type: "step", title, step: "grow" });
+          return;
+        }
+        if (key === "bal" && live.step === "grow") {
+          if (now - live.workAt < 31000) return;
+          live.step = "fight";
+          live.fought = true;
+          live.workAt = now;
+          emit(key, { type: "step", title, step: "fight" });
+          return;
+        }
         if (key === "bal" && live.step === "wait") {
           if (now < timer.fightableAt() - 20000 || (scenario === "baldormant" && !live.fought && now - live.workAt < 40000)) return;
           live.step = "fight";
@@ -127,7 +142,7 @@ function run(scenario) {
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (scenario === "baldormant") pos = { x: 690, y: 45, z: 670 };
+  if (scenario === "baldormant" || scenario === "balgrow") pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();

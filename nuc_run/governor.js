@@ -228,7 +228,8 @@ module.exports = function createGovernor(env) {
       if (g) {
         if (ev.step === "fight" && g.balWaitAt && env.balTimer.shakeAt() > g.balWaitAt) env.balTimer.learnGrow(Date.now() - env.balTimer.shakeAt());
         g.balPrevStep = ev.step;
-        g.balWaitAt = ev.step === "wait" ? Date.now() : 0;
+        // grow keeps the wait's start so learnGrow still measures from it
+        g.balWaitAt = ev.step === "wait" ? Date.now() : ev.step === "grow" ? g.balWaitAt : 0;
       }
     }
     if (!g || key !== g.task) return;

@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-21: Bal isn't left mid-respawn (friend's log)
+
+### Fixed
+- The governor's 15 s dormant cutoff left a Bal that was growing in: a friend's run reached the ledge as he
+  respawned, watched his hp climb 1 -> 256 for 15 s, logged a fake kill and warped off about 10 s before he was
+  fightable. The fake kill also pushed the respawn timer a minute late, so later passes missed him too.
+- Bal's run now moves from `wait` to a new `grow` step as soon as his hp rises on his spawn block (same tracking,
+  fights once he's roaming or his hp is steady 2 s). The governor's cutoff only applies to `wait`, `grow` marks the
+  Bal timer up, and a shrink from `grow` back to `wait` counts as a kill. Dry tests: `bal: growing on his spawn
+  block...` and `governor: bal growing past the dormant cutoff...` (86/86).
+
 ## 2026-10-21: Precursor hands the apparatus over with a left click (user)
 
 ### Changed

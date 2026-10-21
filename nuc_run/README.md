@@ -50,7 +50,8 @@ From Mado's Nucleus Utilities (`BalTimer`, `ChatLines`): 60 s from `looks weak a
 Ours on top: our Bal run reaching its claim step is a kill, a fight that goes back to waiting means someone else killed
 him, `The ground starts to shake` means he's up. A fresh lobby shows `Bal ???` until the first kill we see (nothing
 shows Bal from afar: scripts get no boss bar names or particles, and the sidebar has no Bal line). If the Bal run
-waits 15 s at a dormant Bal with other crystals left, the governor assumes the latest respawn (60 s from when it
+waits 15 s at a dormant Bal with other crystals left (the wait step only: once he grows the run is in `grow`, which
+the governor never leaves), the governor assumes the latest respawn (60 s from when it
 started waiting), goes to do the others and comes back.
 
 ## Timings it learns

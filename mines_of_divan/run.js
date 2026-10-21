@@ -137,6 +137,12 @@ const INSIDE_READ_MS = 1500;
 const VANISH_STEP_BACK = 4;
 const CHEST_CLICKS = 3;
 const CHEST_CLICK_FALLBACK_MS = 400;
+// 770 answered chest clicks all had the crosshair on it, 44 without got none; from right above a floor chest the
+// look never lands (13:34), so an eye this close (flat) to the chest steps off to the side, never clicks blind
+const CHEST_MIN_FLAT = 1.0;
+const SIDE_STAND_FLAT = 2;
+const CHEST_OFF_AIMS = 2;
+const CHEST_SIDE_STEPS = 2;
 const LOS_STEP = 0.05;
 const EYE_HEIGHT = 1.62;
 const NO_SIGHT_PENALTY = 8;
@@ -410,12 +416,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // closest stand spot to `b` that you can get to: walkable first, then direct etherwarp sight, then the full planner
   // with `wantSight`, spots whose eye can reach `b` over a clear line rank first (the treasure chest gets clicked from there)
-  function planReach(b, radius, wantSight, noWalk) {
+  function planReach(b, radius, wantSight, noWalk, minFlat) {
     const cands = [], t0 = Date.now();
     const aim = { x: b.x + 0.5, y: b.y + 0.4, z: b.z + 0.5 };
     for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -REACH_DY; dy <= REACH_DY; dy++) {
       const x = b.x + dx, y = b.y + dy, z = b.z + dz;
-      if (y + 1 < minFeetY() || !standable(x, y, z)) continue;
+      if (y + 1 < minFeetY() || !standable(x, y, z) || Math.hypot(dx, dz) < (minFlat || 0)) continue;
       let score = Math.hypot(dx, dz) + Math.abs(dy) * 0.5;
       if (wantSight) {
         const eye = { x: x + 0.5, y: y + 1 + EYE_HEIGHT, z: z + 0.5 };
@@ -959,7 +965,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         h.phase = "settle";
         return;
       }
-      const close = player.onGround() && flatDist(p, feet) <= STAND_ARRIVAL + 0.5 && Math.abs(p.y - feet.y) < 1.2;
+      // a side step must actually leave the chest's column: the loose arrival let it count from on top
+      const offChest = !h.minFlat || flatDist(p, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }) >= h.minFlat - STAND_ARRIVAL - 0.1;
+      const close = player.onGround() && flatDist(p, feet) <= STAND_ARRIVAL + 0.5 && Math.abs(p.y - feet.y) < 1.2 && offChest;
       let arrived = false, failed = null;
       if (h.how === "walk") {
         // failed()/finished() can still hold the previous walk's result for a tick or two after a new walkTo
@@ -1055,7 +1063,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     },
 
     // standing on it normally finds it; if a chest shows up instead, click it
-    // aim at the chest and right click it once the crosshair is on it (or the rotation has settled)
+    // aim at the chest and click it only once the crosshair is on it
     dig(h) {
       player.resetWASD();
       const t = h.goal;
@@ -1094,6 +1102,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return;
       }
       if (chest && inDivanArea() && (player.y() >= minFeetY() - FLOOR_SLACK || readsHere()) && Date.now() >= h.nextClick && h.clicks < CHEST_CLICKS && (h.totalClicks || 0) < CHEST_MAX_CLICKS) {
+        const eyeFlat = flatDist(world.eyePos(), { x: chest.x + 0.5, z: chest.z + 0.5 });
+        if (eyeFlat < CHEST_MIN_FLAT) return sideStep(h, chest, `eye ${eyeFlat.toFixed(2)} flat from the chest (over it)`);
         if (!h.chestAimedAt) {
           rotation.generalRotateToVec(chest.aim.x, chest.aim.y, chest.aim.z);
           h.chestAimedAt = Date.now();
@@ -1102,7 +1112,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const mo = player.mouseOverBlock();
         const onChest = mo && mo.x === chest.x && mo.y === chest.y && mo.z === chest.z;
         const settled = rotation.generalIsDone() && Date.now() - h.chestAimedAt > CHEST_CLICK_FALLBACK_MS;
-        if (onChest || settled) {
+        if (!onChest && settled) {
+          h.offAims = (h.offAims || 0) + 1;
+          h.chestAimedAt = 0;
+          const why = `crosshair on ${mo ? `${fmtB(mo)} ${world.blockAt(mo.x, mo.y, mo.z)}` : "nothing"} after aiming at the chest at ${fmtB(chest)} (look ${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}, eye ${chest.dist.toFixed(2)} away, ${eyeFlat.toFixed(2)} flat)`;
+          if (h.offAims >= CHEST_OFF_AIMS) return sideStep(h, chest, why);
+          tracer.log("WARN", `${why}, aiming again (#${h.offAims})`);
+          return;
+        }
+        if (onChest) {
           const n = h.totalClicks || 0;
           const method = n < CLICK_ORDER.length ? CLICK_ORDER[n]
             : CLICK_ORDER[CLICK_REPEAT_FROM + (n - CLICK_REPEAT_FROM) % (CLICK_ORDER.length - CLICK_REPEAT_FROM)];
@@ -1243,6 +1261,18 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return true;
   }
 
+  // re-plan the stand spot off the chest's column with a clear look at it; past CHEST_SIDE_STEPS give up on the spot
+  function sideStep(h, chest, why) {
+    h.sideSteps = (h.sideSteps || 0) + 1;
+    if (h.sideSteps > CHEST_SIDE_STEPS) {
+      tracer.log("WARN", `${why}; ${CHEST_SIDE_STEPS} side steps didn't help, dropping the spot for this search`);
+      return dropGoal(h);
+    }
+    tracer.log("HUNT", `${why}, stepping off to the side (#${h.sideSteps})`);
+    Object.assign(h, { reach: undefined, clicks: 0, offAims: 0, chestAimedAt: 0, reapproaches: 0 });
+    moveTo(h, h.goal, "treasure", TREASURE_REACH, SIDE_STAND_FLAT);
+  }
+
   // a treasure we can't get to is dropped for this search; a probe or reposition just re-reads from here
   function dropGoal(h) {
     const b = h.goal;
@@ -1253,9 +1283,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     h.phase = "settle";
   }
 
-  function moveTo(h, b, kind, radius) {
+  function moveTo(h, b, kind, radius, minFlat) {
     h.goal = b;
     h.kind = kind;
+    h.minFlat = minFlat || 0;
     h.goalFrom = player.pos();
     h.goAt = Date.now();
     h.goneAt = 0;
@@ -1264,7 +1295,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     releaseControls();
     if (kind === "treasure") learnChestFloor(nearbyChest(b));
     // a walk this hunt already went under the floor: warp / planner only, except the short climbs back
-    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb");
+    const plan = planReach(b, radius, kind === "treasure", h.noWalk && kind !== "climb", minFlat);
     if (!plan) {
       tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
       return dropGoal(h);

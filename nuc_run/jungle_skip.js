@@ -97,6 +97,7 @@ const CRYSTAL_DIRECT_TIMEOUT_MS = 6000;
 const CRYSTAL_REFUSED = /haven'?t earned this crystal/i;
 // confirmed reply on a successful claim: "✦ CRYSTAL FOUND (1/5)"
 const CRYSTAL_CLAIMED = /crystal found/i;
+const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 const FALLING_BELOW_FLOOR = 0.5;
 const CORNER_STALL_TICKS = 6;
 const CORNER_TURN_STEP = 12;
@@ -234,6 +235,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     const legit = ride && run.useLegitClick;
     const before = { uses: tracer.uses(), interacts: tracer.interacts() };
     const ok = legit ? (player.legitRightClick(), true) : player.rightClick();
+    if (!ok) return;
     run.clicks++;
     run.lastClickAt = Date.now();
     // the click's packets can go out on the next tick, so what it turned into is resolved then
@@ -810,6 +812,8 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       if (run.claimClickedAt && tracer.chatSince(run.claimClickedAt, CRYSTAL_CLAIMED)) {
         return finish(true, `crystal claimed ("${tracer.chatSince(run.claimClickedAt, CRYSTAL_CLAIMED).text}") in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
       }
+      const already = run.claimClickedAt && tracer.chatSince(run.claimClickedAt, CRYSTAL_ALREADY);
+      if (already) return finish(true, `crystal already claimed ("${already.text}")`);
       if (Date.now() < run.nextClick) return;
       // clicks with no reply aren't a claim (bal got marked done that way, 2026-10-21): the tab list settles it
       if (run.clicks >= CRYSTAL_CLICKS) {
@@ -818,10 +822,10 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       }
       const block = player.mouseOverBlock();
       const ent = entity.mouseOver();
-      const ok = player.leftClick();
+      if (!player.leftClick()) return;
       run.clicks++;
       if (!run.claimClickedAt) run.claimClickedAt = Date.now();
-      tracer.log("CLAIM", `left click #${run.clicks} ok=${ok} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}`);
+      tracer.log("CLAIM", `left click #${run.clicks} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}`);
       run.nextClick = Date.now() + rand(400, 550);
     },
 

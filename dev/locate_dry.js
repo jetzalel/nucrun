@@ -81,20 +81,23 @@ global.script = {
   get: (k) => store[k] ?? null, set: (k, v) => { store[k] = v; }, remove: (k) => { delete store[k]; }, has: (k) => k in store,
 };
 global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
-global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
+global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 const fetchOn = !!process.env.DIVAN_STORAGE;
-global.BooleanSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tools From Storage" ? true : v });
-global.SliderSetting = (n, d, a, b, v) => ({ n, value: v, dependsOn() { return this; } });
+const loadoutOn = !!process.env.DIVAN_LOADOUT;
+global.BooleanSetting = (n, d, v) => ({ n, value: (fetchOn && n === "Tools From Storage") || (!!process.env.EWHUNT && n === "Etherwarp Hunt") || (loadoutOn && n === "Divan Loadout Swap") ? true : v });
+global.SliderSetting = (n, d, a, b, v) => ({ n, value: loadoutOn && n === "Divan Loadout" ? 4 : v, dependsOn() { return this; } });
 global.StringSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tool Storages" ? "ec 6" : v, dependsOn() { return this; } });
 const ec6 = {};
 if (process.env.DIVAN_STORAGE === "tools") ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"].forEach((t, i) => { ec6[i * 2] = { name: `Scavenged ${t}`, id: "", count: 1, lore: [] }; });
-let ecOpen = false;
+let ecOpen = false, loadoutMenu = false;
 global.math = { randomInt: (a) => a };
 global.inventory = {
-  isOpen: () => ecOpen, name: () => (ecOpen ? "Ender Chest (6/9)" : ""), close() { ecOpen = false; },
+  isOpen: () => ecOpen || loadoutMenu, name: () => (loadoutMenu ? "Loadouts" : ecOpen ? "Ender Chest (6/9)" : ""), close() { ecOpen = false; loadoutMenu = false; },
   openItems: () => Object.entries(ec6).map(([slot, it]) => ({ slot: +slot, ...it })),
-  clickSlot(slot) { const to = inv.indexOf(null); if (to < 0 || !ec6[slot]) return; inv[to] = ec6[slot]; delete ec6[slot]; logs.push(`FAKE took ${inv[to].name}`); },
+  clickSlot(slot) {
+    if (loadoutMenu) { const n = Math.floor((slot - 14) / 9) * 3 + (slot - 14) % 9 + 1; logs.push(`FAKE equipped loadout ${n}`); emit("chatReceive", `Equipped Loadout ${n}!`); return; }
+    const to = inv.indexOf(null); if (to < 0 || !ec6[slot]) return; inv[to] = ec6[slot]; delete ec6[slot]; logs.push(`FAKE took ${inv[to].name}`); },
 };
 global.esp = { blockOutline() {}, blockFill() {} };
 global.client = { tps: () => 20, fps: () => 120 };
@@ -111,7 +114,7 @@ global.player = {
   yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
   heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey() {}, isKeyDown: () => false,
   rightClick: () => true, leftClick: () => true, mouseOverBlock: () => null,
-  sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; },
+  sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; if (c === "loadout") loadoutMenu = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
 global.entity = {
@@ -126,7 +129,7 @@ global.world = {
 let navT = null, navRange = 1, hunt = null;
 global.nav = {
   walkTo(t, o) {
-    if (hunt && !hunt.idled && Math.hypot(t.x - hunt.b.x - 0.5, t.z - hunt.b.z - 0.5) < 4) { hunt.idled = true; hunt.stuck = true; navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; return true; }
+    if (hunt && process.env.HUNT === "idle" && !hunt.idled && Math.hypot(t.x - hunt.b.x - 0.5, t.z - hunt.b.z - 0.5) < 4) { hunt.idled = true; hunt.stuck = true; navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; return true; }
     navT = { x: t.x, y: t.y, z: t.z }; navRange = (o && o.arrivalRange) || 1; return true; },
   retarget(t) { navT = { x: t.x, y: t.y, z: t.z }; return true; },
   finished: () => !navT, failed: () => false, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
@@ -137,6 +140,8 @@ global.nav = {
 let warp = null;
 global.etherwarp = {
   pathfindTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+  etherwarpTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 4) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; logs.push(`FAKE etherwarp landed on ${x} ${y} ${z}`); return true; },
+  canReach: () => !!process.env.EWHUNT,
   stop() { warp = null; }, failed: () => false, pathfindFailed: () => false, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
@@ -165,7 +170,8 @@ function tick(n) {
     if (hunt && i % 10 === 0) {
       const b = hunt.b;
       const d = Math.round(Math.hypot(P.x - b.x, P.y - (b.y + 1), P.z - b.z) * 10) / 10;
-      emit("actionBar", `TREASURE: ${d}m`);
+      const bad = process.env.HUNT === "noise" && logs.filter((l) => /HUNT reading/.test(l)).length === 1;
+      emit("actionBar", `TREASURE: ${bad ? (d + 9.3).toFixed(1) : d}m`);
       if (d < 1.6 && !hunt.found) { hunt.found = true; emit("chatReceive", "You found Scavenged Diamond Axe with your Metal Detector!"); }
     }
     emit("tick");
@@ -178,12 +184,13 @@ function huntReplay(runMod) {
   hunt = { b: { x: c.x - 12, y: c.y - 21, z: c.z - 44 } };
   navT = null;
   P.x = hunt.b.x - 7 + 0.15; P.y = c.y - 21; P.z = hunt.b.z + 10 + 0.05;
+  if (process.env.HUNT === "noise") { P.x = c.x + 0.5; P.z = c.z + 0.5; }
   logs.length = 0;
   for (let i = 0; i < 20 * 60 && runMod.on && !hunt.found; i++) {
     if (hunt.stuck && logs.some((l) => /nav idle/.test(l))) { hunt.stuck = false; navT = null; }
     tick(1);
   }
-  console.log(logs.filter((l) => /HUNT|WARN|stopped/.test(l)).map((l) => l.slice(0, 200)).join("\n"));
+  console.log(logs.filter((l) => /HUNT|WARN|stopped|LOADOUT/.test(l)).map((l) => l.slice(0, 200)).join("\n"));
   console.log(`-> hunt ${hunt.found ? "found the treasure" : "did NOT find the treasure"}, ${logs.filter((l) => /HUNT reposition/.test(l)).length} reposition(s)`);
 }
 

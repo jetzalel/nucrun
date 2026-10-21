@@ -25,9 +25,21 @@ const BAL_RETHINK_STEPS = /^(travel|wait|grow)$/;
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
 const MAX_ATTEMPTS = 2;
+const MAX_DEATHS = 3;
 const LOOP_TAB_WAIT_MS = 15000;
 // failures a nucleus warp and a retry can't fix
-const HOPELESS = /hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner|not in the crystal hollows/i;
+const HOPELESS = /hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner hasn't found|turn on polinex's structure scanner|not in the crystal hollows/i;
+const CLAIM_PROVEN = /crystal (claimed|reached)|crystal already claimed|jade crystal done/i;
+const CONFIRM_MS = 8000;
+const CRYSTAL_FOUND = /crystal found/i;
+const CRYSTAL_NAME = /\b(amethyst|sapphire|amber|jade|topaz) crystal\b/i;
+const WARP_LOCKED = /haven't unlocked this fast travel destination/i;
+const WARP_REFUSED = /couldn't warp you|can't fast travel|can't use this while in combat/i;
+const WARPING = /^warping\.\.\./i;
+const WARP_UNHEARD_MS = 3000;
+const WARP_REFUSED_WAIT_MS = 2000;
+const RETRY_WARP_DIST = 60;
+const OUT_OF_HOLLOWS_MS = 3000;
 
 // where each crystal is: scanner name, and the quadrant to fall back on when the scanner has nothing yet
 const AREAS = {
@@ -142,7 +154,7 @@ module.exports = function createGovernor(env) {
 
   // the tasks still to do: not done this run, not skipped, and the tab list doesn't say it's found or placed
   function needed() {
-    const tab = tabCrystals();
+    const tab = tabCached();
     if (tab && !g.tabLogged) {
       g.tabLogged = true;
       log("TAB", `crystals: ${TASK_KEYS.map((k) => `${k} ${tab[k] || "?"}`).join(", ")}`);
@@ -161,7 +173,7 @@ module.exports = function createGovernor(env) {
       const skipped = Object.keys(g.skipped);
       if (skipped.length) return stop(false, `can't place: skipped ${skipped.map((k) => `${k} (${g.skipped[k]})`).join(", ")}`);
       g.task = "placer";
-      return enter(dist(env.pos(), NUCLEUS) > 30 ? "warp" : "start");
+      return enter(dist(env.pos(), NUCLEUS) > 30 && !model.nucWarpLocked ? "warp" : "start");
     }
     g.loopAt = 0;
     if (g.runTasks === undefined) g.runTasks = keys.length;
@@ -176,10 +188,10 @@ module.exports = function createGovernor(env) {
     g.legFrom = l.warp ? NUCLEUS : env.pos();
     g.legTo = p.next.start;
     g.forceWarp = false;
-    enter(l.warp ? "warp" : "start");
+    enter(l.warp && !model.nucWarpLocked ? "warp" : "start");
   }
 
-  function planFrom(keys, forceWarp, balFirst = false) {
+  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
       const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
@@ -188,7 +200,10 @@ module.exports = function createGovernor(env) {
     });
     const bal = tasks.find((t) => t.key === "bal");
     const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
-    return plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && (balFirst || env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))) });
+    const fightableInMs = env.balTimer.fightableAt() - Date.now();
+    const balSoon = balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
+      : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS);
+    return plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && (balFirst || balSoon) });
   }
 
   // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way
@@ -196,7 +211,7 @@ module.exports = function createGovernor(env) {
   function balRethink(mod) {
     const keys = needed();
     const stay = planFrom(keys, false, true);
-    const go = planFrom(keys, ALWAYS_NUC);
+    const go = planFrom(keys, ALWAYS_NUC, false, true);
     const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
     if (go.next.key === "bal" || stay.totalS <= go.totalS) {
       if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s, staying: ~${stay.totalS.toFixed(0)}s vs ~${go.totalS.toFixed(0)}s leaving (${env.balTimer.describe()})`);
@@ -239,11 +254,37 @@ module.exports = function createGovernor(env) {
       log("SKIP", `${key} skipped after ${g.attempts[key]} attempt(s): ${reason}`);
       env.say(`§e${key} skipped: ${reason}`);
     } else {
-      log("RETRY", `${key} failed (${reason}), warping to the nucleus to retry`);
-      g.forceWarp = true;
+      const a = areaOf(key);
+      g.forceWarp = Math.min(dist(env.pos(), a.start), dist(env.pos(), a.end)) > RETRY_WARP_DIST;
+      log("RETRY", `${key} failed (${reason}), ${g.forceWarp ? "warping to the nucleus to retry" : "retrying from here"}`);
     }
     g.task = null;
     enter("plan");
+  }
+
+  function taskDone(key) {
+    g.done[key] = true;
+    g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
+    g.task = null;
+    enter("plan");
+  }
+
+  function claimSeen(key) {
+    return (g.claimedAt[key] || 0) >= g.taskAt;
+  }
+
+  function onChat(line) {
+    if (!g) return;
+    const now = Date.now();
+    if (CRYSTAL_FOUND.test(line)) g.foundLineAt = now;
+    const name = CRYSTAL_NAME.exec(line);
+    if (name && g.foundLineAt && now - g.foundLineAt < 2000) {
+      const key = TASK_KEYS.find((k) => AREAS[k].crystal.toLowerCase() === name[1].toLowerCase());
+      g.claimedAt[key] = now;
+    }
+    if (WARPING.test(line)) g.warpHeardAt = now;
+    if (WARP_LOCKED.test(line)) g.warpError = { at: now, locked: true, text: line };
+    else if (WARP_REFUSED.test(line)) g.warpError = { at: now, locked: false, text: line };
   }
 
   // a module's runstat events (begin/step/end), tagged with the task key whose files raised them
@@ -305,8 +346,20 @@ module.exports = function createGovernor(env) {
     },
 
     warp() {
+      if (Date.now() < g.warpWaitUntil) {
+        g.stateTicks = 0;
+        g.stateAt = Date.now();
+        return;
+      }
       if (g.stateTicks === 1) {
+        if (dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL) {
+          log("WARP", `already at the nucleus, no /${WARP_COMMAND}`);
+          g.warpTries = 0;
+          return enter("start");
+        }
         g.warpAt = Date.now();
+        g.warpHeardAt = 0;
+        g.warpError = null;
         log("WARP", `/${WARP_COMMAND} from ${fmt(env.pos())}`);
         env.sendCommand(WARP_COMMAND);
         return;
@@ -320,16 +373,37 @@ module.exports = function createGovernor(env) {
         g.warpTries = 0;
         return enter("start");
       }
-      if (elapsed() > WARP_TIMEOUT_MS) {
-        if (++g.warpTries > WARP_RETRIES) {
-          // the module travels from wherever it is anyway; only jungle's no-teleport zone makes this costly
-          log("WARN", `/${WARP_COMMAND} never landed, starting ${g.task} from ${fmt(env.pos())}`);
+      const err = g.warpError;
+      if (err && err.at >= g.warpAt) {
+        g.warpError = null;
+        if (err.locked) {
+          model.nucWarpLocked = true;
+          log("WARN", `/${WARP_COMMAND} isn't unlocked ("${err.text}"): every leg walks this session, starting ${g.task} from ${fmt(env.pos())}`);
+          env.say("§e/warp nucleus isn't unlocked, walking every leg");
           g.warpTries = 0;
           return enter("start");
         }
-        log("WARN", `/${WARP_COMMAND} didn't land in ${WARP_TIMEOUT_MS / 1000}s, again (${g.warpTries}/${WARP_RETRIES})`);
-        enter("warp");
+        return retryWarp(`refused ("${err.text}")`, WARP_REFUSED_WAIT_MS);
       }
+      if (!g.warpHeardAt && elapsed() > WARP_UNHEARD_MS) return retryWarp(`got no "Warping..." in ${WARP_UNHEARD_MS / 1000}s`, 0);
+      if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
+    },
+
+    confirm() {
+      const key = g.task;
+      const tab = tabCached();
+      const shown = !!tab && (tab[key] === "found" || tab[key] === "placed");
+      if (claimSeen(key) || shown) {
+        log("CONFIRM", `${key} ${claimSeen(key) ? "chat" : "tab"}: crystal found`);
+        return taskDone(key);
+      }
+      if (elapsed() < CONFIRM_MS) return;
+      if (!tab) {
+        log("WARN", `${key}: no crystal widget in the tab list to confirm the claim with, counting it done`);
+        return taskDone(key);
+      }
+      log("CONFIRM", `${key} not confirmed after ${CONFIRM_MS / 1000}s`);
+      failed("claim not confirmed: no crystal line in chat and the tab list doesn't show it found");
     },
 
     start() {
@@ -363,10 +437,9 @@ module.exports = function createGovernor(env) {
         g.taskS[key] = (Date.now() - g.taskAt) / 1000;
         if (key === "placer") return placed(r.reason);
         learn(key);
-        g.done[key] = true;
-        g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
-        g.task = null;
-        return enter("plan");
+        if (CLAIM_PROVEN.test(r.reason) || claimSeen(key)) return taskDone(key);
+        log("CONFIRM", `${key}: "${r.reason}" doesn't prove the claim, checking chat and the tab list`);
+        return enter("confirm");
       }
       if (!mod.enabled() && g.live === 0) {
         if (!g.silentAt) g.silentAt = Date.now();
@@ -391,11 +464,24 @@ module.exports = function createGovernor(env) {
     },
   };
 
+  function retryWarp(why, waitMs) {
+    if (++g.warpTries > WARP_RETRIES) {
+      log("WARN", `/${WARP_COMMAND} ${why}, giving up on it: starting ${g.task} from ${fmt(env.pos())}`);
+      g.warpTries = 0;
+      return enter("start");
+    }
+    log("WARN", `/${WARP_COMMAND} ${why}, again (${g.warpTries}/${WARP_RETRIES})`);
+    g.warpWaitUntil = Date.now() + waitMs;
+    enter("warp");
+  }
+
   function placed(reason) {
     recordRun();
     log("LOOP", `placed (${reason}); done ${Object.keys(g.done).join(", ") || "none"}; starting the next run`);
     g.done = {};
     g.attempts = {};
+    g.deaths = {};
+    g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
     g.runStartedAt = Date.now();
@@ -415,7 +501,8 @@ module.exports = function createGovernor(env) {
         return;
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
-        live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0 };
+        live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
+        deaths: {}, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },
@@ -425,6 +512,7 @@ module.exports = function createGovernor(env) {
     // failsafe pause / death / world change: drop the module's run; resume() starts the same task again
     interrupt(reason) {
       if (!g) return;
+      if (reason === "died" && g.task && g.task !== "placer") g.deaths[g.task] = (g.deaths[g.task] || 0) + 1;
       log("PAUSE", `${reason}${g.task ? `, dropping ${g.task}` : ""}`);
       if (g.task && env.modules[g.task] && env.modules[g.task].enabled()) {
         g.expectAbort = true;
@@ -436,6 +524,12 @@ module.exports = function createGovernor(env) {
     resume() {
       if (!g || !g.paused) return;
       g.paused = false;
+      const key = g.task;
+      if (key && (g.deaths[key] || 0) >= MAX_DEATHS) {
+        g.skipped[key] = `died ${g.deaths[key]} times`;
+        log("SKIP", `${key} skipped: ${g.skipped[key]}`);
+        env.say(`§e${key} skipped: ${g.skipped[key]}`);
+      }
       log("RESUME", g.task ? `starting ${g.task} again` : "planning");
       g.task = null;
       enter("plan");
@@ -443,12 +537,18 @@ module.exports = function createGovernor(env) {
 
     tick() {
       if (!g || g.paused) return;
-      if (!env.inHollows()) return stop(false, "left the Crystal Hollows");
+      if (!env.inHollows()) {
+        if (!g.outAt) g.outAt = Date.now();
+        if (Date.now() - g.outAt > OUT_OF_HOLLOWS_MS) return stop(false, "left the Crystal Hollows");
+        return;
+      }
+      g.outAt = 0;
       g.stateTicks++;
       STATES[g.state]();
     },
 
     onRunEvent,
+    onChat,
     running: () => !!g,
 
     hud() {

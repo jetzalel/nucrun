@@ -69,8 +69,13 @@ global.etherwarp = {
     P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; warp = null; if (warpLandedX === null) warpLandedX = P.x; return true;
   },
   stop() { warp = null; }, failed: () => !!(warp && warp.fail), pathfindFailed: () => false, range: () => 57,
-  findPathAsync: () => { if (inTemple) warpCallsInside++; return { status: () => (mode === "deadend" ? "no_path" : "found"), result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }; },
+  findPathAsync: () => {
+    if (inTemple) warpCallsInside++;
+    const notReady = notReadyLeft-- > 0;
+    return { status: () => (mode === "deadend" ? "no_path" : notReady ? "unavailable" : "found"), result: () => [{ type: "ETHERWARP" }], error: () => (notReady ? "Native world data along the route is not ready" : null), cancel() {} };
+  },
 };
+let notReadyLeft = Number(process.env.NOTREADY || 0);
 const mod = { exports: {} };
 new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, () => ({}));
 const createTravel = mod.exports;

@@ -30,6 +30,13 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
   item for the planner (falls back to walking).
 
 - **Tools From Storage** (off by default) and **Tool Storages** (e.g. `ec 5, ec 6, bp 1`): see step 0 below.
+- **Etherwarp Hunt** (off by default): a treasure more than 10 blocks away or 3+ blocks above/below is reached by a
+  direct etherwarp onto a full-block stand spot beside it in sight (inside the area, `HUNT treasure ... warp to ...
+  etherwarp hunt`), skipping the walk pricing. No spot in sight walks as before. Probes and repositions always walk.
+- **Divan Loadout Swap** (off) with **Divan Loadout** / **Divan Return Loadout** (1-12): swaps to the Divan loadout
+  through `/loadout` just before the first treasure hunt (e.g. one with the Mole pet: +25% Scavenged items), and to
+  the return loadout after the Jade claim (the same number keeps it, e.g. the Mole for the nucleus loot bundle). No
+  hunt (all four tools from storage) means no swap. A swap that fails logs a `WARN` and the run carries on.
 
 ## Geometry (from NEU's CrystalMetalDetectorSolver, checked against SkyHanni's list)
 
@@ -86,6 +93,8 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
 - Whether the single right click ever opens a chest the left click didn't (`click #N (rightClick)`).
 - Whether Keepers take an item that isn't in the hotbar. The run clicks without holding it in that case
   (same as the goblin egg / precursor apparatus); move the Scavenged items to the hotbar if that fails.
+- Etherwarp Hunt: that `etherwarp.canReach` landings beside a treasure aren't refused or bounced inside the mines,
+  and the warp-to-dig time against walking (compare `[MOD] SUMMARY` hunt seconds with the setting on and off).
 - Tools From Storage: ender chest titles (only backpack titles were seen by the stash script), and that a
   shift-click out of `/ec` and `/bp` lands in the inventory (`STORAGE took ...` lines).
 - The exact `already restored` wording, and whether a Keeper you already gave an item to this cycle can

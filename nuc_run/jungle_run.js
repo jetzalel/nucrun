@@ -276,12 +276,12 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
       const onIt = crosshairOnGuardian();
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (onIt && !player.rightClick()) return;
       run.keyTries++;
       run.keyClickedAt = Date.now();
       run.aimedAt = 0;
       if (onIt) {
-        const ok = player.rightClick();
-        tracer.log("KEY", `right click #${run.keyTries} on the guardian ok=${ok} held="${player.heldItemName()}"`);
+        tracer.log("KEY", `right click #${run.keyTries} on the guardian held="${player.heldItemName()}"`);
       } else {
         const ok = entity.interact(g.id);
         tracer.log("KEY", `crosshair not on the guardian, entity.interact #${run.keyTries} ok=${ok}`);
@@ -486,7 +486,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   function finishEarly(reason) {
     script.chat(`§bJungle Run: §c${reason}`);
     tracer.stop(reason);
-    if (stats.active()) stats.end(false, reason);
+    if (!stats.active()) stats.begin();
+    stats.end(false, reason);
     onEnd(false);
   }
 };

@@ -29,6 +29,9 @@ function run(scenario) {
   const log = (k, m) => { if (k === "LOOP") looped = true; out.push(`${((now - 1_000_000) / 1000).toFixed(1)}s [GOV] ${k} ${m}`); };
   let pos = { ...NUC };
   let tab = [];
+  let tabAt = 0;
+  let deaths = 0, deathAt = 0;
+  const WIDGET = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Found", " Topaz: ✖ Not Found"];
   const timer = createBalTimer(log);
   const store = {};
   const chatQ = [];
@@ -106,6 +109,12 @@ function run(scenario) {
           emit(key, { type: "step", title, step: "fight" });
           return;
         }
+        if (scenario === "failfar" && key === "precursor" && !fakeModule.failedOnce && live.step === "travel" && now - live.start >= 2000) {
+          fakeModule.failedOnce = true;
+          live = null;
+          emit(key, { type: "end", title, ok: false, reason: "couldn't get to the structure scanner's Precursor City: stopped getting closer" });
+          return;
+        }
         if (live.step !== "travel" && now - live.workAt >= live.work * 1000) {
           if (key === "bal") {
             emit(key, { type: "step", title, step: "disengage" });
@@ -115,12 +124,16 @@ function run(scenario) {
           }
           const fail = scenario === "fail" && key === "precursor" && !fakeModule.failedOnce;
           if (fail) fakeModule.failedOnce = true;
+          const unproven = scenario.startsWith("claim") && key === "precursor" && !fakeModule.unprovenOnce;
+          if (unproven) fakeModule.unprovenOnce = true;
           live = null;
           if (key === "jungle") {
             emit(key, { type: "end", title: "Jungle Run", ok: true, reason: "handed to the skip" });
             emit(key, { type: "begin", title: "Jungle Skip" });
             emit(key, { type: "end", title: "Jungle Skip", ok: true, reason: "crystal claimed" });
-          } else emit(key, { type: "end", title, ok: !fail, reason: fail ? "the robot never took it" : "crystal claimed" });
+          } else emit(key, { type: "end", title, ok: !fail, reason: fail ? "the robot never took it" : unproven ? "clicked the crystal 5x, no claim message seen (check chat)" : "crystal claimed" });
+          if (unproven && scenario === "claimchat") chatQ.push("✦ CRYSTAL FOUND (2/5)", "Sapphire Crystal");
+          if (unproven && scenario === "claimtab") tabAt = now + 3000;
           if (key === "placer") tab = [];
         }
       },
@@ -136,15 +149,22 @@ function run(scenario) {
     placer: fakeModule("placer", "Crystal Placer", 15),
   };
   let warpUntil = 0;
+  let dropped = false;
   gov = createGovernor({
     log,
     say: (m) => out.push(`CHAT ${m}`),
     pos: () => pos,
     onGround: () => true,
-    inHollows: () => true,
+    inHollows: () => !((scenario === "tabflicker" && now >= 1_020_000 && now < 1_021_000) || (scenario === "lefthollows" && now >= 1_020_000)),
     structures: () => LOBBY,
     tablist: () => tab,
-    sendCommand: (c) => { out.push(`FAKE /${c}`); warpUntil = now + 3000; },
+    sendCommand: (c) => {
+      out.push(`FAKE /${c}`);
+      if (scenario === "warplocked") return chatQ.push("You haven't unlocked this fast travel destination!");
+      if (scenario === "warpdropped" && !dropped) return void (dropped = true);
+      chatQ.push("Warping...");
+      warpUntil = now + 3000;
+    },
     store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
     modules,
     balTimer: timer,
@@ -157,6 +177,7 @@ function run(scenario) {
   if (scenario === "tabnotplaced") tab = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Placed", " Topaz: ✖ Not Found", " Mining Speed Boost: Available", " Jade Gemstone Collector: 12/300"];
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
+  if (scenario === "claimnone" || scenario === "claimtab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
   if (["baldormant", "balgrow", "balshrink", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
@@ -165,8 +186,25 @@ function run(scenario) {
   for (let i = 0; i < 20 * 900 && gov.running(); i++) {
     now += 50;
     if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
+    if (tabAt && now >= tabAt) { tab = WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
+    if (scenario === "deathloop") {
+      const st = gov.status();
+      if (st && st.task === "goblin" && !deathAt && deaths < 3 && modules.goblin.enabled()) {
+        deaths++;
+        deathAt = now;
+        gov.interrupt("died");
+      }
+      if (deathAt && now - deathAt > 3000) {
+        deathAt = 0;
+        gov.resume();
+      }
+    }
     for (const m of Object.values(modules)) m.tick();
-    while (chatQ.length) timer.onChat(chatQ.shift());
+    while (chatQ.length) {
+      const line = chatQ.shift();
+      timer.onChat(line);
+      gov.onChat(line);
+    }
     gov.tick();
     // the governor always loops; one placed run is the whole scenario
     if (looped && scenario !== "loopstats") break;
@@ -264,6 +302,7 @@ function mount(lobbyTest) {
   for (const toggles of [false, true]) {
     byName("Tools From Storage").value = toggles;
     byName("Loadout Swap").value = toggles;
+    byName("Divan Loadout Swap").value = toggles;
     for (const sec of section.options) {
       section.value = sec;
       const shown = allSettings.filter((x) => x !== section && x.vis && x.vis()).map((x) => x.name);

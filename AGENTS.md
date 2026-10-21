@@ -85,7 +85,7 @@ is made, `stats.step(name)` from `enter()`, and `stats.end(ok, reason)` in `fini
 Every module that travels has a byte-identical copy. **Edit one, copy it to all, and check the md5s match.**
 
 ```js
-const trip = createTravel({ log, walk, walkRange, landing, distance, arrived, nextLanding?, noEtherwarp? });
+const trip = createTravel({ log, walk, walkRange, landing, distance, arrived, nextLanding?, noEtherwarp?, noWarpZone? });
 trip.begin();
 // each tick:
 const res = trip.tick(); // "moving" | "arrived" | a failure reason string
@@ -93,7 +93,13 @@ trip.stop();
 ```
 
 `noEtherwarp` is `true` or a function read every tick. When it turns on mid-trip, travel cancels its route checks,
-leaves the planner and walks from where it is (Jungle passes `temple.inside`).
+leaves the planner and walks from where it is (Jungle's locate trip passes `temple.inside`).
+
+`noWarpZone` is a flat box `{ name, x0, x1, z0, z1 }` the server won't teleport into (Jungle's guardian trip: the
+temple plus a margin, from `TEMPLE_BOX` in `jungle_temple/run.js`). Inside it the trip only walks a route planned with
+`allowEtherwarp: false` and followed with `nav.followPath`, because `nav.walkTo` plans with Polinex's Pathfinding
+Engine, which blends in Instant Transmission. It also drops every item use the trip sends and swaps a teleport item
+in hand for a harmless slot. Warps toward a goal inside it aim for a floor just outside its edge, then the trip walks on.
 
 How it moves: while the target is far or its chunks are unloaded, `nav.walkTo` hops onto scanned standable blocks
 toward it (a fan of columns plus rings around the goal, priced together with `nav.distances`). Once the landing is

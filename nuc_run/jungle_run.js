@@ -34,8 +34,18 @@ const WARP_STEPS = 2;
 const WARP_STEP_MS = 3000;
 const WARP_BUDGET_MS = 400;
 const WALK_TIMEOUT_MS = 30000;
+// the server won't teleport anyone into the temple. its flat box from the guardian origin, fitted to every entry line
+// and refused warp logged over 10 lobbies (temples all face the same way); the trip there walks the last NO_WARP_RANGE
+// blocks outside it too, plain walk only, and warps no further than that
+const TEMPLE_BOX = { x0: -8, x1: 74, z0: -48, z1: 62 };
+const NO_WARP_RANGE = 6;
 const WARP_GAP_MS = [150, 300];
 
+const templeRange = (o) => ({
+  name: "the jungle temple",
+  x0: o.x + TEMPLE_BOX.x0 - NO_WARP_RANGE, x1: o.x + TEMPLE_BOX.x1 + NO_WARP_RANGE,
+  z0: o.z + TEMPLE_BOX.z0 - NO_WARP_RANGE, z1: o.z + TEMPLE_BOX.z1 + NO_WARP_RANGE,
+});
 const rand = (a, b) => a + Math.random() * (b - a);
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -196,7 +206,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         const o = run.origin;
         const target = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };
         tracer.log("GUARDIAN", `not in sight, travelling toward its spot ${fmt(target)}`);
-        const tripAt = Date.now();
         run.trip = createTravel({
           log: tracer.log,
           walk: target,
@@ -204,8 +213,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
-          // planner until the temple's entry line, then walk only (user); the green/orange warps after the key are unaffected
-          noEtherwarp: () => temple.inside(tripAt),
+          // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
+          noWarpZone: templeRange(o),
         });
         run.trip.begin();
       }

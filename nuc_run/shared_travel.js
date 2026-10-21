@@ -72,6 +72,14 @@ const ETHER_HOP_TRIES = 3;
 // this much closer before the planner gets another go
 const NO_WARP = /you cannot use this item here/i;
 const NO_WARP_GAIN = 8;
+// a no-warp range (opts.noWarpZone): warps toward a goal inside it land this far out from its edge (first floor
+// found wins), and only when that still saves this much walking
+const EDGE_BACKOFF = [3, 6, 10, 14];
+const EDGE_LATERAL = [0, -4, 4, -8, 8];
+const MIN_EDGE_WARP = 15;
+// polinex's walker blends in instant transmission (its pathfinding engine setting): in a no-warp range every item use
+// a trip sends is dropped, and a teleport item in hand is swapped for this kind of slot
+const TELEPORT = /aspect of the (void|end)|etherwarp|ether transmission|instant transmission/i;
 
 // the goblin queen's den: walks through it stalled (02:37, stuck at 400 124 571 on the way to the king), so trips
 // that aren't going there keep out. the scanner's "Goblin Queen" point is her throne, ~3 blocks from the crystal.
@@ -105,6 +113,47 @@ let noWarpAt = 0;
 on("chatReceive", (message) => {
   if (NO_WARP.test(util.stripColor(message || ""))) noWarpAt = Date.now();
 });
+
+// set from a trip's tick while it's inside its no-warp range; the send hook only reads it
+let dropUses = false;
+let droppedUses = 0;
+on("packetSend", (ev) => {
+  if (dropUses && ev.name === packet.SERVERBOUND_USE_ITEM) {
+    ev.cancel();
+    droppedUses++;
+  }
+});
+
+const inBox = (p, b) => !!b && p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1;
+// how far along a -> b (0..1) the flat line first enters the box, or null if it never does
+function boxEntry(a, b, box) {
+  let lo = 0, hi = 1;
+  for (const [p0, d, min, max] of [[a.x, b.x - a.x, box.x0, box.x1], [a.z, b.z - a.z, box.z0, box.z1]]) {
+    if (Math.abs(d) < 1e-9) {
+      if (p0 < min || p0 > max) return null;
+      continue;
+    }
+    let k0 = (min - p0) / d, k1 = (max - p0) / d;
+    if (k0 > k1) [k0, k1] = [k1, k0];
+    lo = Math.max(lo, k0);
+    hi = Math.min(hi, k1);
+    if (lo > hi) return null;
+  }
+  return lo;
+}
+
+// empty first, else anything but a teleport item
+function harmlessSlot() {
+  for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) return i;
+  const ether = player.etherwarpSlot();
+  for (let i = 0; i < 9; i++) {
+    const it = player.itemInfo(i);
+    if (i === ether || !it) continue;
+    const text = [it.id || "", util.stripColor(it.name || ""), ...Array.from(it.lore || []).map((l) => util.stripColor(l))].join(" | ");
+    if (!TELEPORT.test(text)) return i;
+  }
+  return -1;
+}
 
 function sidebarArea() {
   const side = Array.from(skyblock.scoreboard() || []).find((l) => /⏣|ф/.test(l));
@@ -146,12 +195,68 @@ function openFloor(x, z, y0, minFeet, windowY) {
 // opts: log(kind, msg), walk {x,y,z} feet spot nav ends on, walkRange, landing() -> block the planner aims for,
 // distance() for progress, arrived() once there, optional nextLanding() -> true if it switched landing() to another
 // block worth a planner try, optional noEtherwarp (true, or a function read every tick) to walk, optional allowQueenDen for a trip into the
-// goblin queen's den (otherwise it's kept out of); tick() returns "moving", "arrived" or a
-// failure reason string
+// goblin queen's den (otherwise it's kept out of), optional noWarpZone { name, x0, x1, z0, z1 } (flat box, the jungle
+// temple plus a margin) to cross on a plain walk only, warping no further than its edge; tick() returns "moving",
+// "arrived" or a failure reason string
 module.exports = function createTravel(opts) {
   const { log } = opts;
   let t = null;
-  const walkOnly = () => (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
+  const zone = opts.noWarpZone || null;
+  const inZone = () => inBox(player.pos(), zone);
+  const walkOnly = () => inZone() || (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
+
+  // where warps aim: the goal's landing, or with the goal inside the no-warp range a floor just outside its edge on
+  // the way there (marked edge); null when that's too close to be worth a warp
+  function warpLanding() {
+    const l = opts.landing();
+    if (!zone || !inBox(l, zone)) return l;
+    const p = player.pos(), s = opts.walk;
+    if (t.edge && Math.hypot(p.x - t.edge.from.x, p.z - t.edge.from.z) < SAME_SPOT) return t.edge.spot;
+    t.edge = { from: { x: p.x, z: p.z }, spot: null };
+    const k = boxEntry(p, s, zone);
+    const flat = Math.hypot(s.x - p.x, s.z - p.z);
+    if (k === null || flat < 1) return null;
+    const ux = (s.x - p.x) / flat, uz = (s.z - p.z) / flat, along = k * flat;
+    for (const back of EDGE_BACKOFF) {
+      if (along - back < MIN_EDGE_WARP) break;
+      const y0 = Math.floor(p.y + (s.y - p.y) * ((along - back) / flat));
+      for (const side of EDGE_LATERAL) {
+        const x = Math.floor(p.x + ux * (along - back) - uz * side), z = Math.floor(p.z + uz * (along - back) + ux * side);
+        const spot = openFloor(x, z, y0, y0 - SAMPLE_WINDOW_Y);
+        if (!spot || inBox(spot, zone)) continue;
+        t.edge.spot = { x: Math.floor(spot.x), y: spot.y - 1, z: Math.floor(spot.z), label: `edge of ${zone.name}`, edge: true };
+        log("TRAVEL", `goal is inside ${zone.name}'s no-warp range, warps aim for ${fmt(t.edge.spot)} ${back} out from its edge`);
+        return t.edge.spot;
+      }
+    }
+    return null;
+  }
+
+  // inside the range: drop every item use and keep teleport items out of hand. the slot we swapped from comes back
+  // once we're out, unless something else changed it since
+  function guardZone() {
+    const on = !!t && inZone();
+    dropUses = on;
+    if (!on) {
+      if (t && t.handFrom !== undefined && player.heldItemSlot() === t.handSlot) player.setHeldItemSlot(t.handFrom);
+      if (t) t.handFrom = undefined;
+      return;
+    }
+    if (droppedUses > t.droppedLogged && t.ticks % 20 === 0) {
+      log("TRAVEL", `dropped ${droppedUses - t.droppedLogged} item use(s) inside ${zone.name}'s no-warp range`);
+      t.droppedLogged = droppedUses;
+    }
+    if (t.handFrom !== undefined) return;
+    const it = player.itemInfo(player.heldItemSlot());
+    const text = it ? [it.id || "", util.stripColor(it.name || "")].join(" | ") : "";
+    if (player.heldItemSlot() !== player.etherwarpSlot() && !TELEPORT.test(text)) return;
+    const slot = harmlessSlot();
+    if (slot < 0) return;
+    t.handFrom = player.heldItemSlot();
+    t.handSlot = slot;
+    player.setHeldItemSlot(slot);
+    log("TRAVEL", `holding hotbar slot ${slot + 1} instead of the teleport item inside ${zone.name}'s no-warp range`);
+  }
 
   function release() {
     for (const k of ["etherQuery", "wholeQuery", "hopQuery"]) {
@@ -198,7 +303,8 @@ module.exports = function createTravel(opts) {
 
   function wholeDirect() {
     const s = opts.walk, p = player.pos();
-    if (Math.hypot(s.x - p.x, s.z - p.z) > WHOLE_WAY_DIRECT) return false;
+    // nav.walkTo is the engine's blend (instant transmission included): inside a no-warp range only a planned plain walk
+    if (inZone() || Math.hypot(s.x - p.x, s.z - p.z) > WHOLE_WAY_DIRECT) return false;
     if (t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START) return false;
     t.zones = opts.allowQueenDen ? [] : avoidZones(s);
     return !zoneCrossed(p, s, t.zones);
@@ -207,7 +313,8 @@ module.exports = function createTravel(opts) {
   function askWholeWay(p) {
     const s = opts.walk;
     if (t.wholeQuery || (t.wholeAvoidedFrom && Math.hypot(p.x - t.wholeAvoidedFrom.x, p.z - t.wholeAvoidedFrom.z) < WHOLE_AVOID_MOVE)) return;
-    t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !walkOnly() });
+    t.wholePlain = walkOnly();
+    t.wholeQuery = nav.findPathAsync(null, { x: s.x, y: s.y, z: s.z }, { allowEtherwarp: !t.wholePlain });
     t.wholeQueryAt = Date.now();
   }
 
@@ -244,7 +351,7 @@ module.exports = function createTravel(opts) {
       for (let a = 0; a < 8; a++) tasks.push({ x: s.x + Math.cos(a * Math.PI / 4) * r, z: s.z + Math.sin(a * Math.PI / 4) * r, y0: s.y, label: `goal ring ${r}` });
     }
     t.plan = { tasks, i: 0, found: [], avoided: 0, from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
-    if (flat > WHOLE_WAY_DIRECT) askWholeWay(p);
+    if (flat > WHOLE_WAY_DIRECT || inZone()) askWholeWay(p);
     if (wide) log("TRAVEL", `rescan #${t.widen} from ${fmt(p)}, wider: ${tasks.length} columns`);
   }
 
@@ -281,7 +388,7 @@ module.exports = function createTravel(opts) {
     }
     const whole = { x: s.x, y: s.y, z: s.z, label: "whole way", final: true };
     const wholeFailedHere = t.wholeFailedFrom && Math.hypot(p.x - t.wholeFailedFrom.x, p.z - t.wholeFailedFrom.z) < SAME_START;
-    t.queue = pl.flat <= WHOLE_WAY_DIRECT && !wholeFailedHere && !zoneCrossed(p, s, t.zones) ? [whole, ...out] : out;
+    t.queue = pl.flat <= WHOLE_WAY_DIRECT && !inZone() && !wholeFailedHere && !zoneCrossed(p, s, t.zones) ? [whole, ...out] : out;
     t.queueFromHops = true;
     t.plan = null;
     log("TRAVEL", `hop candidates from ${fmt(p)}: ${t.queue.map((h) => `${h.label}->${fmt(h)}`).join(" ") || "none"}${t.wholeQuery ? " (whole way being checked in the background)" : ""}`);
@@ -322,13 +429,14 @@ module.exports = function createTravel(opts) {
       log("TRAVEL", `walking route the whole way (${nodes.length} nodes) goes through ${zoneAt(through, t.zones).name} at ${fmt(through)}, hopping around it instead`);
       return;
     }
-    log("TRAVEL", `walking route the whole way found in ${ms}ms (${nodes.length} nodes), taking it`);
+    const plain = t.wholePlain && walkOnly() && nodes.length > 0;
+    log("TRAVEL", `walking route the whole way found in ${ms}ms (${nodes.length} nodes), taking it${plain ? " as a plain walk" : ""}`);
     t.stuck = false;
     t.rescanAt = 0;
     t.queue = [];
     t.needNext = false;
     t.plan = null;
-    startHop({ ...opts.walk, label: "whole way", final: true }, t.navStarted);
+    startHop({ ...opts.walk, label: "whole way", final: true }, t.navStarted, plain ? nodes : null);
   }
 
   // no walkable hop left: warp-check the spots nav couldn't reach one by one, then rescan wider after a pause.
@@ -351,11 +459,14 @@ module.exports = function createTravel(opts) {
     }
     const warpable = !walkOnly() && player.etherwarpSlot() >= 0 && Date.now() - noWarpAt > RESCAN_MS;
     // the goal itself first, when the planner could take it from here
-    if (warpable && !t.stuckPlanner && d <= Math.min(PLANNER_RANGE, t.retryD) && Date.now() >= t.plannerRetryAt && !unloaded(opts.landing())) {
+    const wl = warpable && warpLanding();
+    if (wl && !t.stuckPlanner && d <= Math.min(PLANNER_RANGE, t.retryD) && Date.now() >= t.plannerRetryAt && !unloaded(wl)) {
       t.stuckPlanner = true;
-      toPlanner(`no walkable hop, ${d.toFixed(1)} out, trying the planner on the goal`);
+      if (wl.edge) t.hopLanding = wl;
+      toPlanner(`no walkable hop, ${d.toFixed(1)} out, trying the planner on ${wl.edge ? wl.label : "the goal"}`);
       return "moving";
     }
+    if (zone) t.etherCands = t.etherCands.filter((e) => !inBox(e, zone));
     const c = warpable && t.etherCands.length ? t.etherCands.shift() : null;
     if (c) {
       t.hopCand = { x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z), label: c.label };
@@ -393,10 +504,15 @@ module.exports = function createTravel(opts) {
   }
 
   // keepMoving retargets nav mid-walk so a handoff between hops doesn't stop and restart
-  function startHop(target, keepMoving) {
+  // nodes: a route planned without warps, followed as is (nav.walkTo would plan its own, instant transmission included)
+  function startHop(target, keepMoving, nodes) {
     const options = { arrivalRange: target.final ? opts.walkRange : ARRIVED_HOP };
-    const started = keepMoving ? nav.retarget(target, { keepMoving: true }) || nav.walkTo(target, options) : nav.walkTo(target, options);
-    log("TRAVEL", `${keepMoving ? "handoff to" : "nav.walkTo bridge toward"} ${fmt(target)}${target.label ? ` (${target.label}${target.cost >= 0 ? `, cost ${target.cost.toFixed(0)}` : ""})` : ""} started=${started}`);
+    let started;
+    if (nodes) {
+      nav.stop();
+      started = nav.followPath(nodes);
+    } else started = keepMoving ? nav.retarget(target, { keepMoving: true }) || nav.walkTo(target, options) : nav.walkTo(target, options);
+    log("TRAVEL", `${nodes ? "nav.followPath plain walk to" : keepMoving ? "handoff to" : "nav.walkTo bridge toward"} ${fmt(target)}${target.label ? ` (${target.label}${target.cost >= 0 ? `, cost ${target.cost.toFixed(0)}` : ""})` : ""} started=${started}`);
     t.target = target;
     t.hopFrom = opts.distance();
     t.hopFromFlat = flatToGoal(player.pos());
@@ -486,8 +602,8 @@ module.exports = function createTravel(opts) {
     const q = t.etherQuery;
     if (!q) {
       if (t.ticks % BRIDGE_RECHECK_TICKS !== 0) return;
-      const l = opts.landing();
-      if (unloaded(l)) return;
+      const l = warpLanding();
+      if (!l || unloaded(l)) return;
       t.etherQuery = etherwarp.findPathAsync(null, { x: l.x, y: l.y, z: l.z }, { budgetMs: PLANNER_BUDGET_MS });
       t.etherQueryAt = Date.now();
       t.etherLanding = l;
@@ -498,6 +614,8 @@ module.exports = function createTravel(opts) {
     if (status === "pending") return;
     t.etherQuery = null;
     const ms = Date.now() - t.etherQueryAt;
+    // an edge landing is only a stepping stone: warp onto it, then walk on
+    if ((status === "found" || status === "unavailable") && t.etherLanding.edge) t.hopLanding = t.etherLanding;
     if (status === "found") {
       const path = q.result() || [];
       return toPlanner(`etherwarp route found in ${ms}ms (${path.length} nodes, ${path.filter((n) => n.type === "ETHERWARP").length} warps), ${d.toFixed(1)} out`);
@@ -574,8 +692,14 @@ module.exports = function createTravel(opts) {
       t[k] = null;
     }
     t.hopLanding = null;
-    log("TRAVEL", `walk only from ${fmt(player.pos())}${t.mode === "planner" ? ", leaving the planner" : ""}`);
-    if (t.mode !== "planner") return;
+    const entered = inZone();
+    log("TRAVEL", `walk only from ${fmt(player.pos())}${entered ? ` (inside ${zone.name}'s no-warp range)` : ""}${t.mode === "planner" ? ", leaving the planner" : ""}`);
+    // the walk under way is nav.walkTo's blend: replan it as a plain walk, a blended miss outside says nothing here
+    if (entered) {
+      t.wholeMissed = false;
+      t.target = null;
+    }
+    if (t.mode !== "planner" && !entered) return;
     release();
     toBridge();
   }
@@ -583,7 +707,7 @@ module.exports = function createTravel(opts) {
   return {
     begin() {
       release();
-      t = { zones: [], avoidedAt: 0, wholeAvoidedFrom: null, mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, wholeMissed: false, walkOnly: walkOnly(), plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
+      t = { zones: [], avoidedAt: 0, wholeAvoidedFrom: null, mode: "bridge", stuck: false, stuckPlanner: false, rescans: 0, wholeFailedFrom: null, plannerRetryAt: 0, widen: 0, rescanAt: 0, etherCands: [], hopQuery: null, hopCand: null, hopLanding: null, plannerAt: 0, plannerFails: 0, retryD: Infinity, etherRetryD: Infinity, etherQuery: null, etherQueryAt: 0, etherLanding: null, wholeQuery: null, wholeQueryAt: 0, wholeMissed: false, wholePlain: false, edge: null, handFrom: undefined, handSlot: -1, droppedLogged: droppedUses, walkOnly: walkOnly(), plan: null, needNext: false, queue: [], queueFromHops: false, navStarted: false, navAt: 0, ticks: 0, target: null, hopFrom: 0, hopFromFlat: 0, handoffAt: HOP_HANDOFF, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
       const d = opts.distance();
       log("TRAVEL", `${t.mode} toward ${fmt(opts.walk)} from ${fmt(player.pos())}, ${d.toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}`);
     },
@@ -592,8 +716,10 @@ module.exports = function createTravel(opts) {
       if (!t) return "moving";
       t.ticks++;
       const d = opts.distance();
+      guardZone();
       if (opts.arrived()) {
         release();
+        dropUses = false;
         t.hopLanding = null;
         log("TRAVEL", `arrived at ${fmt(player.pos())} after ${((Date.now() - t.startedAt) / 1000).toFixed(2)}s`);
         return "arrived";
@@ -613,6 +739,7 @@ module.exports = function createTravel(opts) {
 
     stop() {
       if (t) release();
+      dropUses = false;
       t = null;
     },
   };

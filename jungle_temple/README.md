@@ -90,8 +90,15 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use). No key at all is
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
-Trips to the temple and the guardian use the full planner (walk + etherwarp + IT) until `temple.js` says we're
-inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant). A
+The trip to the guardian uses the full planner (walk + etherwarp + IT) up to a range around the temple, and only a
+plain walk inside it (`noWarpZone`, `TEMPLE_BOX` + `NO_WARP_RANGE` in `run.js`). The server refuses teleports *into*
+the temple, not out of it: warps from inside out to the east went through, every one aiming inside was refused. So
+warps aim for a floor just outside the range, and inside it the walk is planned without warps and followed with
+`nav.followPath`. `nav.walkTo` there fired Instant Transmission (Pathfinding Engine setting) and threw the run back out
+east, ~80 s of ping-pong at the door. Item uses inside are dropped and the AOTE is swapped out of hand.
+The box is measured from the guardian origin over 10 lobbies' entry lines and refusals (x -8..74, z -48..62).
+The trip to the temple before the guardians are logged (no origin yet) still goes by `temple.js`: planner until the
+temple says we're inside, then walk only (`[JTS] TEMPLE` lines). In: `You are entering the jungle temple, ...` (instant). A
 `You cannot use this item here!` during a trip also keeps that trip walking to its end: the no-teleport zone starts a
 little before the entry line, and it covers a trip that starts inside. Out: the tablist `Speed:` rising above its
 lowest reading since the line (it lags the real speed by a second or so), or a world change. Never by distance: the

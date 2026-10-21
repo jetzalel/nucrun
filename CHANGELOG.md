@@ -1,5 +1,22 @@
 # Changelog
 
+## 2026-10-21: Divan never clicks a chest blind, steps off a chest it stands over (user)
+
+### Fixed
+- "6 readings matched none of the known treasure spots" with the chest right there (13:34 and 08:08): the walk
+  ended on top of a floor-level chest (feet y 70 over a chest at y 69, eye 2.26 above it). Every click went out on
+  the 400 ms "rotation settled" fallback with the crosshair on nothing and got no reply; the step-in then shrank the
+  reach below the 2.2 vertical gap, so the chest read "out of reach" until the spot was dropped twice and the run
+  stopped. In the logs all 770 answered chest clicks had the crosshair on the chest and none of the 44 without did.
+- Clicks now only go out with the crosshair on the chest. Settled twice with it elsewhere, or with the eye within
+  1 block (flat) of the chest, the run re-plans a stand spot at least 2 blocks out (flat) with a clear look and
+  walks there; the arrival check no longer counts you as there while still over the chest. After 2 side steps the
+  spot is dropped as before. Off-target aims log the look and what the crosshair was on.
+
+### Not yet tested in game
+- The side step itself (no Divan hunt harness yet).
+
+
 ## 2026-10-21: Divan loadout swap, Bal timed by when he can be fought
 
 ### Added

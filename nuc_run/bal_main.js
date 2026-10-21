@@ -34,6 +34,10 @@ const DORMANT_HP = 1;
 // he grows and shrinks one size step every 1-1.25s on his spawn block, so 2s with no change means he's settled;
 // away from that block he's out fighting and the fight starts at once
 const GROWN_MS = 2000;
+// one size step every 1-1.25s; replaced by the gaps measured between steps
+const SIZE_STEP_MS = 1000;
+// his full size (676 hp) until a fight shows it; one spawn read 841 (size 29)
+const FULL_SIZE_GUESS = 26;
 const SPAWN_RADIUS = 1;
 // fallback end if his cube unloads: the entity and the tag both gone for a while
 const GONE_TICKS = 60;
@@ -117,6 +121,8 @@ let cage = null;
 let lastCageMiss = null;
 let balSpawn = null;
 let balCubeId = -1;
+let stepMs = SIZE_STEP_MS;
+let fullSize = FULL_SIZE_GUESS;
 let tickNo = 0;
 // last loadout the server confirmed, so a swap to the one already on is skipped; -1 when unknown
 let equippedLoadout = -1;
@@ -543,6 +549,37 @@ function couldBeBal(e) {
   return true;
 }
 
+const sizeOf = (hp) => (hp <= DORMANT_HP ? 1 : Math.round(Math.sqrt(hp)));
+
+// his hp on the spawn block says where he is in his cycle: growing (full at fullAt), shrinking (died at killAt) or
+// already dormant when we got here (died by killBy at the latest, since shrinking from full takes that long).
+// a first reading mid-size (or size 1, which he passes both ways) says nothing until the next step, ~1s later
+function readPhase(prevHp, hp, prevAt) {
+  const now = Date.now();
+  const s = sizeOf(hp);
+  if (prevHp != null && Math.abs(s - sizeOf(prevHp)) === 1 && now - prevAt >= 600 && now - prevAt <= 2000) {
+    stepMs = stepMs * 0.8 + (now - prevAt) * 0.2;
+  }
+  let sig = null;
+  if (prevHp != null && hp > prevHp) {
+    if (s > fullSize) fullSize = s;
+    sig = { bal: "grow", size: s, startAt: now - (s - 1) * stepMs, fullAt: now + (fullSize - s) * stepMs };
+  } else if (prevHp != null && hp < prevHp) {
+    sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
+  } else if (prevHp == null && hp < DORMANT_HP) {
+    sig = { bal: "dormant", killBy: now - (fullSize - 1) * stepMs };
+  }
+  if (!sig) return;
+  if (sig.bal !== run.phase) {
+    run.phase = sig.bal;
+    const secs = (t) => `${(Math.abs(t - now) / 1000).toFixed(1)}s`;
+    log("PHASE", sig.bal === "grow" ? `growing: size ${s}/${fullSize}, full in ${secs(sig.fullAt)}`
+      : sig.bal === "dead" ? `shrinking: size ${s}, died ~${secs(sig.killAt)} ago`
+        : `dormant on arrival: died at least ${secs(sig.killBy)} ago`);
+  }
+  stats.signal(sig);
+}
+
 function isSizeSquare(hp) {
   if (hp <= DORMANT_HP) return true;
   const r = Math.round(Math.sqrt(hp));
@@ -578,11 +615,13 @@ function fightTick() {
     // the crystal only goes to players who hit him, so a death we never shot at means waiting for the respawn
     if (!run.shots) {
       log("BOSS", `shrinking (hp ${run.fightHp} -> ${cube.health}) before we shot, waiting for the respawn`);
+      readPhase(run.fightHp, cube.health, 0);
       run.hp = null;
       run.fightHp = 0;
       return enter("wait");
     }
     log("BOSS", `dead: cube ${run.cubeId} shrinking (hp ${run.fightHp} -> ${cube.health}) at ${fmt(cube)} after ${run.shots} shots`);
+    fullSize = sizeOf(run.fightHp);
     return toClaim();
   }
   if (tag && cube && tag.y > cube.y) run.tagRise = tag.y - cube.y;
@@ -603,6 +642,47 @@ function fightTick() {
   return err <= AIM_TOLERANCE;
 }
 
+// finds and tracks his cube and reads his phase off each hp step; from the wait too, and on the way in (travel,
+// loadout swap) as soon as his cube loads, so the governor hears he's dead or growing before we're even there
+function trackBal() {
+  // his tag only loads close up; once his cube is known it's tracked by id at any range
+  const tag = findTag();
+  let cube = balCubeId >= 0 ? entity.byId(balCubeId) : null;
+  if (cube && !couldBeBal(cube)) {
+    cube = null;
+    balCubeId = -1;
+    run.cubeId = -1;
+  }
+  let how = "remembered id";
+  if (!cube && tag) { cube = findCube(tag); how = `under tag at ${fmt(tag)}`; }
+  if (!cube) { cube = cubeBySize(); how = `by size near spawn ${fmt(balSpawn || { x: 0, y: 0, z: 0 })}`; }
+  if (!cube) return { tag, cube: null };
+  if (cube.id !== run.cubeId) {
+    run.cubeId = cube.id;
+    balCubeId = cube.id;
+    log("BOSS", `locked cube ${cube.id} ${cube.type} at ${fmt(cube)} hp ${cube.health} (${how}) during ${run.step}`);
+  }
+  if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+  if (cube.health !== run.hp) {
+    log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
+    const rising = run.hp != null && cube.health > run.hp;
+    const onSpawn = !balSpawn || Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) <= SPAWN_RADIUS;
+    // the first reading isn't a step, so its gap to the next one says nothing about his step time
+    if (onSpawn && isSizeSquare(cube.health)) readPhase(run.hp, cube.health, run.hpStepped ? run.hpAt : 0);
+    run.hpStepped = run.hp != null;
+    run.hp = cube.health;
+    run.hpAt = Date.now();
+    // a growing bal has respawned: off the wait step so the governor doesn't leave him for dormant mid-grow
+    if (rising && run.step === "wait") enter("grow");
+    else if (!rising && run.step === "grow") enter("wait");
+  }
+  if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
+    if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
+    setSpawn({ x: cube.x, y: cube.y, z: cube.z, seen: true });
+  }
+  return { tag, cube };
+}
+
 const STEPS = {
   // shared nuc run travel (travel.js) onto the ledge
   travel() {
@@ -618,6 +698,7 @@ const STEPS = {
       run.trip.begin();
     }
     const res = run.trip.tick();
+    if (run.stepTicks % 5 === 1) trackBal();
     if (res === "moving") return;
     run.trip.stop();
     run.trip = null;
@@ -633,38 +714,15 @@ const STEPS = {
     if (c) aimAt(aimPoint(c));
     else if (balSpawn) aimAt(aimPoint(balSpawn));
     if (run.stepTicks % 5 !== 1) return;
-    // his tag only loads close up; once his cube is known it's tracked by id at any range
-    const tag = findTag();
-    let cube = balCubeId >= 0 ? entity.byId(balCubeId) : null;
-    if (cube && !couldBeBal(cube)) {
-      cube = null;
-      balCubeId = -1;
-      run.cubeId = -1;
-    }
-    let how = "remembered id";
-    if (!cube && tag) { cube = findCube(tag); how = `under tag at ${fmt(tag)}`; }
-    if (!cube) { cube = cubeBySize(); how = `by size near spawn ${fmt(balSpawn || { x: 0, y: 0, z: 0 })}`; }
+    const { tag, cube } = trackBal();
     if (cube) {
-      if (cube.id !== run.cubeId) {
-        run.cubeId = cube.id;
-        balCubeId = cube.id;
-        log("BOSS", `locked cube ${cube.id} ${cube.type} at ${fmt(cube)} hp ${cube.health} (${how})`);
-      }
-      if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
-      if (cube.health !== run.hp) {
-        log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
-        run.hp = cube.health;
-        run.hpAt = Date.now();
-      }
-      if (cube.health <= DORMANT_HP && (!balSpawn || !balSpawn.seen)) {
-        if (balSpawn) log("BOSS", `seen dormant at ${fmt(cube)}, predicted spawn was ${fmt(balSpawn)}`);
-        setSpawn({ x: cube.x, y: cube.y, z: cube.z, seen: true });
-      }
       const roaming = balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SPAWN_RADIUS;
       const steady = Date.now() - run.hpAt >= GROWN_MS;
-      if (cube.health > DORMANT_HP && (roaming || steady)) {
+      // at his full size on the spawn block (grown, or already full when we got here): no need to wait out steady
+      const full = sizeOf(cube.health) >= fullSize;
+      if (cube.health > DORMANT_HP && (roaming || steady || full)) {
         run.fightHp = cube.health;
-        log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
+        log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
         if (run.cloak && !run.cloak.wanted) {
           run.cloak.wanted = true;
           log("CLOAK", "Bal is up: keeping the creeper veil on until the claim");
@@ -687,6 +745,10 @@ const STEPS = {
     }
   },
 
+  grow() {
+    STEPS.wait();
+  },
+
   fight() {
     const aimed = fightTick();
     // fightTick may have moved on (claim, wait) or ended the run: only hold while still fighting and on target
@@ -705,6 +767,7 @@ const STEPS = {
 
   // the new loadout's hotbar is different: find the bow and the cloak again
   fightLoadout() {
+    if (run.stepTicks % 5 === 1) trackBal();
     loadoutStep(loadoutNo(fightLoadout), "wait", () => {
       run.bowSlot = undefined;
       run.cloak = cloakSetup();

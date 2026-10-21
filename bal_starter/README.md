@@ -44,7 +44,11 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 2. **wait**: lock onto Bal (remembered cube id → cube under the "Bal" tag → magma cube on the spawn block or
    one with 400+ max hp within 40 of it). A magma cube over 900 hp is never Bal (his max is 784): a Yog near his
    spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once his hp is above 1 and he's either off his spawn block
-   (already fighting) or his hp hasn't changed for 2 s (done growing).
+   (already fighting) or his hp hasn't changed for 2 s (done growing), or he reaches his full size. While his hp climbs on his spawn block
+   the run is in a separate **grow** step. Each hp step on the spawn block is also read as his phase (growing,
+   shrinking or dormant on arrival, with times) and signalled to the Nuc Run governor, which stays or comes back later.
+   Tracking starts as soon as his cube loads, during travel and the loadout swap too. 0.1 hp is dormant; 1 is a size
+   he passes growing and shrinking, so it waits for the next step. Already full on his spawn block: fight at once.
    No time limit while the tab list says Topaz is still needed (or doesn't show it); once Topaz is found or placed,
    it stops after 180 s with no Bal.
 3. **fight**: bow in hand, aim at him and hold right click while the aim is on him (within 6°), so a shortbow fires

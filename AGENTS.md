@@ -31,8 +31,8 @@ keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails
 `governor/*` as is. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
 The standalone module folders keep working on their own.
 
-- The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events); a module needs nothing
-  else to be driven. A run that ends ok with the title in `governor/main.js`'s `modules` table finishes its task
+- The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events, plus `signal` events for
+  readings that aren't steps: Bal's phase from his hp); a module needs nothing else to be driven. A run that ends ok with the title in `governor/main.js`'s `modules` table finishes its task
   (Jungle: `Jungle Skip`, its run hands over to the skip). Any failed end fails the task.
 - The governor starts and stops modules through their run module toggles, never by calling into them. In the
   bundle, the mount shim turns each module's `module.create` into an internal toggle (`internalModule` in

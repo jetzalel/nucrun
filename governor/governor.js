@@ -18,8 +18,9 @@ const TRAVEL_STEPS = /^(travel|toGuardian)$/;
 const PREP_STEPS = /^fetch$/;
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
-// bal still dormant after this long at his ledge with other crystals left: go do them and come back
+// no reading of bal at all after this long at his ledge (his cube never loaded): assume he died as we got there
 const BAL_IDLE_MS = 15000;
+const BAL_RETHINK_STEPS = /^(travel|wait|grow)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
@@ -163,17 +164,8 @@ module.exports = function createGovernor(env) {
       return enter(dist(env.pos(), NUCLEUS) > 30 ? "warp" : "start");
     }
     g.loopAt = 0;
-    const tasks = keys.map((k) => {
-      const a = areaOf(k);
-      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
-      if (k === "bal") t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
-      return t;
-    });
-    const forceWarp = g.forceWarp || inJungleZone();
-    const bal = tasks.find((t) => t.key === "bal");
-    const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
-    if (g.runTasks === undefined) g.runTasks = tasks.length;
-    const p = plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs)) });
+    if (g.runTasks === undefined) g.runTasks = keys.length;
+    const p = planFrom(keys, g.forceWarp || inJungleZone());
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}`);
@@ -185,6 +177,39 @@ module.exports = function createGovernor(env) {
     g.legTo = p.next.start;
     g.forceWarp = false;
     enter(l.warp ? "warp" : "start");
+  }
+
+  function planFrom(keys, forceWarp, balFirst = false) {
+    const tasks = keys.map((k) => {
+      const a = areaOf(k);
+      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
+      if (k === "bal") t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
+      return t;
+    });
+    const bal = tasks.find((t) => t.key === "bal");
+    const balLegMs = bal ? (forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000 : 0;
+    return plan({ model, pos: env.pos(), forceWarp, tasks, balFirst: !!bal && (balFirst || env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))) });
+  }
+
+  // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way
+  // the next plan would (warp, other crystals, back for him). leaving only pays when that plan doesn't start with bal
+  function balRethink(mod) {
+    const keys = needed();
+    const stay = planFrom(keys, false, true);
+    const go = planFrom(keys, ALWAYS_NUC);
+    const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
+    if (go.next.key === "bal" || stay.totalS <= go.totalS) {
+      if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s, staying: ~${stay.totalS.toFixed(0)}s vs ~${go.totalS.toFixed(0)}s leaving (${env.balTimer.describe()})`);
+      g.balStayLogged = true;
+      return false;
+    }
+    log("BAL", `fightable in ~${left.toFixed(0)}s (${env.balTimer.describe()}): doing the rest first, ~${go.totalS.toFixed(0)}s vs ~${stay.totalS.toFixed(0)}s staying`);
+    g.expectAbort = true;
+    mod.stop();
+    g.forceWarp = ALWAYS_NUC;
+    g.task = null;
+    enter("plan");
+    return true;
   }
 
   function inJungleZone() {
@@ -223,12 +248,21 @@ module.exports = function createGovernor(env) {
 
   // a module's runstat events (begin/step/end), tagged with the task key whose files raised them
   function onRunEvent(key, ev) {
+    if (key === "bal" && ev.type === "signal") {
+      env.balTimer.onBalSignal(ev);
+      if (g && g.task === "bal") {
+        g.balRead = true;
+        g.balRethink = true;
+      }
+      return;
+    }
     if (key === "bal" && ev.type === "step") {
       env.balTimer.onBalStep(ev.step, g && g.balPrevStep);
       if (g) {
         if (ev.step === "fight" && g.balWaitAt && env.balTimer.shakeAt() > g.balWaitAt) env.balTimer.learnGrow(Date.now() - env.balTimer.shakeAt());
         g.balPrevStep = ev.step;
-        g.balWaitAt = ev.step === "wait" ? Date.now() : 0;
+        // grow keeps the wait's start so learnGrow still measures from it
+        g.balWaitAt = ev.step === "wait" ? Date.now() : ev.step === "grow" ? g.balWaitAt : 0;
       }
     }
     if (!g || key !== g.task) return;
@@ -308,6 +342,9 @@ module.exports = function createGovernor(env) {
       g.taskAt = Date.now();
       g.legAt = g.taskAt;
       g.prepS = 0;
+      g.balRead = false;
+      g.balRethink = false;
+      g.balStayLogged = false;
       if (g.task === "placer") g.legFrom = null;
       log("START", `${g.task} from ${fmt(env.pos())}`);
       env.say(`§f${g.task}`);
@@ -338,18 +375,18 @@ module.exports = function createGovernor(env) {
           return failed(`${key} stopped without a result (it said why in chat)`);
         }
       } else g.silentAt = 0;
-      // dormant bal with other crystals left: leave and come back once he's due
-      if (key === "bal" && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS
-        && env.balTimer.state() !== "up" && needed().some((k) => k !== "bal")) {
-        env.balTimer.dormantSince(g.balWaitAt);
-        const left = (env.balTimer.fightableAt() - Date.now()) / 1000;
-        if (left <= BAL_IDLE_MS / 1000) return;
-        log("BAL", `dormant for ${((Date.now() - g.balWaitAt) / 1000).toFixed(0)}s, fightable in ~${left.toFixed(0)}s: doing the rest first`);
-        g.expectAbort = true;
-        mod.stop();
-        g.forceWarp = ALWAYS_NUC;
-        g.task = null;
-        return enter("plan");
+      // on the way to bal or waiting on him with other crystals left: every reading of him (and the no-reading
+      // fallback) replans. never mid loadout swap: its menu may be open, the reading waits for the wait step
+      if (key === "bal" && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
+        if (!g.balRead && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS && env.balTimer.state() !== "up") {
+          env.balTimer.dormantSince(g.balWaitAt);
+          g.balRead = true;
+          g.balRethink = true;
+        }
+        if (g.balRethink) {
+          g.balRethink = false;
+          if (balRethink(mod)) return;
+        }
       }
     },
   };

@@ -207,14 +207,15 @@ on("chatReceive", (text) => {
 });
 
 // a lobby change shows as a structure seen before turning up far away (the scanner adds structures as you explore,
-// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out
+// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out,
+// and a lobby can hold several fairy grottos (a second one 531 away ended a run), so grottos are out too
 const LOBBY_MOVE = 40;
 let lobbySeen = new Map();
 function lobbyChanged() {
   let moved = null;
   const now = new Map();
   for (const st of Array.from(skyblock.chStructures())) {
-    if (st.name === "Bal") continue;
+    if (st.name === "Bal" || /Grotto/.test(st.name)) continue;
     now.set(st.name, st);
     const was = lobbySeen.get(st.name);
     if (was && Math.hypot(st.x - was.x, st.z - was.z) > LOBBY_MOVE) moved = `${st.name} moved ${Math.hypot(st.x - was.x, st.z - was.z).toFixed(0)} blocks`;

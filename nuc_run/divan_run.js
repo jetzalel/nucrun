@@ -80,6 +80,8 @@ const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
+// a dropped spot that a later reading still points at gets this many more goes per search
+const REVIVE_MAX = 2;
 // a spot missing from the list still gets found: with this many readings from spread-out spots, solve for the block directly
 const FREE_SOLVE_MIN_READS = 3;
 const FREE_SOLVE_SPREAD = 3;
@@ -546,7 +548,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   function resetHunt(why) {
     // exclusions and readings only hold for one search: the next treasure can respawn on a spot just dug
-    run.h = { phase: "settle", candidates: [], excluded: new Set(), history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
+    run.h = { phase: "settle", candidates: [], excluded: new Set(), revived: {}, history: [], startedAt: Date.now(), reads: 0, emptyReads: 0, digTries: 0, settled: 0 };
     if (why) tracer.log("HUNT", `new search (${why})`);
   }
 
@@ -916,6 +918,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       h.history.push({ feet, d: r.d });
       let cands = solver.matching(run.center, feet, r.d, h.excluded, 0);
       if (!cands.length) cands = solver.matching(run.center, feet, r.d, h.excluded, 1);
+      if (!cands.length && h.excluded.size) cands = reviveDropped(h, feet, r.d);
       const before = h.candidates.length;
       if (before) {
         const keep = new Set(cands.map(solver.key));
@@ -1280,6 +1283,25 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
     }
     h.phase = "go";
+  }
+
+  // readings still pointing at a spot this search dropped (missed clicks, idle nav): reposition from there wandered
+  // off at random until the run gave up, so the spot gets another go with fresh chest counters
+  function reviveDropped(h, feet, d) {
+    for (const tol of [0, 1]) {
+      const back = solver.matching(run.center, feet, d, new Set(), tol)
+        .filter((b) => h.excluded.has(solver.key(b)) && (h.revived[solver.key(b)] || 0) < REVIVE_MAX);
+      if (!back.length) continue;
+      for (const b of back) {
+        const k = solver.key(b);
+        h.excluded.delete(k);
+        h.revived[k] = (h.revived[k] || 0) + 1;
+      }
+      Object.assign(h, { reach: undefined, clicks: 0, totalClicks: 0, stepIns: 0, reapproaches: 0, vanishes: 0, digTries: 0, chestSeenAt: 0 });
+      tracer.log("WARN", `reading ${d}m still points at dropped spot(s) ${back.map(fmtB).join(" ")}, trying again (#${h.revived[solver.key(back[0])]})`);
+      return back;
+    }
+    return [];
   }
 
   // a standable floor block a few blocks off, for a reading from a fresh angle

@@ -3,6 +3,8 @@
 // lobby 1: no saved offset -> run started far away travels to the scanner's structure, npc loads, offset learned.
 // lobby 2: same store, structure moved -> anchor placed from the scanner alone before any npc loads.
 // DIVAN_STORAGE=empty|tools: Tools From Storage on with /ec 6 holding nothing, or all four tools
+// HUNT=idle (divan): keep hunting after the locate with a floor at treasure level and detector readings; nav goes
+// idle on the first walk to the treasure, so the spot gets dropped and later readings point back at it
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -60,6 +62,7 @@ const blockAt = (x, y, z) => {
     for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b === y && c.z + d === z) return "minecraft:gold_block";
     for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b < y && y < c.y + b + 3 && c.z + d === z) return "minecraft:air";
   }
+  if (process.env.HUNT && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 60) return y < lobby.center.y - 21 ? "minecraft:stone" : "minecraft:air";
   // only chunks within 96 blocks are loaded
   if (Math.hypot(x - P.x, z - P.z) > 96) return "minecraft:void_air";
   return y < FLOOR ? "minecraft:stone" : "minecraft:air";
@@ -120,9 +123,11 @@ global.world = {
   blockAt, blockState: (p) => (/void_air/.test(blockAt(p.x, p.y, p.z)) ? null : { id: blockAt(p.x, p.y, p.z), properties: {} }),
   isSolid: (p) => !/air/.test(blockAt(p.x, p.y, p.z)),
 };
-let navT = null, navRange = 1;
+let navT = null, navRange = 1, hunt = null;
 global.nav = {
-  walkTo(t, o) { navT = { x: t.x, y: t.y, z: t.z }; navRange = (o && o.arrivalRange) || 1; return true; },
+  walkTo(t, o) {
+    if (hunt && !hunt.idled && Math.hypot(t.x - hunt.b.x - 0.5, t.z - hunt.b.z - 0.5) < 4) { hunt.idled = true; hunt.stuck = true; navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; return true; }
+    navT = { x: t.x, y: t.y, z: t.z }; navRange = (o && o.arrivalRange) || 1; return true; },
   retarget(t) { navT = { x: t.x, y: t.y, z: t.z }; return true; },
   finished: () => !navT, failed: () => false, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
   distances: (from, ts) => ts.map((t) => Math.hypot(t.x - from.x, t.z - from.z) * 1.3),
@@ -151,13 +156,34 @@ function tick(n) {
   for (let i = 0; i < n; i++) {
     now += 50;
     P.px = P.x; P.pz = P.z;
-    if (navT) {
+    if (navT && !(hunt && hunt.stuck)) {
       const d = Math.hypot(navT.x - P.x, navT.z - P.z);
       if (d <= navRange) navT = null;
       else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; }
     }
+    if (hunt && i % 10 === 0) {
+      const b = hunt.b;
+      const d = Math.round(Math.hypot(P.x - b.x, P.y - (b.y + 1), P.z - b.z) * 10) / 10;
+      emit("actionBar", `TREASURE: ${d}m`);
+      if (d < 1.6 && !hunt.found) { hunt.found = true; emit("chatReceive", "You found Scavenged Diamond Axe with your Metal Detector!"); }
+    }
     emit("tick");
   }
+}
+
+// keeps the run going in its hunt from a spot ~12 out, like the 10-20 04:21 log
+function huntReplay(runMod) {
+  const c = lobby.center;
+  hunt = { b: { x: c.x - 12, y: c.y - 21, z: c.z - 44 } };
+  navT = null;
+  P.x = hunt.b.x - 7 + 0.15; P.y = c.y - 21; P.z = hunt.b.z + 10 + 0.05;
+  logs.length = 0;
+  for (let i = 0; i < 20 * 60 && runMod.on && !hunt.found; i++) {
+    if (hunt.stuck && logs.some((l) => /nav idle/.test(l))) { hunt.stuck = false; navT = null; }
+    tick(1);
+  }
+  console.log(logs.filter((l) => /HUNT|WARN|stopped/.test(l)).map((l) => l.slice(0, 200)).join("\n"));
+  console.log(`-> hunt ${hunt.found ? "found the treasure" : "did NOT find the treasure"}, ${logs.filter((l) => /HUNT reposition/.test(l)).length} reposition(s)`);
 }
 
 function runLobby(label, sx, sz) {
@@ -175,6 +201,7 @@ function runLobby(label, sx, sz) {
     const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
     if (st && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/.test(st)) { lastStep = st; break; }
   }
+  if (process.env.HUNT && /step hunt/.test(lastStep)) { huntReplay(runMod); process.exit(0); }
   console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);
   console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped|STORAGE|FAKE/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
   console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "DID NOT reach the run's next step"}; saved store keys: ${Object.keys(store).filter((k) => /ffset/.test(k)).map((k) => `${k}=${store[k]}`).join(" ")}`);

@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-21: Divan wandered off after a missed chest (user)
+
+### Fixed
+- A treasure spot dropped mid-search (clicks with no reply, nav idle on the way, chest out of reach) stayed dropped,
+  so every later reading near the real chest matched nothing and the hunt repositioned at random until it gave up
+  ("6 readings matched none"). A reading that still points at a dropped spot now brings it back with fresh chest
+  counters, up to 2 more goes per search.
+
 ## 2026-10-21: travel freeze sent to limbo (user)
 
 ### Fixed

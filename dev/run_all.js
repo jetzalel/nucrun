@@ -59,6 +59,7 @@ const CASES = [
   ["locate: precursor offset learned", "locate_dry.js", [repo, "precursor"], {}, [/structureOffset=\{"x":9,"y":-4,"z":-12\}/]],
   ["locate: goblin king offset learned, used next lobby", "locate_dry.js", [repo, "goblin"], {}, [/reached step approach[\s\S]*reached step approach/]],
   ["locate: divan centre from the scanner", "locate_dry.js", [repo, "divan"], {}, [/reached step hunt/]],
+  ["divan: a dropped treasure spot the detector still points at is tried again, no wandering", "locate_dry.js", [repo, "divan"], { HUNT: "idle" }, [/nav idle/, /still points at dropped spot\(s\)/, /-> hunt found the treasure, 0 reposition\(s\)/]],
   ["divan: tools from storage, then straight to the keepers", "locate_dry.js", [repo, "divan"], { DIVAN_STORAGE: "tools" }, [/RUN step fetch/, /took Emerald Hammer from \/ec 6/, /reached step toKeeper/], [/RUN step hunt/]],
   ["divan: storages empty, hunts and skips them next run", "locate_dry.js", [repo, "divan"], { DIVAN_STORAGE: "empty" }, [/not in any storage/, /won't be checked again/, /reached step hunt[\s\S]*skipped: the tool storages were empty last time[\s\S]*reached step hunt/], [/FAKE \/ec 6[\s\S]*FAKE \/ec 6/]],
   ["storage: tools spread over storages, extra copies left behind", "storage_dry.js", [mod("mines_of_divan/storage.js"), "spread"], {}, [/parse: \["ec 5","bp 1"\] warns=2/, /took Golden Hammer from \/ec 5/, /took Emerald Hammer from \/bp 1/, /left in bp 1: Scavenged Lapis Sword$/m, /gui open at end: false/, /"missing":\[\],/]],

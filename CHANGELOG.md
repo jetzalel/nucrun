@@ -1,5 +1,26 @@
 # Changelog
 
+## 2026-10-21: Jungle walks a range around the temple, no teleports in it (user)
+
+### Fixed
+- Inside the temple the "walk only" trip kept teleporting: `nav.walkTo` plans with Polinex's Pathfinding Engine, which
+  blends in Instant Transmission. Each AOTE click threw the run ~11 blocks back east out of the temple, the tablist
+  said "out", the planner came back, its warp was refused, and the run walked in again: ~80 s of that in one run.
+- Refused warps are about where they land: warps out of the temple went through, every warp aiming inside was
+  refused. The planner routed all the way to the guardian, so its last warps always landed inside; the first refusal
+  then left the whole trip walking (89 blocks at 06:09, the very first warp refused).
+
+### Changed
+- The trip to the guardian has a no-warp range: the temple's box from the guardian origin (fitted to 10 lobbies' entry
+  lines and refusals) plus 6 blocks. Outside it, the normal blend; warps toward the guardian aim for a floor 3-14
+  blocks outside the range edge (or none if that saves under 15 blocks of walking), then it walks on.
+- Inside the range: a route planned with `allowEtherwarp: false` followed with `nav.followPath`, every item use the
+  trip sends dropped (`[JTS] TRAVEL dropped N item use(s)`), and a teleport item in hand swapped for an empty or
+  harmless slot (switched back if we leave the range).
+- The trip to the temple before the guardians are logged keeps the entry-line switch (no origin to measure from).
+- Shared travel (`noWarpZone`, every copy): with the hop-pricing change, inside the range the plain whole-way check
+  goes first and pricing waits for it as before; a blended miss outside doesn't stop that wait.
+
 ## 2026-10-21: Travel only prices hops when it needs them (user)
 
 ### Changed

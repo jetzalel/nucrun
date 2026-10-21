@@ -131,7 +131,8 @@ global.nav = {
   retarget(t) { navT = { x: t.x, y: t.y, z: t.z }; return true; },
   finished: () => !navT, failed: () => false, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
   distances: (from, ts) => ts.map((t) => Math.hypot(t.x - from.x, t.z - from.z) * 1.3),
-  findPathAsync: () => ({ status: () => "found", result: () => [1, 2, 3], error: () => null, cancel() {} }),
+  findPathAsync: (from, to) => ({ status: () => "found", result: () => [{ x: to.x, y: to.y, z: to.z, type: "WALK" }], error: () => null, cancel() {} }),
+  followPath(nodes) { const n = nodes[nodes.length - 1]; navT = { x: n.x, y: n.y, z: n.z }; navRange = 1; return true; },
 };
 let warp = null;
 global.etherwarp = {

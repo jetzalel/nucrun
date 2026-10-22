@@ -136,6 +136,8 @@ function run(scenario) {
           if (unproven && scenario === "claimtab") tabAt = now + 3000;
           if (key === "placer") {
             tab = [];
+            // staletab: the widget keeps all five "Placed" for 60s after our placement (20:09:33)
+            if (scenario === "staletab") { tab = WIDGET.map((l) => l.replace("✖ Not Found", "✔ Placed")); tabAt = now + 60000; }
             // the run ends on the loot spot, 25 south of where /warp nucleus lands
             pos = { x: 513.5, y: 106, z: 551.5 };
           }
@@ -203,7 +205,7 @@ function run(scenario) {
   if (scenario === "tabnotplaced") tab = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Placed", " Topaz: ✖ Not Found", " Mining Speed Boost: Available", " Jade Gemstone Collector: 12/300"];
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
-  if (scenario === "claimnone" || scenario === "claimtab") tab = WIDGET.slice();
+  if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
   if (["baldormant", "balgrow", "balshrink", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
@@ -214,7 +216,7 @@ function run(scenario) {
     if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
     if (scenario !== "sellnone" && sellWanted && now - sellAt >= 1000) { sellWanted = false; selling = true; out.push("FAKE auto sell started"); }
     if (selling && now - sellAt >= 5000) { selling = false; out.push("FAKE auto sell ended"); }
-    if (tabAt && now >= tabAt) { tab = WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
+    if (tabAt && now >= tabAt) { tab = scenario === "staletab" ? WIDGET.slice() : WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
     if (scenario === "deathloop") {
       const st = gov.status();
       if (st && st.task === "goblin" && !deathAt && deaths < 3 && modules.goblin.enabled()) {
@@ -235,7 +237,8 @@ function run(scenario) {
     }
     gov.tick();
     // the governor always loops; one placed run is the whole scenario
-    if (looped && scenario !== "loopstats" && !sellScenario) break;
+    if (looped && scenario !== "loopstats" && scenario !== "staletab" && !sellScenario) break;
+    if (scenario === "staletab" && looped && /TAB crystal widget reset/.test(out.join("\n"))) break;
     // sell scenarios: up to the next run's first task
     if (sellScenario && restarted && loops >= (scenario === "sellevery2" || scenario === "storeevery2" ? 2 : 1)) break;
     // two full runs back to back, then the panel's numbers

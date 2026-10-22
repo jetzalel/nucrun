@@ -95,12 +95,21 @@ module.exports = function createGovernor(env) {
   }
 
   let tabCache = null, tabAt = 0;
+  // after our own 5/5 placement the widget kept "Placed" on all five for 15s+ (20:09:33, reset by 20:11:14) and the
+  // loop ended with nothing left to run: "placed" means missing until the widget shows it reset
   function tabCached() {
     if (Date.now() - tabAt > 1000) {
       tabCache = tabCrystals();
       tabAt = Date.now();
+      if (g && g.stalePlaced && tabCache && !Object.values(tabCache).includes("placed")) {
+        g.stalePlaced = false;
+        log("TAB", `crystal widget reset ${((Date.now() - g.placedAt) / 1000).toFixed(1)}s after placing`);
+      }
     }
-    return tabCache;
+    if (!tabCache || !g || !g.stalePlaced) return tabCache;
+    const out = {};
+    for (const [k, v] of Object.entries(tabCache)) out[k] = v === "placed" ? "missing" : v;
+    return out;
   }
 
   function loadModel() {
@@ -541,6 +550,8 @@ module.exports = function createGovernor(env) {
     g.runTasks = undefined;
     g.taskS = {};
     g.loopAt = Date.now();
+    g.stalePlaced = true;
+    g.placedAt = g.loopAt;
     g.fromLoot = true;
     g.task = null;
     const every = env.betweenEvery ? Math.round(env.betweenEvery()) : 0;

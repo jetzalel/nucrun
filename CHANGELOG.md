@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-10-21: the loop no longer ends on a tab list that still says Placed (user)
+
+### Fixed
+- 20:09:33 the 5/5 placement worked, but the crystal widget kept all five at "Placed" past the 15s loop wait (the
+  store + sell took 14s), so at 20:09:48 the run ended "the tab list still shows every crystal placed, nothing left
+  to run". By 20:11:14 it read "Not Found" again; at 20:05 it had reset at once.
+- After our own placement the governor now reads "Placed" as missing until the widget shows it reset (logged as
+  `TAB crystal widget reset Ns after placing`), so the next run starts straight away and no task is confirmed
+  done off a stale "Placed".
+- Dry test `staletab`.
+
+### Not yet tested in game
+- Modules that read the tab list themselves (Bal's Topaz check, precursor, goblin) still see a stale "Placed".
+
 ## 2026-10-21: Divan side step actually walks off the chest (user)
 
 ### Fixed

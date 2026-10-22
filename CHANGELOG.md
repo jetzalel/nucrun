@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-10-22: item grabs stop waiting on nothing (user)
+
+### Changed
+- 16:02 Jungle Key grab sat 3s after `/gfs` with no reply before buying. Hypixel answers `/gfs` within ~0.25s
+  ("Moved N ..." or "You have no ... in your Sacks!"), so a silent one now gives up after 1.2s.
+- After `/gfs` or a buy the item is moved after 100-200ms (was 300-600), the swap fires 150-300ms after `/av`
+  opens (was 400-700) and the menu closes 100-200ms after it (was 150-350). An item already carried keeps the
+  300-600ms pause before the first `/av`, since that one follows `/warp nucleus` straight away.
+- Polinex's own Bazaar Buyer still takes ~4.5s per buy; it has no delay setting scripts can reach.
+
+### Not yet tested in game
+- The shorter waits.
+
 ## 2026-10-21: item grabs send /av again, goblin run won't click the king without the egg in hand (user)
 
 ### Fixed

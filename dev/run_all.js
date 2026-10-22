@@ -110,7 +110,7 @@ const CASES = [
   ["grab: sacks have it, no bazaar buy", "grab_dry.js", [mod("goblin_holdout/grab.js"), "sacks"], {}, [/ready \(sacks\)/, /CLICK menu 54 \(inv 9\) SWAP 7/, /eggs at: 7:2$/m, /gui open at end: false/], [/BUY/]],
   ["grab: empty sacks insta-buy, then the swap in /av", "grab_dry.js", [mod("goblin_holdout/grab.js"), "buy"], {}, [/commands: gfs goblin_egg 2 \| av$/m, /BUY Goblin Egg x2 max 3000/, /ready \(bazaar\)/, /eggs at: 7:2$/m]],
   ["grab: \"You have no ... in your Sacks!\" buys at once instead of waiting out the /gfs", "grab_dry.js", [mod("goblin_holdout/grab.js"), "buy"], {}, [/BUY Goblin Egg x2 max 3000 \([2-4]\d\dms after the gfs\)/, /ready \(bazaar\)/]],
-  ["grab: no sacks reply still buys after the /gfs wait", "grab_dry.js", [mod("goblin_holdout/grab.js"), "silentsacks"], {}, [/BUY Goblin Egg x2 max 3000 \(3\d\d\dms after the gfs\)/, /ready \(bazaar\)/]],
+  ["grab: no sacks reply still buys after the /gfs wait", "grab_dry.js", [mod("goblin_holdout/grab.js"), "silentsacks"], {}, [/BUY Goblin Egg x2 max 3000 \(1[23]\d\dms after the gfs\)/, /ready \(bazaar\)/]],
   ["grab: a carried egg isn't fetched again", "grab_dry.js", [mod("goblin_holdout/grab.js"), "carried"], {}, [/commands: av$/m, /ready \(carried\)/], [/BUY/, /gfs/]],
   ["grab: a coloured goblin egg doesn't count", "grab_dry.js", [mod("goblin_holdout/grab.js"), "coloured"], {}, [/BUY Goblin Egg x2/, /ready \(bazaar\)/], [/ready \(carried\)/]],
   ["grab: the etherwarp slot is never swapped out", "grab_dry.js", [mod("goblin_holdout/grab.js"), "ether"], {}, [/holds your etherwarp item/, /slot 0: ASPECT_OF_THE_VOID/], [/CLICK/]],

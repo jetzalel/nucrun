@@ -3,7 +3,8 @@ module.exports = function (script, require, module, exports) {
 // goblin grabber, run by this module only.
 // before the run leaves the nucleus: /gfs the item, insta-buy it from the bazaar only if the sacks gave none, then
 // swap it into the chosen hotbar slot from inside a menu opened by command (/av), the way a player would
-const GFS_WAIT_MS = 3000;
+// hypixel answers /gfs within ~0.25s; this only runs out when it stays silent (16:02 jungle key)
+const GFS_WAIT_MS = 1200;
 const BUY_TIMEOUT_MS = 30000;
 const BUY_ARRIVE_MS = 4000;
 // a /av sent right after /warp nucleus got no menu and no reply (21:02:18): sent again while nothing opens
@@ -97,7 +98,7 @@ function createItemGrab(opts) {
       case "sacks":
         if (countOf(item) > 0) {
           g.source = "sacks";
-          return goTo("place", 300, 600);
+          return goTo("place", 100, 200);
         }
         if (sacksEmptyAt < g.stageAt && now - g.stageAt < GFS_WAIT_MS) return;
         startBuy();
@@ -115,7 +116,7 @@ function createItemGrab(opts) {
         return goTo("arrive");
       }
       case "arrive":
-        if (countOf(item) > 0) return goTo("place", 300, 600);
+        if (countOf(item) > 0) return goTo("place", 100, 200);
         if (now - g.stageAt < BUY_ARRIVE_MS) return;
         return end(false, `the bazaar said bought but no ${item.id} arrived`);
       case "place": {
@@ -128,7 +129,7 @@ function createItemGrab(opts) {
         return goTo("menu");
       }
       case "menu":
-        if (inventory.isOpen()) return goTo("swap", 400, 700);
+        if (inventory.isOpen()) return goTo("swap", 150, 300);
         if (now - g.stageAt < OPEN_WAIT_MS) return;
         if (g.opens < OPEN_SENDS) {
           opts.log("GRAB", `${item.label}: no menu ${OPEN_WAIT_MS / 1000}s after /${menu} #${g.opens}, sending it again`);
@@ -146,7 +147,7 @@ function createItemGrab(opts) {
         return goTo("moved");
       }
       case "moved":
-        if (isItem(player.itemInfo(opts.slot), item)) return goTo("close", 150, 350);
+        if (isItem(player.itemInfo(opts.slot), item)) return goTo("close", 100, 200);
         if (now - g.stageAt < MOVE_CONFIRM_MS) return;
         return end(true, `swap into hotbar slot ${opts.slot + 1} didn't take`);
       case "close":

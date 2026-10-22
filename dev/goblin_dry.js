@@ -13,7 +13,8 @@ global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () =>
 const inv = Array(36).fill(null);
 inv[1] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
 if (process.env.GOBLIN_NOEGG) global.skyblock.tablistFooter = () => "§a§lActive Effects\n§6King's Scent I §f18m 2s";
-else inv[5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
+// GOBLIN_EGGINV: the egg is only in the main inventory, not the hotbar
+else inv[process.env.GOBLIN_EGGINV ? 20 : 5] = { name: "Goblin Egg", id: "GOBLIN_EGG" };
 let held = 0;
 // GOBLIN_ROUTE: unset = nav.followPath throws (as it used to), the den is reached by shared travel;
 // "follow" = followPath works; "nuc" = followPath works and the planned route from the king makes a long detour, so

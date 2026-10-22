@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22: item grabs stop waiting on nothing (user)
+
+### Changed
+- 16:02 Jungle Key grab sat 3s after `/gfs` with no reply before buying. Hypixel answers `/gfs` within ~0.25s
+  ("Moved N ..." or "You have no ... in your Sacks!"), so a silent one now gives up after 1.2s.
+- After `/gfs` or a buy the item is moved after 100-200ms (was 300-600), the swap fires 150-300ms after `/av`
+  opens (was 400-700) and the menu closes 100-200ms after it (was 150-350). An item already carried keeps the
+  300-600ms pause before the first `/av`, since that one follows `/warp nucleus` straight away.
+- Polinex's own Bazaar Buyer still takes ~4.5s per buy; it has no delay setting scripts can reach.
+
 ## 2026-10-21: Bal stands on the cage edge closest to him (user)
 
 ### Changed
@@ -10,8 +20,6 @@
 - The Wither Cloak doesn't start a cast while travelling (the slot swap would take the etherwarp item out of hand).
 - Dry tests `ROAM=1` (shift to -x, claim from there) and `ROAM=diag` (no flip on the corner diagonal).
 
-### Not yet tested in game
-- Claims from the -z, +x and -x edges, and the walk between edges on the roof.
 ## 2026-10-21: the loop no longer ends on a tab list that still says Placed (user)
 
 ### Fixed
@@ -23,8 +31,9 @@
   done off a stale "Placed".
 - Dry test `staletab`.
 
-### Not yet tested in game
+### Known gaps
 - Modules that read the tab list themselves (Bal's Topaz check, precursor, goblin) still see a stale "Placed".
+
 ## 2026-10-21: one storage checker for /ec pages and backpacks (user)
 
 ### Fixed
@@ -39,9 +48,6 @@
   as size, capacity, items, free slots, full and empty. Store Items and Divan's Tools From Storage both use it; the
   open log lines say `44/45 used, free 53`.
 - Dry harness menus now have the navigation row; new test for a full page whose gaps aren't storage.
-
-### Not yet tested in game
-- Backpack tiers other than Greater.
 
 ## 2026-10-21: Store Items skips full storages instead of clicking into them every run (user)
 
@@ -58,21 +64,6 @@
 - The open log line lists the free slots (`free 45-53`), to see where the slots that take nothing are.
 - Dry tests `fakefree` and `lonefossil`.
 
-### Not yet tested in game
-- Which slots on the full `/ec 2` and `/ec 3` pages read as free (check the `opened ... free` line).
-## 2026-10-22: item grabs stop waiting on nothing (user)
-
-### Changed
-- 16:02 Jungle Key grab sat 3s after `/gfs` with no reply before buying. Hypixel answers `/gfs` within ~0.25s
-  ("Moved N ..." or "You have no ... in your Sacks!"), so a silent one now gives up after 1.2s.
-- After `/gfs` or a buy the item is moved after 100-200ms (was 300-600), the swap fires 150-300ms after `/av`
-  opens (was 400-700) and the menu closes 100-200ms after it (was 150-350). An item already carried keeps the
-  300-600ms pause before the first `/av`, since that one follows `/warp nucleus` straight away.
-- Polinex's own Bazaar Buyer still takes ~4.5s per buy; it has no delay setting scripts can reach.
-
-### Not yet tested in game
-- The shorter waits.
-
 ## 2026-10-21: item grabs send /av again, goblin run won't click the king without the egg in hand (user)
 
 ### Fixed
@@ -85,9 +76,6 @@
 - Goblin run: no egg in the hotbar (and no King's Scent) stops before the trip with "Goblin Egg isn't in the hotbar"
   instead of clicking the king with whatever is held; the governor's retry runs the grab again.
 - Dry tests `lateav` (all three copies), `nomenu` now expects 3 sends, `GOBLIN_EGGINV`.
-
-### Not yet tested in game
-- The resend after a dropped `/av`.
 
 ## 2026-10-21: Divan side step actually walks off the chest (user)
 

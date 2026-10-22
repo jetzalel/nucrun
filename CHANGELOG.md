@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-21: Bal stands on the cage edge closest to him (user)
+
+### Changed
+- The stand spot was always the +z edge row of the cage roof. Bal roams mid-fight (one 18:55 lobby: most fight
+  ticks he was 13-20 blocks off the -x side), so arrows crossed the roof and the Topaz crystal on it ate some.
+  The run now picks the roof edge closest to him (same random -5..5 along it), and moves to the edge he's gone off to
+  once he's 3+ blocks further past it than ours for 1.5 s, then resumes the fight. The claim block follows the edge.
+- The Wither Cloak doesn't start a cast while travelling (the slot swap would take the etherwarp item out of hand).
+- Dry tests `ROAM=1` (shift to -x, claim from there) and `ROAM=diag` (no flip on the corner diagonal).
+
+### Not yet tested in game
+- Claims from the -z, +x and -x edges, and the walk between edges on the roof.
 ## 2026-10-21: the loop no longer ends on a tab list that still says Placed (user)
 
 ### Fixed

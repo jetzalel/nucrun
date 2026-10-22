@@ -8,6 +8,8 @@
 // idle on the first walk to the treasure, so the spot gets dropped and later readings point back at it
 // HUNT=overchest (divan): the treasure is a chest flush with the floor and the run starts standing on it (10-21 14:06);
 // only a click from off its column opens it
+// HUNT=walled (divan): the chest sits on the floor behind a gold block at feet height, the run pressed against the
+// block (10-21 19:21); the line to the chest's middle hits the gold, only its top shows over it
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -59,6 +61,7 @@ const blockAt = (x, y, z) => {
   x = Math.floor(x); y = Math.floor(y); z = Math.floor(z);
   const oc = overChest();
   if (oc && x === oc.x && z === oc.z && (y === oc.y || y === oc.y + 1)) return y === oc.y ? "minecraft:chest" : "minecraft:air";
+  if (oc && walled() && x === oc.x && y === oc.y && z === oc.z + 1) return "minecraft:gold_block";
   if (lobby && lobby.center) {
     // divan treasure blocks so the centre verifies
     const src = fs.readFileSync(path.join(dir, "solver.js"), "utf8");
@@ -74,7 +77,8 @@ const blockAt = (x, y, z) => {
 };
 
 const P = { x: 0, y: FLOOR, z: 0, px: 0, pz: 0 };
-const overChest = () => (process.env.HUNT === "overchest" && hunt ? { x: hunt.b.x, y: hunt.b.y - 1, z: hunt.b.z } : null);
+const walled = () => process.env.HUNT === "walled";
+const overChest = () => (hunt && (process.env.HUNT === "overchest" || walled()) ? { x: hunt.b.x, y: hunt.b.y - (walled() ? 0 : 1), z: hunt.b.z } : null);
 const chestClick = () => {
   const c = overChest();
   if (!c || hunt.found) return;
@@ -128,7 +132,7 @@ global.player = {
   x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
   yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
   heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); }, isKeyDown: () => false,
-  rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => overChest(),
+  rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => { const c = overChest(); if (c && walled() && (!aimedAt || aimedAt.y < c.y + 0.6)) return { x: c.x, y: c.y, z: c.z + 1 }; return c; },
   sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; if (c === "loadout") loadoutMenu = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
@@ -161,7 +165,8 @@ global.etherwarp = {
   stop() { warp = null; }, failed: () => false, pathfindFailed: () => false, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
-global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };
+let aimedAt = null;
+global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x, y, z }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };
 
 function load(file, cache = {}) {
   const key = file;
@@ -183,6 +188,8 @@ function tick(n) {
       if (d <= navRange) navT = null;
       else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; }
     }
+    // no stepping up in the fake: the gold block in front holds you 0.3 off its face
+    if (walled() && hunt && Math.abs(P.x - hunt.b.x - 0.5) < 0.8) P.z = Math.max(P.z, hunt.b.z + 2.3);
     if (hunt && i % 10 === 0) {
       const b = hunt.b;
       const d = Math.round(Math.hypot(P.x - b.x, P.y - (b.y + 1), P.z - b.z) * 10) / 10;
@@ -201,7 +208,7 @@ function huntReplay(runMod) {
   navT = null;
   P.x = hunt.b.x - 7 + 0.15; P.y = c.y - 21; P.z = hunt.b.z + 10 + 0.05;
   if (process.env.HUNT === "noise") { P.x = c.x + 0.5; P.z = c.z + 0.5; }
-  if (overChest()) { P.x = hunt.b.x + 0.5; P.z = hunt.b.z + 0.55; }
+  if (overChest()) { P.x = hunt.b.x + 0.5; P.z = hunt.b.z + (walled() ? 2.3 : 0.55); }
   logs.length = 0;
   for (let i = 0; i < 20 * 60 && runMod.on && !hunt.found; i++) {
     if (hunt.stuck && logs.some((l) => /nav idle/.test(l))) { hunt.stuck = false; navT = null; }

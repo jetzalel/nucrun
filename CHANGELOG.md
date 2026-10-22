@@ -1,5 +1,23 @@
 # Changelog
 
+## 2026-10-21: one storage checker for /ec pages and backpacks (user)
+
+### Fixed
+- Every `/ec` page and backpack has a navigation row on top: slots 0-8 are buttons with gaps, storage starts at 9.
+  Store Items counted those gaps as free storage (every full `/ec` page read "free 2-4", 21:06-21:11), so each full page
+  cost a failed shift-click and ~2s before it was called full. Now a full page is read as full the moment it opens.
+- Sizes come from the title for every tier (Ender Chest 54, Small 18, Medium 27, Large 36, Greater 45, Jumbo 54),
+  never from which slots hold items: a Greater Backpack logged as size 9 when empty and 45 when not (20:28).
+
+### Added
+- `storage_check.js` (identical in `governor/` and `mines_of_divan/`, the build refuses to run if they differ): reads the open storage
+  as size, capacity, items, free slots, full and empty. Store Items and Divan's Tools From Storage both use it; the
+  open log lines say `44/45 used, free 53`.
+- Dry harness menus now have the navigation row; new test for a full page whose gaps aren't storage.
+
+### Not yet tested in game
+- Backpack tiers other than Greater.
+
 ## 2026-10-21: Store Items skips full storages instead of clicking into them every run (user)
 
 ### Fixed

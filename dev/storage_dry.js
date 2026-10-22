@@ -15,10 +15,11 @@ const DIAMOND = tool("Diamond Axe", "DWARVEN_DIAMOND_AXE");
 const EMERALD = tool("Emerald Hammer", "DWARVEN_EMERALD_HAMMER");
 const JUNK = { name: "Cobblestone", id: "COBBLESTONE", count: 64, lore: [] };
 
-// title, size, contents by slot; `listsEmpty` = openItems reports the empty slots too (else the title gives the size)
+// title, size, contents by slot (storage starts at 9, under hypixel's navigation row); `listsEmpty` = openItems
+// reports the empty slots too
 const STORAGES = {
-  "ec 5": { title: "Ender Chest (5/9)", size: 54, listsEmpty: true, items: { 3: { ...JUNK }, 10: { ...LAPIS }, 20: { ...GOLD } } },
-  "ec 6": { title: "Ender Chest (6/9)", size: 54, listsEmpty: false, items: { 0: { ...JUNK } } },
+  "ec 5": { title: "Ender Chest (5/9)", size: 54, listsEmpty: true, items: { 13: { ...JUNK }, 10: { ...LAPIS }, 20: { ...GOLD } } },
+  "ec 6": { title: "Ender Chest (6/9)", size: 54, listsEmpty: false, items: { 9: { ...JUNK } } },
   "bp 1": { title: "Greater Backpack (Slot #1)", size: 45, listsEmpty: false, items: { 9: { ...DIAMOND }, 12: { ...LAPIS }, 30: { ...EMERALD } } },
   "bp 2": { title: "Greater Backpack (Slot #2)", size: 45, listsEmpty: false, items: {} },
 };
@@ -46,6 +47,8 @@ global.inventory = {
     const st = STORAGES[open];
     const out = [];
     for (let s = 0; s < st.size; s++) {
+      // the navigation row: buttons with gaps at 2-4 (as on a real /ec page)
+      if (s < 9) { if (s < 2 || s > 4) out.push({ slot: s, name: "Next Page", id: "minecraft:arrow", count: 1, lore: [] }); else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] }); continue; }
       const it = st.items[s];
       if (it) out.push({ slot: s, ...it });
       else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] });
@@ -68,7 +71,9 @@ global.inventory = {
 
 const { createStorageGrab, parseStorages } = (() => {
   const mod = { exports: {} };
-  new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, () => ({}));
+  const check = { exports: {} };
+  new Function("module", "exports", fs.readFileSync(path.join(path.dirname(file), "storage_check.js"), "utf8"))(check, check.exports);
+  new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, () => check.exports);
   return mod.exports;
 })();
 

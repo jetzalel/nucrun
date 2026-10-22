@@ -104,7 +104,7 @@ global.BooleanSetting = (n, d, v) => ({ n, value: (fetchOn && n === "Tools From 
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: loadoutOn && n === "Divan Loadout" ? 4 : v, dependsOn() { return this; } });
 global.StringSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tool Storages" ? "ec 6" : v, dependsOn() { return this; } });
 const ec6 = {};
-if (process.env.DIVAN_STORAGE === "tools") ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"].forEach((t, i) => { ec6[i * 2] = { name: `Scavenged ${t}`, id: "", count: 1, lore: [] }; });
+if (process.env.DIVAN_STORAGE === "tools") ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"].forEach((t, i) => { ec6[9 + i * 2] = { name: `Scavenged ${t}`, id: "", count: 1, lore: [] }; });
 let ecOpen = false, loadoutMenu = false;
 global.math = { randomInt: (a) => a };
 global.inventory = {

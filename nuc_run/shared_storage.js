@@ -2,6 +2,7 @@
 module.exports = function (script, require, module, exports) {
 // takes items out of /ec pages and /bp slots: the divan tool stash in reverse. storages are opened in order and
 // every wanted item one holds is shift-clicked out before moving on; what no storage had is reported back
+const { readStorage, menuSize } = require("./storage_check");
 const STORAGE_ENTRY = /^\/?(ec|bp)\s*#?(\d{1,2})$/;
 const OPEN_TIMEOUT_MS = 6000;
 const MAX_OPEN_TRIES = 2;
@@ -9,9 +10,6 @@ const MOVE_CONFIRM_MS = 700;
 // tools never stack, so one that won't shift-click out twice means the inventory has no free slot
 const MAX_CLICKS_PER_SLOT = 2;
 const GRAB_TIMEOUT_MS = 60000;
-// backpack menus spend their top row on navigation, so the size follows the backpack tier
-const BACKPACK_SIZES = { small: 18, medium: 27, large: 36, greater: 45, jumbo: 54 };
-const ENDER_CHEST_SIZE = 54;
 
 const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").trim().toLowerCase();
 const matches = (match, item) => !!item && item.count > 0 && (match.name.test(norm(item.name)) || match.id.test(item.id || ""));
@@ -67,22 +65,12 @@ function createStorageGrab(opts) {
     return current().startsWith("bp") ? title.includes("backpack") : title.includes("ender chest");
   }
 
-  function containerSize() {
-    // trust the menu itself when it lists every slot, otherwise fall back to what the title says
-    const slots = inventory.openItems().map((item) => item.slot);
-    const top = slots.length > 0 ? Math.max(...slots) + 1 : 0;
-    if (top > 0 && top % 9 === 0 && slots.length === top) return top;
-    const title = norm(inventory.name());
-    if (title.includes("ender chest")) return ENDER_CHEST_SIZE;
-    for (const tier of Object.keys(BACKPACK_SIZES)) if (title.startsWith(tier + " backpack")) return BACKPACK_SIZES[tier];
-    return -1;
-  }
+  const stored = () => (readStorage() || { items: [] }).items;
 
   // checked as a storage is left, so one just cleared out counts too
   function noteEmpty() {
     if (!g.read || !isTargetOpen()) return;
-    const menu = inventory.openItems().filter((item) => item.slot < g.size);
-    if (!menu.some((m) => opts.items.some((it) => matches(it.match, m)))) g.emptied.push(current());
+    if (!stored().some((m) => opts.items.some((it) => matches(it.match, m)))) g.emptied.push(current());
   }
 
   function next(why) {
@@ -146,20 +134,20 @@ function createStorageGrab(opts) {
         return;
       case "inspect":
         if (!isTargetOpen()) return goTo("open", 300, 500);
-        g.size = containerSize();
+        g.size = menuSize(inventory.name());
         if (g.size < 0) {
           g.unread++;
           return next(`couldn't tell the size of "${inventory.name()}"`);
         }
         g.read = true;
-        opts.log("STORAGE", `opened "${inventory.name()}" (size ${g.size}), looking for ${wanted().map((it) => it.label).join(", ")}`);
+        opts.log("STORAGE", `opened "${inventory.name()}" (size ${g.size}, ${readStorage().describe()}), looking for ${wanted().map((it) => it.label).join(", ")}`);
         goTo("take", 0, 0);
         return;
       case "take": {
         if (!isTargetOpen()) return goTo("open", 300, 500);
         const want = flush();
         if (want.length === 0) return end(null);
-        const menu = inventory.openItems().filter((item) => item.slot < g.size);
+        const menu = stored();
         let pick = null;
         for (const it of want) {
           const item = menu.find((m) => matches(it.match, m));

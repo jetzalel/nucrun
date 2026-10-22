@@ -1,5 +1,21 @@
 # Changelog
 
+## 2026-10-21: item grabs send /av again, goblin run won't click the king without the egg in hand (user)
+
+### Fixed
+- 21:02:18 the Goblin Egg swap failed: `/av` went out ~0.1s after `/warp nucleus`, no menu opened and nothing came
+  back in chat, and the grabber only ever sent it once (4s wait). The run then went to the king with the egg still in
+  the inventory and right clicked him 17 times holding the Warped AOTE ("That is certainly not the meal I am
+  looking for!") until the pause at 21:02:56.
+- Goblin, Jungle and Precursor grabbers (identical copies): wait a beat before the first `/av` when the item is already
+  carried, and send `/av` again after 2s with no menu, up to 3 sends.
+- Goblin run: no egg in the hotbar (and no King's Scent) stops before the trip with "Goblin Egg isn't in the hotbar"
+  instead of clicking the king with whatever is held; the governor's retry runs the grab again.
+- Dry tests `lateav` (all three copies), `nomenu` now expects 3 sends, `GOBLIN_EGGINV`.
+
+### Not yet tested in game
+- The resend after a dropped `/av`.
+
 ## 2026-10-21: Divan side step actually walks off the chest (user)
 
 ### Fixed

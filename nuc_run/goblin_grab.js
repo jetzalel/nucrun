@@ -6,7 +6,9 @@ module.exports = function (script, require, module, exports) {
 const GFS_WAIT_MS = 3000;
 const BUY_TIMEOUT_MS = 30000;
 const BUY_ARRIVE_MS = 4000;
-const OPEN_TIMEOUT_MS = 4000;
+// a /av sent right after /warp nucleus got no menu and no reply (21:02:18): sent again while nothing opens
+const OPEN_WAIT_MS = 2000;
+const OPEN_SENDS = 3;
 const MOVE_CONFIRM_MS = 2000;
 // refuse a buy over this multiple of the bazaar price, in case the book is thin or manipulated
 const MAX_COST_FACTOR = 1.5;
@@ -87,7 +89,7 @@ function createItemGrab(opts) {
         if (pendingBuy) return goTo("buying");
         if (countOf(item) > 0) {
           g.source = "carried";
-          return goTo("place");
+          return goTo("place", 300, 600);
         }
         opts.log("GRAB", `${item.label}: /gfs ${item.id.toLowerCase()} ${opts.amount}`);
         player.sendCommand(`gfs ${item.id.toLowerCase()} ${opts.amount}`);
@@ -122,12 +124,17 @@ function createItemGrab(opts) {
         if (findSlot(item, opts.slot) < 0) return end(false, `no ${item.label} to move`);
         if (inventory.isOpen()) inventory.close();
         player.sendCommand(menu);
+        g.opens++;
         return goTo("menu");
       }
       case "menu":
         if (inventory.isOpen()) return goTo("swap", 400, 700);
-        if (now - g.stageAt < OPEN_TIMEOUT_MS) return;
-        return end(true, `/${menu} didn't open a menu, ${item.label} not moved to slot ${opts.slot + 1}`);
+        if (now - g.stageAt < OPEN_WAIT_MS) return;
+        if (g.opens < OPEN_SENDS) {
+          opts.log("GRAB", `${item.label}: no menu ${OPEN_WAIT_MS / 1000}s after /${menu} #${g.opens}, sending it again`);
+          return goTo("place", 300, 500);
+        }
+        return end(true, `/${menu} didn't open a menu (${g.opens} tries), ${item.label} not moved to slot ${opts.slot + 1}`);
       case "swap": {
         if (!inventory.isOpen()) return goTo("place");
         const from = findSlot(item, opts.slot);
@@ -149,7 +156,7 @@ function createItemGrab(opts) {
 
   return {
     begin() {
-      g = { stage: null, stageAt: 0, nextAt: 0, source: null, result: null };
+      g = { stage: null, stageAt: 0, nextAt: 0, opens: 0, source: null, result: null };
       goTo("check");
     },
 

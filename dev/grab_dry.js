@@ -1,5 +1,5 @@
 // dry run of a module's grab.js (sacks, then bazaar, then the hotbar swap inside a menu) with a fake inventory.
-// usage: node grab_dry.js <grab.js> <sacks|buy|carried|coloured|ether|nomenu|resume>
+// usage: node grab_dry.js <grab.js> <sacks|buy|carried|coloured|ether|nomenu|lateav|resume>
 const fs = require("fs");
 const path = require("path");
 const file = path.resolve(process.argv[2]);
@@ -17,7 +17,7 @@ const inv = new Array(36).fill(null);
 inv[0] = AOTV;
 inv[3] = { name: "Pickaxe", id: "PICK", count: 1, lore: [] };
 let sackEggs = which === "sacks" ? 5 : 0;
-if (which === "carried") inv[20] = { ...EGG };
+if (which === "carried" || which === "lateav") inv[20] = { ...EGG };
 if (which === "coloured") inv[15] = { ...YELLOW };
 const menuOpens = which !== "nomenu";
 
@@ -40,7 +40,8 @@ global.player = {
     if (m) gfsAt = now;
     if (m && sackEggs > 0) arrive = { at: now + 500, count: Math.min(sackEggs, +m[1]) };
     else if (m && which !== "silentsacks") sacksReply = now + 250;
-    if (c === "av" && menuOpens) opening = now + 300;
+    // lateav: the first /av is dropped (sent on the heels of /warp nucleus, 21:02:18)
+    if (c === "av" && menuOpens && !(which === "lateav" && commands.filter((x) => x === "av").length === 1)) opening = now + 300;
   },
 };
 global.helper = {

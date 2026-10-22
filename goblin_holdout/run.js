@@ -882,7 +882,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const scent = scentActive();
       if (egg.anywhere === 0 && !scent) return finishEarly("no Goblin Egg in your inventory");
       if (scent) tracer.log("SETUP", "King's Scent is still on (tab list), the king only needs a click");
-      else if (egg.hotbar < 0) tracer.log("WARN", "egg isn't in the hotbar, clicking the king without holding it");
+      // he never takes one that isn't held: 21:02 clicked him 17 times holding the warped AOTE, a teleport item
+      else if (egg.hotbar < 0) return finishEarly("Goblin Egg isn't in the hotbar, the king only takes one held in hand");
       const travelTarget = pickTravelTarget(origin);
       tracer.log("SETUP", `travel to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
         + `${travelTarget.unloaded ? " (his area isn't loaded yet)" : travelTarget.fallback ? " (no free block beside him, using his own)" : ""}`);

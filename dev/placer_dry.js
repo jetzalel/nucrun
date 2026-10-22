@@ -74,10 +74,11 @@ let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
   distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), findPathAsync: () => ({ status: () => "found", result: () => [1], error: () => null, cancel() {} }) };
 // a warp lands 4 ticks after it's asked for, on top of the asked block
-let warpReq = null;
+// QUICKFAIL=n: the first n plans give up on their first tick ("route keeps stalling"); LOOTFAIL=1 only the loot spot's
+let warpReq = null, quickFails = +(process.env.QUICKFAIL || 0), warpFail = false;
 const warps = [];
-global.etherwarp = { stop() { warpReq = null; }, failed: () => false, pathfindFailed: () => false,
-  pathfindTo(x, y, z) { if (!warpReq || warpReq.k !== `${x},${y},${z}`) warpReq = { k: `${x},${y},${z}`, at: now + 200 }; if (now < warpReq.at) return false;
+global.etherwarp = { stop() { warpReq = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail,
+  pathfindTo(x, y, z) { if (warpFail) return false; if (quickFails > 0 && (!process.env.LOOTFAIL || z === 551)) { quickFails--; warpFail = true; return false; } if (!warpReq || warpReq.k !== `${x},${y},${z}`) warpReq = { k: `${x},${y},${z}`, at: now + 200 }; if (now < warpReq.at) return false;
     if (Math.floor(P.x) !== x || Math.floor(P.z) !== z) { P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; warps.push(`${x},${y},${z}`); } return true; }, findPathAsync: () => ({ status: () => "no_path", result: () => null, error: () => null, cancel() {} }) };
 let mainH = null, mods = [];
 global.module = undefined;

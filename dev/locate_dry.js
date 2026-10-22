@@ -71,6 +71,8 @@ const blockAt = (x, y, z) => {
     for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b < y && y < c.y + b + 3 && c.z + d === z) return "minecraft:air";
   }
   if (process.env.HUNT && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 60) return y < lobby.center.y - 21 ? "minecraft:stone" : "minecraft:air";
+  // the keepers' floor, so their legs can be warped
+  if (process.env.KEEPLEG && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 40) return y < lobby.center.y ? "minecraft:smooth_stone" : "minecraft:air";
   // only chunks within 96 blocks are loaded
   if (Math.hypot(x - P.x, z - P.z) > 96) return "minecraft:void_air";
   return y < FLOOR ? "minecraft:stone" : "minecraft:air";
@@ -158,11 +160,17 @@ global.nav = {
   followPath(nodes) { const n = nodes[nodes.length - 1]; navT = { x: n.x, y: n.y, z: n.z }; navRange = 1; return true; },
 };
 let warp = null;
+// KEEPLEG: the first keeper leg (started from the mines centre) has a planner that gives up on its first tick: retry = once, via = twice, walk = always
+let legTarget = null, legFails = 0, warpFail = false, legStart = false;
+const LEG_FAILS = { retry: 1, via: 2, walk: Infinity }[process.env.KEEPLEG] || 0;
 global.etherwarp = {
-  pathfindTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+  pathfindTo(x, y, z) {
+    if (LEG_FAILS && !legTarget && logs.some((l) => /step toKeeper/.test(l))) legTarget = `${x},${y},${z}`;
+    if (legTarget === `${x},${y},${z}` && legFails < LEG_FAILS) { if (!warpFail) legFails++; warpFail = true; return false; }
+    if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
   etherwarpTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 4) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; logs.push(`FAKE etherwarp landed on ${x} ${y} ${z}`); return true; },
   canReach: () => !!process.env.EWHUNT,
-  stop() { warp = null; }, failed: () => false, pathfindFailed: () => false, range: () => 57,
+  stop() { warp = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
 let aimedAt = null;
@@ -230,8 +238,14 @@ function runLobby(label, sx, sz) {
   let lastStep = "";
   for (let i = 0; i < 20 * 120 && runMod.on; i++) {
     tick(1);
+    if (process.env.KEEPLEG && !legStart && logs.some((l) => /step toKeeper/.test(l))) { legStart = true; navT = null; P.x = lobby.center.x + 0.5; P.y = lobby.center.y; P.z = lobby.center.z + 0.5; }
     const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
-    if (st && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/.test(st)) { lastStep = st; break; }
+    if (st && (process.env.KEEPLEG ? /step give/ : /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/).test(st)) { lastStep = st; break; }
+  }
+  if (process.env.KEEPLEG) {
+    console.log(logs.filter((l) => /WARP|WARN|KEEPER|step /.test(l)).map((l) => l.slice(0, 220)).join("\n"));
+    console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "did NOT reach a give"}, leg planner fails ${legFails}`);
+    process.exit(0);
   }
   if (process.env.HUNT && /step hunt/.test(lastStep)) { huntReplay(runMod); process.exit(0); }
   console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);

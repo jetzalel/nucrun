@@ -29,6 +29,7 @@ const LAND_MIN_GAP = 1;
 const LAND_SEARCH = 5;
 const LAND_FLOORS = [112, 104];
 const WARP_TIMEOUT_MS = 6000;
+const WARP_QUICK_FAIL_MS = 1500;
 // aim this far inside the box's face so the crosshair ray lands on a barrier, not the edge between two
 const AIM_INSET = 0.3;
 const STAND_ARRIVAL = 1.2;
@@ -331,6 +332,7 @@ module.exports = function createRunner(tracer, onEnd) {
       run.missedAims = 0;
       run.swapTicks = 0;
       run.reapproached = false;
+      run.warpRetried = false;
       run.target = null;
       run.spot = null;
       const s = refresh(run.current);
@@ -357,6 +359,12 @@ module.exports = function createRunner(tracer, onEnd) {
       const failed = etherwarp.failed() || etherwarp.pathfindFailed();
       if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
       etherwarp.stop();
+      // "route keeps stalling" can end a fresh route on its first tick (Amber, 16:22)
+      if (failed && elapsed() < WARP_QUICK_FAIL_MS && !run.warpRetried) {
+        run.warpRetried = true;
+        tracer.log("WARN", `etherwarp to ${label(s)} failed after ${elapsed()}ms at ${fmt(player.pos())}, asking once more`);
+        return enter("warp");
+      }
       tracer.log("WARN", `etherwarp to ${label(s)} ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, walking instead`);
       enter("walkTo");
     },
@@ -467,6 +475,11 @@ module.exports = function createRunner(tracer, onEnd) {
         const failed = etherwarp.failed() || etherwarp.pathfindFailed();
         if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
         etherwarp.stop();
+        if (failed && elapsed() < WARP_QUICK_FAIL_MS && !run.lootRetried) {
+          run.lootRetried = true;
+          tracer.log("WARN", `etherwarp to the loot spot failed after ${elapsed()}ms at ${fmt(player.pos())}, asking once more`);
+          return;
+        }
         run.lootWarp = false;
         tracer.log("WARN", `etherwarp to the loot spot ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, walking instead`);
         return lootWalk();

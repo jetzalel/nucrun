@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-10-22: a planner that gives up on its first tick is asked again before walking
+
+### Fixed
+- Polinex's etherwarp planner can route a leg and drop it the same tick ("route keeps stalling, giving up on
+  routing"). Divan's gold -> diamond keeper leg did that 4 of 5 times from 16:27, then walked 47 blocks out of the
+  mines (24s, IT casts into walls, a failsafe pause once). Divan keeper and claim legs now ask once more, then warp
+  via another keeper's floor, and only walk after that fails too.
+- Crystal Placer slot warps and the loot-spot warp ask once more on a give-up under 1.5s (Amber, 16:22).
+- Dry cases: `KEEPLEG=retry|via|walk` in `locate_dry.js`, `QUICKFAIL` / `LOOTFAIL` in `placer_dry.js`.
+
 ## 2026-10-22: item grabs stop waiting on nothing (user)
 
 ### Changed

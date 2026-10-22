@@ -101,6 +101,7 @@ const NO_CHEST_WAIT_MS = 700;
 // with all four items carried the keepers (and then the claim spot) are reached by the etherwarp planner
 const WARP_MIN_DIST = 8;
 const WARP_LEG_TIMEOUT_MS = 20000;
+const WARP_QUICK_FAIL_MS = 1500;
 const REPOSITION = 5;
 // a mined-out mines leaves fixed spots unreachable on foot, so every hunt move picks the closest stand spot
 // near its goal that nav can walk to (nav.distances, one call), else one in direct etherwarp sight, else the planner
@@ -1301,7 +1302,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   // etherwarp planner leg toward `support` (the block to stand on): true once there or close enough to walk the rest,
   // false while underway, null when the planner gave up (the caller walks instead)
   function warpLeg(closeEnough) {
-    const w = run.warp, t = run.warpTarget;
+    const w = run.warp;
+    const t = w.via || run.warpTarget;
     if (closeEnough()) {
       etherwarp.stop();
       return true;
@@ -1309,21 +1311,58 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (!w.started) {
       releaseControls();
       w.started = Date.now();
-      tracer.log("WARP", `etherwarp planner to ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)} from ${fmt(player.pos())}`);
+      tracer.log("WARP", `etherwarp planner to ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)}${w.via ? ` (via the Keeper of ${w.via.type}'s floor, on the way to ${fmtB(run.warpTarget)})` : ""} from ${fmt(player.pos())}`);
     }
     if (etherwarp.pathfindTo(t.x, t.y, t.z)) {
       etherwarp.stop();
       tracer.log("WARP", `arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
-      return true;
+      if (!w.via) return true;
+      w.via = null;
+      w.started = 0;
+      return false;
     }
     // read before stop(), which clears both flags
     const ef = etherwarp.failed(), pf = etherwarp.pathfindFailed();
     if (ef || pf || Date.now() - w.started > WARP_LEG_TIMEOUT_MS) {
       etherwarp.stop();
-      tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} (failed=${ef}, pathfindFailed=${pf}), walking instead`);
+      const took = Date.now() - w.started;
+      const why = `(failed=${ef}, pathfindFailed=${pf}) after ${took}ms`;
+      // "route keeps stalling" can end a fresh route on its first tick; gold -> diamond walked 47 blocks out of the mines that way
+      if (took < WARP_QUICK_FAIL_MS && !w.retried) {
+        w.retried = true;
+        w.started = 0;
+        tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, asking once more`);
+        return false;
+      }
+      const via = !w.viaTried && !w.via && viaLanding(run.warpTarget);
+      if (via) {
+        w.viaTried = true;
+        w.via = via;
+        w.started = 0;
+        tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, going via the Keeper of ${via.type}'s floor`);
+        return false;
+      }
+      tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, walking instead`);
       return null;
     }
     return false;
+  }
+
+  // another keeper's floor (a landing every keeper leg already warps onto) that splits the leg, for a planner that
+  // won't route the direct one
+  function viaLanding(target) {
+    const p = player.pos();
+    let best = null;
+    for (const type of TYPES) {
+      const k = solver.keeperSpot(run.center, type);
+      const toHere = flatDist(p, k), toTarget = flatDist(k, target);
+      if (toHere < WARP_MIN_DIST || toTarget < WARP_MIN_DIST) continue;
+      const cost = toHere + toTarget;
+      if (!best || cost < best.cost) best = { type, k, cost };
+    }
+    if (!best) return null;
+    const stand = pickStand({ x: Math.floor(best.k.x), y: Math.floor(best.k.y) - 1, z: Math.floor(best.k.z) }, 2);
+    return stand && { ...stand, type: best.type };
   }
 
   // start a warp leg if all four items are carried, there's an etherwarp item and it's far enough to be worth it

@@ -46,6 +46,11 @@ for (const m of MODULES) {
 }
 for (const [name, s] of Object.entries(shared)) fs.writeFileSync(path.join(out, `shared_${name}.js`), wrap(s.source, s.from));
 
+// the governor's deposit and divan's tool storage read storages the same way
+for (const file of ["storage_check.js"]) {
+  const a = fs.readFileSync(path.join(root, "governor", file), "utf8"), b = fs.readFileSync(path.join(root, "mines_of_divan", file), "utf8");
+  if (md5(a) !== md5(b)) throw new Error(`governor/${file} differs from mines_of_divan/${file}: copy the edited one over first`);
+}
 for (const file of fs.readdirSync(path.join(root, "governor"))) {
   fs.copyFileSync(path.join(root, "governor", file), path.join(out, file));
 }

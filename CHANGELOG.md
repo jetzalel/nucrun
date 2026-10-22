@@ -1,5 +1,40 @@
 # Changelog
 
+## 2026-10-21: one storage checker for /ec pages and backpacks (user)
+
+### Fixed
+- Every `/ec` page and backpack has a navigation row on top: slots 0-8 are buttons with gaps, storage starts at 9.
+  Store Items counted those gaps as free storage (every full `/ec` page read "free 2-4", 21:06-21:11), so each full page
+  cost a failed shift-click and ~2s before it was called full. Now a full page is read as full the moment it opens.
+- Sizes come from the title for every tier (Ender Chest 54, Small 18, Medium 27, Large 36, Greater 45, Jumbo 54),
+  never from which slots hold items: a Greater Backpack logged as size 9 when empty and 45 when not (20:28).
+
+### Added
+- `storage_check.js` (identical in `governor/` and `mines_of_divan/`, the build refuses to run if they differ): reads the open storage
+  as size, capacity, items, free slots, full and empty. Store Items and Divan's Tools From Storage both use it; the
+  open log lines say `44/45 used, free 53`.
+- Dry harness menus now have the navigation row; new test for a full page whose gaps aren't storage.
+
+### Not yet tested in game
+- Backpack tiers other than Greater.
+
+## 2026-10-21: Store Items skips full storages instead of clicking into them every run (user)
+
+### Fixed
+- 19:15-19:48 logs: every pass reopened full `/ec 2` and `/ec 3` and spent ~2s each shift-clicking stacks that
+  never went in, then had to get through those before reaching `/ec 4`, the first one with room. The pages read as
+  having free slots (free-looking slots that take nothing), so they were never remembered as full.
+  Now the first stack sent at an "empty" slot that stays put marks the storage full: the rest of its items only try
+  part stacks, and it's skipped for the rest of the macro run, like the Divan tool grabber's empty storages.
+- A lone Helix Fossil (or any item that doesn't stack) in a full storage counted as a part stack to top up, so it was
+  clicked twice and waited out. Only items seen stacked (count over 1) can be topped up now.
+- Storage size comes from the title first: openItems skips empty slots, so an `/ec` page filled to slot 44 read as
+  size 45 (19:48) and every shift-click went 9 slots off.
+- The open log line lists the free slots (`free 45-53`), to see where the slots that take nothing are.
+- Dry tests `fakefree` and `lonefossil`.
+
+### Not yet tested in game
+- Which slots on the full `/ec 2` and `/ec 3` pages read as free (check the `opened ... free` line).
 ## 2026-10-22: item grabs stop waiting on nothing (user)
 
 ### Changed

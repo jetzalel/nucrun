@@ -1,16 +1,13 @@
 // puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. storages open in
 // list order and every matching stack is shift-clicked in; an item with several rows spills into the next storage once
 // one is full. what didn't fit stays in the inventory and is reported back
+const { readStorage } = require("./storage_check");
 const OPEN_TIMEOUT_MS = 6000;
 const MAX_OPEN_TRIES = 2;
 const MOVE_CONFIRM_MS = 700;
 // a stack that doesn't shrink after two shift-clicks means the storage has no room left for it
 const MAX_CLICKS_PER_SLOT = 2;
 const DEPOSIT_TIMEOUT_MS = 90000;
-// backpack menus spend their top row on navigation, so the size follows the backpack tier
-const BACKPACK_SIZES = { small: 18, medium: 27, large: 36, greater: 45, jumbo: 54 };
-const ENDER_CHEST_SIZE = 54;
-const MAX_STACK = 64;
 const LIMITS = { ec: 9, bp: 20 };
 
 const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").trim().toLowerCase();
@@ -113,27 +110,24 @@ function createDeposit(opts) {
     return current().where === "bp" ? title.includes("backpack") : title.includes("ender chest");
   }
 
-  function containerSize() {
-    // trust the menu itself when it lists every slot, otherwise fall back to what the title says
-    const slots = inventory.openItems().map((item) => item.slot);
-    const top = slots.length > 0 ? Math.max(...slots) + 1 : 0;
-    if (top > 0 && top % 9 === 0 && slots.length === top) return top;
-    const title = norm(inventory.name());
-    if (title.includes("ender chest")) return ENDER_CHEST_SIZE;
-    for (const tier of Object.keys(BACKPACK_SIZES)) if (title.startsWith(tier + " backpack")) return BACKPACK_SIZES[tier];
-    return -1;
-  }
-
   const menuSlot = (slot) => (slot < 9 ? s.size + 27 + slot : s.size + slot - 9);
+  const read = () => readStorage() || { items: [], free: [], full: true, partStack: () => false, describe: () => "unread" };
+  const roomy = () => !s.noEmpty && read().free.length > 0;
 
-  // the storage's own slots that hold something (empty ones are either unlisted or listed blank)
-  const filled = () => inventory.openItems().filter((m) => m.slot < s.size && m.count > 0 && norm(m.name));
-  const freeSlots = () => s.size - filled().length;
+  // fossils, pickonimbus and the like never stack: a lone one in the storage isn't a part stack to top up (that sent
+  // helix fossils at full /ec pages every run, 19:15-19:48)
+  function stackable(name) {
+    for (let slot = 0; slot < 36; slot++) {
+      const info = player.itemInfo(slot);
+      if (info && info.count > 1 && bare(info.name) === bare(name)) return true;
+    }
+    return read().items.some((m) => m.count > 1 && bare(m.name) === bare(name));
+  }
 
   // read from the menu before clicking: a stack only goes in with an empty slot or a part stack of the same item
   function fits(name) {
-    if (freeSlots() > 0) return true;
-    return filled().some((m) => bare(m.name) === bare(name) && m.count < MAX_STACK);
+    if (roomy()) return true;
+    return stackable(name) && read().partStack(name);
   }
 
   function noRoom(name, it) {
@@ -145,11 +139,12 @@ function createDeposit(opts) {
 
   function next(why) {
     if (why) opts.log("STORE", `/${current().command}: ${why}`);
-    if (s.size > 0 && isTargetOpen() && freeSlots() <= 0) knownFull.add(current().command);
+    if (s.size > 0 && isTargetOpen() && !roomy()) knownFull.add(current().command);
     closeGui();
     s.index++;
     s.opens = 0;
     s.size = -1;
+    s.noEmpty = false;
     s.clicks = {};
     s.stuck = {};
     while (s.index < s.stops.length && (knownFull.has(current().command) || slotsFor(current().items).length === 0)) {
@@ -200,7 +195,12 @@ function createDeposit(opts) {
         delete s.clicks[slot];
         const what = `/${current().command}`;
         if (!s.full.includes(what)) s.full.push(what);
-        opts.log("STORE", `/${current().command} has no room for ${c.name}`);
+        // /ec 2 and 3 read free slots every run yet took nothing: once a stack sent at an empty slot stays put,
+        // the rest only try part stacks, and the storage counts as full for the macro run
+        if (c.viaEmpty && !s.noEmpty) {
+          s.noEmpty = true;
+          opts.log("STORE", `${what} has no room for ${c.name}: its free-looking slot(s) took nothing (${read().describe()}), treating it as full`);
+        } else opts.log("STORE", `${what} has no room for ${c.name}`);
       }
     }
   }
@@ -228,12 +228,12 @@ function createDeposit(opts) {
         return;
       case "inspect":
         if (!isTargetOpen()) return goTo("open", 300, 500);
-        s.size = containerSize();
+        s.size = readStorage() ? readStorage().size : -1;
         if (s.size < 0) {
           s.unread.push(`/${current().command}`);
           return next(`couldn't tell the size of "${inventory.name()}"`);
         }
-        opts.log("STORE", `opened "${inventory.name()}" (size ${s.size}) for ${current().items.map((it) => it.label).join(", ")}`);
+        opts.log("STORE", `opened "${inventory.name()}" (size ${s.size}, ${read().describe()}) for ${current().items.map((it) => it.label).join(", ")}`);
         goTo("move", 0, 0);
         return;
       case "move": {
@@ -256,7 +256,7 @@ function createDeposit(opts) {
         }
         const c = s.clicks[pick.slot] || { it: pick.it, name: pick.name, count: pick.count, tries: 0, at: 0 };
         inventory.clickSlot(menuSlot(pick.slot), 0, "QUICK_MOVE");
-        s.clicks[pick.slot] = { ...c, tries: c.tries + 1, at: now };
+        s.clicks[pick.slot] = { ...c, tries: c.tries + 1, at: now, viaEmpty: roomy() };
         wait(200, 350);
         return;
       }
@@ -276,7 +276,7 @@ function createDeposit(opts) {
         if (!stop) stops.push((stop = { command: r.command, where: r.where, items: [] }));
         if (!stop.items.includes(it)) stop.items.push(it);
       }
-      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], skipped: [], result: null, startedAt: Date.now() };
+      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, noEmpty: false, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], skipped: [], result: null, startedAt: Date.now() };
       if (!rows.length) {
         end("no items set up");
         return false;

@@ -1,6 +1,6 @@
 // dry run of governor/deposit.js (putting listed items into /ec and /bp) and governor/deposit_editor.js with a fake
 // inventory, fake storage menus and fake panel clicks.
-// usage: node deposit_dry.js <governor dir> <spread|full|unread|none|rows|editor>
+// usage: node deposit_dry.js <governor dir> <spread|full|again|fakefree|lonefossil|unread|none|rows|editor>
 const fs = require("fs");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);
@@ -19,10 +19,18 @@ const STORAGES = {
   "bp 6": { title: "Large Backpack (Slot #6)", size: 36, listsEmpty: false, items: {} },
 };
 // bp 6 has one free slot and a part stack of mixture to top up
-for (let s = 0; s < 36; s++) STORAGES["bp 6"].items[s] = JUNK();
-STORAGES["bp 6"].items[4] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 50);
-delete STORAGES["bp 6"].items[7];
-if (which === "full" || which === "again") for (let s = 0; s < 54; s++) STORAGES["ec 2"].items[s] = JUNK();
+// storage starts at slot 9, under hypixel's navigation row
+for (let s = 9; s < 36; s++) STORAGES["bp 6"].items[s] = JUNK();
+STORAGES["bp 6"].items[13] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 50);
+delete STORAGES["bp 6"].items[16];
+if (which === "full" || which === "again") for (let s = 9; s < 54; s++) STORAGES["ec 2"].items[s] = JUNK();
+// fakefree: /ec 2 full but slot 53, which reads empty and takes nothing; lonefossil: /ec 2 completely full, one of its
+// stacks a helix fossil
+if (which === "fakefree" || which === "lonefossil") {
+  for (let s = 9; s < (which === "fakefree" ? 53 : 54); s++) STORAGES["ec 2"].items[s] = JUNK();
+  STORAGES["ec 2"].items[10] = stack("Helix Fossil", "HELIX", 1);
+  if (which === "fakefree") STORAGES["ec 2"].dead = (slot) => slot === 53;
+}
 
 const inv = new Array(36).fill(null);
 inv[0] = stack("Aspect of the Void", "ASPECT_OF_THE_VOID", 1);
@@ -61,6 +69,8 @@ global.inventory = {
     const st = STORAGES[open];
     const out = [];
     for (let s = 0; s < st.size; s++) {
+      // the navigation row: buttons with gaps at 2-4, like a real /ec page (full ones read "free 2-4", 21:06)
+      if (s < 9) { if (s < 2 || s > 4) out.push({ slot: s, name: "Next Page", id: "minecraft:arrow", count: 1, lore: [] }); else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] }); continue; }
       const it = st.items[s];
       if (it) out.push({ slot: s, ...it });
       else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] });
@@ -75,16 +85,18 @@ global.inventory = {
     const it = inv[invSlot];
     if (action !== "QUICK_MOVE" || slot < st.size || !it) return;
     const before = it.count;
-    for (let s = 0; s < st.size && it.count > 0; s++) {
+    for (let s = 9; s < st.size && it.count > 0; s++) {
       const there = st.items[s];
-      if (there && clean(there) === clean(it) && there.count < 64) {
-        const n = Math.min(64 - there.count, it.count);
+      // fossils don't stack
+      const max = /fossil/i.test(clean(it)) ? 1 : 64;
+      if (there && clean(there) === clean(it) && there.count < max) {
+        const n = Math.min(max - there.count, it.count);
         there.count += n;
         it.count -= n;
       }
     }
-    for (let s = 0; s < st.size && it.count > 0; s++) {
-      if (!st.items[s]) {
+    for (let s = 9; s < st.size && it.count > 0; s++) {
+      if (!st.items[s] && !(st.dead && st.dead(s))) {
         st.items[s] = { ...it };
         it.count = 0;
       }
@@ -196,7 +208,7 @@ function pass() {
 }
 let { began: started, out: res } = pass();
 // again: more loot comes in; the chest found full last pass isn't opened, until the macro starts over
-if (which === "again") {
+if (which === "again" || which === "fakefree" || which === "lonefossil") {
   inv[12] = stack("Helix Fossil", "HELIX", 1);
   logs.push("-- second pass");
   commands.length = 0;

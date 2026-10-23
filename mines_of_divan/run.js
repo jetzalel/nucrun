@@ -1,6 +1,7 @@
 // travel to the mines -> metal detector until a scavenged item drops -> hand it to its keeper -> repeat for all four
-// -> claim the Jade crystal
+// -> into reach of the Jade crystal's barrier box (its roof by etherwarp when the planner can) -> claim
 const solver = require("./solver");
+const crystal = require("./crystal");
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createStorageGrab, parseStorages } = require("./storage");
@@ -51,6 +52,9 @@ const MAX_LANDINGS = 8;
 const KEEPER_SEARCH = 96;
 const KEEPER_REACH = 2.8;
 const KEEPER_WALK_TIMEOUT_MS = 25000;
+const KEEPER_FLOOR_SLACK = 0.5;
+const KEEPER_CLIMB_RANGE = 1.2;
+const KEEPER_CLIMB_WALK_MS = 4000;
 const GIVE_TRIES = 3;
 const GIVE_CONFIRM_MS = 1500;
 const CROSSHAIR_WAIT_MS = 600;
@@ -168,21 +172,16 @@ const APPROACH_STALL_TICKS = 15;
 const STALL_MOVE = 0.01;
 const MINES_ABOVE = 15;
 
-// user's claim: stand 6 out from the crystal on whichever side is closest, face it, look up 35-45, jump and click
-// on the first tick the jump stops rising (same as the goblin queen)
-const CLAIM_RING = 6;
-const CLAIM_RING_STEPS = 36;
-const CLAIM_FLOOR_DY = [-14, 2];
-const CLAIM_PITCH = [-45, -35];
 const CLAIM_ARRIVAL = 0.4;
 const CLAIM_WALK_TIMEOUT_MS = 20000;
 const CLAIM_CLICKS = 5;
 const CLAIM_PATIENCE_MS = 6000;
-const LOOK_JITTER = 0.6;
-// a real key press: player.jump() moved feet +1.02 in one tick and back, which the server set back
-const JUMP_PEAK_MIN_RISE = 0.5;
-const JUMP_PEAK_MAX_MS = 800;
-const JUMP_KEY_MAX_TICKS = 3;
+// the box's roof (an etherwarp landing) wins over a ground spot up to this many blocks closer
+const ROOF_PREFERENCE = 20;
+// the box loads with the mines, but give a late chunk a moment
+const BOX_WAIT_MS = 3000;
+// the middle of the jade box from the mines centre (its max corner is SkyHanni's centre + CRYSTAL_MAX_CORNER)
+const BOX_HINT_DY = 11;
 
 const MIN_HEALTH = 10;
 
@@ -243,7 +242,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     travel: { to: "travel", reset: () => ({ warp: null }) },
     toKeeper: { to: "toKeeper", reset: () => ({ warp: null, walk: null }) },
     toClaim: { to: "toClaim", reset: () => ({ warp: null, walk: null }) },
-    look: { to: "toClaim", reset: () => ({ warp: null, walk: null }) },
+    // nothing in reach or the crosshair never on the box: plan the spot again
+    claim: { to: "toClaim", reset: () => ({ warp: null, walk: null }) },
   };
 
   function recover(reason) {
@@ -303,6 +303,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.walkAt = 0;
       run.walkingToEntity = false;
       run.keeperMode = null;
+      run.climb = null;
       run.walkPending = true;
     }
     if (step === "toClaim") {
@@ -311,7 +312,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.claimedAt = 0;
       run.clicks = 0;
       run.nextClick = 0;
-      run.jumpAt = 0;
+      run.claimSpot = null;
+      run.clicker = null;
     }
     if (step === "travel") run.travel = null;
     if (step === "hunt") run.walkAt = 0;
@@ -580,6 +582,55 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return best;
   }
 
+  // walk up onto the keeper's floor, then etherwarp onto a block beside him if the walk ends still below it
+  function climbToKeeper(type, spot, below) {
+    const c = run.climb;
+    if (below <= KEEPER_FLOOR_SLACK && player.onGround()) {
+      tracer.log("KEEPER", `back on the Keeper of ${type}'s floor at ${fmt(player.pos())} (${c.mode})`);
+      nav.stop();
+      etherwarp.stop();
+      run.climb = null;
+      return;
+    }
+    if (elapsed() > KEEPER_WALK_TIMEOUT_MS || c.mode === "stuck" || c.mode === "warped") return finish(false, `stuck ${below.toFixed(1)} below the Keeper of ${type}'s floor`);
+    if (c.mode === "walk") {
+      if (!c.at) {
+        c.at = Date.now();
+        const started = walk({ x: spot.x, y: spot.y, z: spot.z }, { arrivalRange: KEEPER_CLIMB_RANGE, endLook: { x: spot.x, y: spot.y + 1.5, z: spot.z } });
+        tracer.log("KEEPER", `walking up to the Keeper of ${type}'s floor at ${fmt(spot)}, started=${started}`);
+        if (started) return;
+      } else if (!walkFailed() && !walkDone() && Date.now() - c.at < KEEPER_CLIMB_WALK_MS) {
+        return;
+      }
+      nav.stop();
+      const stand = keeperFloorStand(spot);
+      if (!stand || player.etherwarpSlot() < 0) return finish(false, `stuck ${below.toFixed(1)} below the Keeper of ${type}'s floor, ${stand ? "no etherwarp item" : "no block beside him to warp onto"}`);
+      c.mode = "warp";
+      run.warpTarget = stand;
+      // a via leg through another keeper's floor is a 70 block detour for a 2 block climb
+      run.warp = { started: 0, viaTried: true };
+    }
+    const res = warpLeg(() => false);
+    if (res === false) return;
+    // landed still below, or the planner gave up: the next tick ends it unless he's on the floor by then
+    c.mode = res ? "warped" : "stuck";
+  }
+
+  // a full block on the keeper's floor next to him, so the warp doesn't land in his own column
+  function keeperFloorStand(spot) {
+    const p = player.pos(), fx = Math.floor(spot.x), fy = Math.floor(spot.y) - 1, fz = Math.floor(spot.z);
+    let best = null;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        const x = fx + dx, z = fz + dz;
+        if ((!dx && !dz) || !standable(x, fy, z) || NOT_FULL_BLOCK.test(world.blockAt(x, fy, z))) continue;
+        const cost = Math.hypot(x + 0.5 - p.x, z + 0.5 - p.z);
+        if (!best || cost < best.cost) best = { x, y: fy, z, cost };
+      }
+    }
+    return best && { x: best.x, y: best.y, z: best.z };
+  }
+
   function crosshairOnKeeper(k) {
     const e = entity.mouseOver();
     if (!e) return false;
@@ -693,7 +744,17 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const k = findKeeper(type);
       const spot = k || { ...solver.keeperSpot(run.center, type) };
       const d = flatDist(player.pos(), spot);
+      // gold's ledge has a pit beside it (10-22 18:44): from 2 below, a wall ate every click and interact
+      const below = spot.y - player.pos().y;
+      if (run.climb) return climbToKeeper(type, spot, below);
       if (k && d <= KEEPER_REACH && player.onGround()) {
+        if (below > KEEPER_FLOOR_SLACK) {
+          tracer.log("KEEPER", `in reach of the Keeper of ${type} but ${below.toFixed(1)} below his floor at ${fmt(player.pos())}, climbing back up`);
+          nav.stop();
+          etherwarp.stop();
+          run.climb = { mode: "walk", at: 0 };
+          return climbToKeeper(type, spot, below);
+        }
         nav.stop();
         etherwarp.stop();
         player.resetWASD();
@@ -702,7 +763,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       if (run.keeperMode === null) run.keeperMode = planWarp(spot, d) ? "warp" : "walk";
       if (run.keeperMode === "warp") {
-        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && player.onGround()) === false) return;
+        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && below <= KEEPER_FLOOR_SLACK && player.onGround()) === false) return;
         run.keeperMode = "walk";
         run.walkPending = true;
         run.stepAt = Date.now();
@@ -859,58 +920,68 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     },
 
     toClaim() {
-      if (run.stepTicks === 1) {
-        const crystal = locateCrystal();
-        if (!crystal) return finish(false, `no crystal hitbox at ${fmtB(solver.add(run.center, solver.CRYSTAL_MAX_CORNER))}; it should appear once all four items are in`);
-        run.crystal = crystal;
-        const spot = claimSpotNear(crystal);
-        if (!spot) return finish(false, `no floor ${CLAIM_RING} blocks out from the crystal ${fmt(crystal)}`);
-        run.claim = spot;
-        const look = lookFrom(spot, crystal);
-        run.claimYaw = normYaw(look.yaw + rand(-LOOK_JITTER, LOOK_JITTER));
-        run.claimPitch = rand(CLAIM_PITCH[0], CLAIM_PITCH[1]);
-        tracer.log("CLAIM", `claim spot ${fmt(spot)} on ${world.blockAt(Math.floor(spot.x), spot.y - 1, Math.floor(spot.z))}, ${flatDist(spot, crystal).toFixed(2)} out from the crystal ${fmt(crystal)}, `
-          + `look ${run.claimYaw.toFixed(1)}/${run.claimPitch.toFixed(1)} (straight at it would be pitch ${look.pitch.toFixed(1)})`);
-        run.claimMode = planWarp(run.claim, flatDist(player.pos(), run.claim)) ? "warp" : "walk";
-        run.walkPending = true;
+      if (!run.claimSpot) {
+        const res = crystal.findBox("Jade", { hint: { x: run.center.x, y: run.center.y + BOX_HINT_DY, z: run.center.z } });
+        if (!res.box || res.box.from !== "barriers") {
+          if (elapsed() > BOX_WAIT_MS) return finish(false, `crystal box not found: ${res.why}`);
+          return;
+        }
+        // a roof warp the planner wouldn't do leaves the ground spots
+        const roof = !run.roofFailed && run.allCarried && player.etherwarpSlot() >= 0;
+        const plan = crystal.planSpots(res.box, { from: player.pos(), roof, preferRoof: ROOF_PREFERENCE });
+        const spot = plan.spots[0];
+        if (!spot) return finish(false, `nowhere to stand in reach of the ${crystal.describeBox(res.box)}`);
+        run.box = res.box;
+        run.claimSpot = spot;
+        run.claim = { ...spot.feet };
+        tracer.log("CLAIM", `${crystal.describeBox(res.box)} (${res.why}), crystal ${crystal.shown(res.box) ? "showing" : "hidden"}, ${plan.spots.length} spots in ${plan.ms}ms, `
+          + `claim spot ${crystal.describeSpot(spot)}`);
+        if (spot.roof) {
+          run.warpTarget = { ...spot.support };
+          run.warp = { started: 0 };
+          run.claimMode = "warp";
+        } else run.claimMode = planWarp(run.claim, flatDist(player.pos(), run.claim)) ? "warp" : "walk";
+        run.walkPending = run.claimMode === "walk";
       }
       if (run.claimMode === "warp") {
-        if (warpLeg(() => flatDist(player.pos(), run.claim) <= 3 && player.onGround()) === false) return;
+        const res = warpLeg(() => (flatDist(player.pos(), run.claim) <= (run.claimSpot.roof ? 1.5 : 3) || inReachHere()) && player.onGround());
+        if (res === false) return;
+        if (res === null && run.claimSpot.roof) {
+          run.roofFailed = true;
+          tracer.log("CLAIM", "no etherwarp onto the box's roof, planning a ground spot");
+          run.claimSpot = null;
+          return;
+        }
         run.claimMode = "walk";
+        run.walkPending = !inReachHere();
         run.stepAt = Date.now();
       }
       if (run.walkPending) {
         run.walkPending = false;
-        const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
         const t = run.claim;
-        const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
+        const endLook = run.claimSpot.aim ? run.claimSpot.aim.aim : run.box.centre;
         const started = walk(t, { arrivalRange: CLAIM_ARRIVAL, endLook });
         tracer.log("CLAIM", `nav.walkTo ${fmt(t)} started=${started}`);
         if (!started) return finish(false, "no path to the claim spot");
         return;
       }
       const d = flatDist(player.pos(), run.claim);
-      if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
-      if ((walkDone() || d < CLAIM_ARRIVAL) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
+      const here = inReachHere();
+      if (!here && walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+      if ((walkDone() || d < CLAIM_ARRIVAL || here) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
         nav.stop();
         player.resetWASD();
-        if (d > 1.2) return finish(false, `walk to the claim spot ended ${d.toFixed(2)} away`);
-        return enter("look");
+        if (!crystal.reachNow(run.box)) return finish(false, `walk to the claim spot ended ${d.toFixed(2)} away with no barrier of the box in reach`);
+        tracer.log("CLAIM", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} from the claim spot`);
+        run.clicker = crystal.createClaimClick({ log: tracer.log, box: run.box });
+        return enter("claim");
       }
-      if (elapsed() > CLAIM_WALK_TIMEOUT_MS) finish(false, `never reached the claim spot (${d.toFixed(2)} away)`);
-    },
-
-    look() {
-      if (run.stepTicks === 1) {
-        rotation.generalRotateToYawPitch(run.claimYaw, run.claimPitch);
-        run.lookAt = Date.now();
-      }
-      // the rotation engine can report done on the tick a target is set, so give it 0.1s first
-      if (Date.now() - run.lookAt < 100 || !rotation.generalIsDone()) {
-        if (elapsed() > 3000) finish(false, "claim rotation never finished");
+      if (here) {
+        nav.stop();
+        player.resetWASD();
         return;
       }
-      enter("claim");
+      if (elapsed() > CLAIM_WALK_TIMEOUT_MS) finish(false, `never reached the claim spot (${d.toFixed(2)} away)`);
     },
 
     claim() {
@@ -926,29 +997,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const refused = run.claimedAt && tracer.chatSince(run.claimedAt, CRYSTAL_REFUSED);
       if (refused && Date.now() - run.claimedAt > CLAIM_PATIENCE_MS) return finish(false, `crystal not earned ("${refused.text}"), a keeper hand-in didn't count`);
       if (run.clicks >= CLAIM_CLICKS) return finish(false, `clicked the crystal ${run.clicks}x, no claim message (check chat)`);
-      if (!run.jumpAt) {
-        if (!player.onGround()) return;
-        run.jumpAt = Date.now();
-        run.jumpTicks = 0;
-        run.jumpFromY = player.y();
-        player.setKey("jump", true);
-        return;
-      }
-      // let go once airborne so it doesn't hop again on landing
-      if (player.isKeyDown("jump") && (!player.onGround() || ++run.jumpTicks >= JUMP_KEY_MAX_TICKS)) player.setKey("jump", false);
-      const rise = player.y() - run.jumpFromY;
-      const atPeak = rise >= JUMP_PEAK_MIN_RISE && player.motionY() <= 0;
-      if (!atPeak && Date.now() - run.jumpAt < JUMP_PEAK_MAX_MS) return;
-      run.jumpAt = 0;
-      player.setKey("jump", false);
-      const block = player.mouseOverBlock();
-      if (!player.leftClick()) {
-        tracer.log("CLAIM", "jump click didn't go out, jumping again");
-        return;
-      }
+      const res = run.clicker.tick();
+      if (!res) return;
+      run.clicker.reset();
+      if (!res.clicked) return finish(false, res.why);
       run.clicks++;
       if (!run.claimedAt) run.claimedAt = Date.now();
-      tracer.log("CLAIM", `jump click #${run.clicks} rise=${rise.toFixed(2)} look=${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)} block=${block ? `${fmtB(block)} ${world.blockAt(block.x, block.y, block.z)}` : "none"}${refused ? " (after a refusal)" : ""}`);
+      const b = res.block;
+      tracer.log("CLAIM", `${res.jump ? `jump click (rise ${res.rise.toFixed(2)})` : "click"} #${run.clicks} on ${fmtB(b)} from ${fmt(player.pos())} look=${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}${refused ? " (after a refusal)" : ""}`);
       run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
     },
   };
@@ -1525,59 +1581,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return null;
   }
 
-  // the crystal's hitbox is a cluster of barriers; SkyHanni's base point is its max corner
-  function locateCrystal() {
-    const top = solver.add(run.center, solver.CRYSTAL_MAX_CORNER);
-    let hit = null;
-    for (let dx = 0; dx >= -2 && !hit; dx--) for (let dy = 0; dy >= -2 && !hit; dy--) for (let dz = 0; dz >= -2 && !hit; dz--) {
-      if (/barrier/.test(world.blockAt(top.x + dx, top.y + dy, top.z + dz))) hit = { x: top.x + dx, y: top.y + dy, z: top.z + dz };
-    }
-    if (!hit) return null;
-    const isB = (x, y, z) => /barrier/.test(world.blockAt(x, y, z));
-    const max = { ...hit }, min = { ...hit };
-    for (let i = 0; i < 6 && isB(max.x + 1, max.y, max.z); i++) max.x++;
-    for (let i = 0; i < 6 && isB(max.x, max.y + 1, max.z); i++) max.y++;
-    for (let i = 0; i < 6 && isB(max.x, max.y, max.z + 1); i++) max.z++;
-    for (let i = 0; i < 6 && isB(min.x - 1, min.y, min.z); i++) min.x--;
-    for (let i = 0; i < 6 && isB(min.x, min.y - 1, min.z); i++) min.y--;
-    for (let i = 0; i < 6 && isB(min.x, min.y, min.z - 1); i++) min.z--;
-    return { x: (min.x + max.x + 1) / 2, y: (min.y + max.y + 1) / 2, z: (min.z + max.z + 1) / 2, min, max };
-  }
-
-  function lookFrom(stand, target) {
-    const eye = { x: stand.x, y: stand.y + 1.62, z: stand.z };
-    const dx = target.x - eye.x, dy = target.y - eye.y, dz = target.z - eye.z;
-    const flat = Math.hypot(dx, dz);
-    return {
-      yaw: ((Math.atan2(-dx, dz) * 180 / Math.PI) % 360 + 360) % 360,
-      pitch: -Math.atan2(dy, flat) * 180 / Math.PI,
-      dist: Math.hypot(dx, dy, dz),
-    };
-  }
-
-  // a spot CLAIM_RING out from the crystal (flat), closest to where the last hand-in left you. each side's floor is
-  // the one whose straight look at the crystal lands nearest the claim pitch; the extra air block is for the jump
-  function claimSpotNear(crystal) {
-    const p = player.pos();
-    const mid = (CLAIM_PITCH[0] + CLAIM_PITCH[1]) / 2;
-    let best = null;
-    for (let i = 0; i < CLAIM_RING_STEPS; i++) {
-      const a = i * 2 * Math.PI / CLAIM_RING_STEPS;
-      const x = crystal.x + Math.cos(a) * CLAIM_RING, z = crystal.z + Math.sin(a) * CLAIM_RING;
-      const bx = Math.floor(x), bz = Math.floor(z);
-      let side = null;
-      for (let dy = CLAIM_FLOOR_DY[0]; dy <= CLAIM_FLOOR_DY[1]; dy++) {
-        const y = Math.floor(crystal.y) + dy;
-        if (!standable(bx, y, bz) || world.isSolid({ x: bx, y: y + 3, z: bz })) continue;
-        const spot = { x, y: y + 1, z };
-        const off = Math.abs(lookFrom(spot, crystal).pitch - mid);
-        if (!side || off < side.off) side = { ...spot, off };
-      }
-      if (!side) continue;
-      const cost = Math.hypot(side.x - p.x, side.y - p.y, side.z - p.z);
-      if (!best || cost < best.cost) best = { ...side, cost };
-    }
-    return best && { x: best.x, y: best.y, z: best.z };
+  // close enough to click the box from here, well inside reach (standing, or by jump when the spot is a jump one)
+  function inReachHere() {
+    if (!run.box || !player.onGround()) return false;
+    const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
+    return !!r && (!r.jump || run.claimSpot.jump);
   }
 
   return {
@@ -1599,9 +1607,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (det.anywhere > 0 && det.hotbar < 0 && !(options && options.fromStorage())) return finishEarly("move the Metal Detector into your hotbar");
       run = {
         step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
-        keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
-        detectorSlot: det.hotbar, h: null, fetch: null, crystal: null, claim: null, claimYaw: 0, claimPitch: 0, lookAt: 0,
-        claimedAt: 0, clicks: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
+        keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, climb: null, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
+        detectorSlot: det.hotbar, h: null, fetch: null, box: null, claimSpot: null, clicker: null, roofFailed: false, claim: null, lookAt: 0,
+        claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
       stats.begin();

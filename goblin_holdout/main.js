@@ -1,8 +1,9 @@
-// goblin holdout part of the nuc run: logs where King Yolkar stands, finds the Amber crystal by scanning for the
-// cauldron braziers under it (the crystal itself doesn't always render), and the run hands over the egg and claims the Amber crystal
+// goblin holdout part of the nuc run: logs where King Yolkar stands, finds the Amber crystal's throne by scanning for
+// the cauldron braziers under it (a hint for its barrier box), and the run hands over the egg and claims the Amber crystal
 const createTracer = require("./trace");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
+const crystal = require("./crystal");
 
 const KING_NAME = /king yolkar/i;
 const SCAN_RADIUS = 128;
@@ -25,9 +26,6 @@ const THRONE = [
 ];
 const ANCHOR = THRONE[0];
 const SEAT = THRONE[4];
-// user's claim spot and look (F3 in the 17:10 lobby, seat 250 119 599, unrotated): offset from the seat block's
-// centre, feet two below the seat, facing the throne
-const CLAIM = { dx: -2.8, dy: -2, dz: -0.354, yaw: 269.8, pitch: -26.8 };
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 const KING_COLOR = 0xFFAA00;
 const MARKER_COLOR = 0xFFFFFF;
@@ -57,7 +55,9 @@ const grabAmount = SliderSetting("Egg Amount", "How many Goblin Eggs to take fro
 const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-9) the Goblin Egg is moved to", 1, 9, 8, 1);
 const grab = { item: { label: "Goblin Egg", id: "GOBLIN_EGG", name: "Goblin Egg" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
-const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false), { nucleusShortcut: () => nucleusShortcut.value, grab });
+// the crystal's barrier box: scanner point + offset, or searched for around the throne this script found
+const crystalBox = () => crystal.findBox("Amber", { hint: den ? den.aim : null });
+const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false), { nucleusShortcut: () => nucleusShortcut.value, grab, box: crystalBox });
 
 const runModule = module.create({
   name: "Goblin Holdout Run",
@@ -100,8 +100,6 @@ function setKing(value) {
   if (value) script.set(SAVED_KING_KEY, JSON.stringify(value));
   else script.remove(SAVED_KING_KEY);
 }
-
-const normYaw = (a) => ((a % 360) + 360) % 360;
 
 // 4 rotations x mirror, applied to flat offsets
 const TRANSFORMS = [];
@@ -169,14 +167,7 @@ function buildDen(hit, t) {
   const seat = at(SEAT);
   // the crystal sits on top of these blocks; it's big, so the middle of the block above the seat is inside it
   const aim = { x: seat.x + 0.5, y: seat.y + 1.5, z: seat.z + 0.5 };
-  const [cx, cz] = t.apply(CLAIM.dx, CLAIM.dz);
-  const yawR = CLAIM.yaw * Math.PI / 180;
-  const [lx, lz] = t.apply(-Math.sin(yawR), Math.cos(yawR));
-  const claim = {
-    x: seat.x + 0.5 + cx, y: seat.y + CLAIM.dy, z: seat.z + 0.5 + cz,
-    yaw: normYaw(Math.atan2(-lx, lz) * 180 / Math.PI), pitch: CLAIM.pitch,
-  };
-  return { anchor: { x: hit.x, y: hit.y, z: hit.z }, t, markers: THRONE.map(at), seat, aim, claim, transform: `rot ${t.rot * 90}${t.mirror ? " mirrored" : ""}` };
+  return { anchor: { x: hit.x, y: hit.y, z: hit.z }, t, markers: THRONE.map(at), seat, aim, transform: `rot ${t.rot * 90}${t.mirror ? " mirrored" : ""}` };
 }
 
 function findKingFeet() {
@@ -269,15 +260,14 @@ on("tick", () => {
     const built = buildDen({ x: e.x, y: e.y, z: e.z }, t);
     built.from = "structure";
     setDen(built);
-    say(`amber crystal placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset (${den.transform}), claim spot (${den.claim.x.toFixed(2)}, ${den.claim.y}, ${den.claim.z.toFixed(2)})`);
+    say(`amber crystal placed from the structure scanner (${e.structure.x}, ${e.structure.y}, ${e.structure.z}) + saved offset (${den.transform}), seat (${den.seat.x}, ${den.seat.y}, ${den.seat.z})`);
     return;
   }
   scanned.from = "scan";
   setDen(scanned);
   denAnchor.learn(den.anchor, TRANSFORMS.indexOf(den.t));
-  const { seat, aim } = den;
-  const c = den.claim;
-  say(`amber crystal found: seat at (${seat.x}, ${seat.y}, ${seat.z}), claim spot (${c.x.toFixed(2)}, ${c.y}, ${c.z.toFixed(2)}) look ${c.yaw.toFixed(1)}/${c.pitch} (${den.transform}), ${scanner.count()} cauldron(s) scanned`);
+  const { seat } = den;
+  say(`amber crystal found: seat at (${seat.x}, ${seat.y}, ${seat.z}) (${den.transform}), ${scanner.count()} cauldron(s) scanned`);
   stopScanner();
 });
 
@@ -287,5 +277,5 @@ on("render3d", () => {
   if (king) esp.blockOutline(king.x, king.y, king.z, argb(0xFF, KING_COLOR));
   if (!den) return;
   for (const m of den.markers) esp.blockOutline(m.x, m.y, m.z, argb(0xFF, MARKER_COLOR));
-  esp.blockFill(Math.floor(den.claim.x), den.claim.y - 1, Math.floor(den.claim.z), argb(0x80, AIM_COLOR));
+  esp.blockFill(den.seat.x, den.seat.y, den.seat.z, argb(0x80, AIM_COLOR));
 });

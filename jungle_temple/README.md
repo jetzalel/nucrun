@@ -59,7 +59,8 @@ Temples face the same way in every lobby (verified in 3 lobbies), so everything 
 - Waypoints are offsets from the **origin** = feet block of the higher-X Kalhuiki Door Guardian
   (the mob, not its nametag stand): green `(3, 8, 63)`, orange `(29, -32, 65)`, red `(29, -32, 48)`.
 - Red is a solid floor block; standing on it is `red.y + 1`. "rel" positions in logs are offsets from red.
-- Crystal spot: red + `(-10.648, -9, -0.639)`, look yaw 164.1 / pitch -4.0. Its hitbox is a barrier block.
+- Crystal: an 11x13x11 barrier box at the structure scanner point + `(50, -42, 15)` (`crystal.js`); red +
+  `(-10.648, -9, -0.639)` is only where the run looks while falling in and searches for the box if the scanner has none.
 
 ## The skip, step by step
 
@@ -79,9 +80,12 @@ Temples face the same way in every lobby (verified in 3 lobbies), so everything 
 5. **ride** — cast + click to remount inside the wall. **push** — reel, then hold W + spam space (never tap W)
    until x ≤ red.x − 0.76 (pins at −0.765 or −0.861). Swapping before that snaps you back into the wall.
 6. **mole2** — cast → Mole drops you into the temple. **land** — turn toward the crystal spot mid-fall.
-7. **toCrystal** — straight W walk to the spot (the 3-block drop is fine), coast release, nav fallback after a
-   0.5 s stall or 6 s. **claim** — face 164.1 / -4.0, left click; success chat `✦ CRYSTAL FOUND (n/5)`,
-   refusal `You haven't earned this Crystal!` (key not handed in).
+7. **toCrystal** — finds the crystal box, plans the cheapest floor block in reach of it from where you landed, then
+   a straight W walk (the 3-block drop is fine), coast release, nav fallback after a 0.5 s stall or 6 s. Stops as
+   soon as a barrier is within 3.5 blocks. **claim** — aim at the nearest barrier visible from there (jump click only
+   if nothing is in reach standing), left click with the crosshair on the box; success chat `✦ CRYSTAL FOUND (n/5)`,
+   refusal `You haven't earned this Crystal!` (key not handed in). The manual-style claim logged 2026-10-22 clicked
+   337 75 329 on the box's +z face from 1.4 out.
 
 Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays fixed, pitch may vary.
 

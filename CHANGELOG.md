@@ -1,5 +1,52 @@
 # Changelog
 
+## 2026-10-22: Divan keepers are only handed to from their own floor
+
+### Fixed
+- The leg to the Keeper of Gold ended in the pit beside his ledge, 2 below his floor and 2.2 flat from him (18:44).
+  Reach only counted flat distance, so the hand-in started from there: a wall took the crosshair and the server ignored
+  all three `entity.interact` fallbacks, failing Divan twice. Reach now also needs your feet within 0.5 of his. From
+  below, the run walks back up to him, and if the walk ends still below it etherwarps onto a full block beside him.
+  A keeper warp leg also only counts as close enough once you're on his floor.
+- Dry cases: `KEEPLEG=pit|pitwarp` in `locate_dry.js`.
+
+## 2026-10-22: Bal is only fought from size 25, and his death teleport ends the fight
+
+### Changed
+- The fight only starts once Bal is size 25 or more (hp 625+, capped at his measured full size). A run that arrived
+  as another player's kill shrank him 676 -> 625 -> 576, started shooting at 576, saw the next step as our kill and
+  clicked the crystal three times for "You haven't earned this Crystal!" (18:03, 2026-10-22).
+- Killed anywhere, he teleports onto his spawn block and shrinks there. A jump of 3+ blocks at 10+ b/s onto the spawn
+  (within 2 blocks) is now read as his death: mid-fight it ends the fight at once (claim if we shot him, wait for the
+  respawn if we didn't), before the fight it blocks a start until he grows again.
+- Precursor: ground spots are priced by nav's real walk (`nav.distances`), not a straight line plus height, which
+  picked the lower floor beside the slab; the early stop judges reach from where the coast would end.
+- A box whose sample points read no barrier at all (far off, the client can read plain air) is an estimate, not a
+  barrier search every second.
+- Dry cases: `SNAP=fight|arrive` in `bal_dry.js` (default Bal now grows to 676), `ledge` and `farair` in `box_dry.js`.
+
+## 2026-10-22: crystals are claimed from their barrier box, wherever you stand in reach of it
+
+### Changed
+- Every crystal sits in an 11x13x11 barrier box (Bal's cage is the Topaz one), and a left click on any of its
+  barriers claims it (crystal_scan probe, 2026-10-22: Jungle, Precursor, Goblin and Divan all claimed that way). New
+  shared `crystal.js` finds the box (structure scanner point + a measured offset, checked against the barriers,
+  searched for when the check fails), plans where to stand from the blocks around it, and aims at the nearest
+  barrier it can see from wherever the run actually stopped. The click only goes out with the crosshair on the box.
+- Hard-coded claim spots and looks are gone: Precursor's robot + (-10, 2, 15) slab with yaw 44-47 / pitch -16..-7,
+  Jungle's red + (-10.648, -9, -0.639) spot with yaw 164.1 / pitch -4, Goblin's seat offset with yaw 269.8 / pitch
+  -26.8, Divan's 6-block ring with pitch -45..-35. Bal keeps its fight edge on the roof but picks the roof barrier.
+- Walks to the crystal stop as soon as a barrier is within 3.5 blocks (no parking on an exact block).
+- Jump claims only when the jump's peak is the only thing in reach (the look is set for the peak's eye, no turning
+  mid-air); Goblin and Divan used to jump every time.
+- Goblin and Divan etherwarp onto the box's roof when you carry an etherwarp item (a roof spot wins over a ground spot
+  up to 20 blocks closer). Goblin plans an estimated roof spot while the den is unloaded and plans again once it
+  loads, keeping a followed route when the new spot is within 12 blocks. Divan falls back to a ground spot when the
+  planner won't warp onto the roof. Jungle and Precursor only walk.
+- Divan's old crystal finder walked at most 6 barriers from the box's max corner, so its centre was ~2 blocks off.
+- Dry cases: new `dev/box_dry.js` (box finding, spot planning, jumps, roof, walls, unloaded); `crystal_dry.js`,
+  `goblin_dry.js` and `bal_dry.js` now have real barrier boxes.
+
 ## 2026-10-22: a planner that gives up on its first tick is asked again before walking
 
 ### Fixed
@@ -9,6 +56,15 @@
   via another keeper's floor, and only walk after that fails too.
 - Crystal Placer slot warps and the loot-spot warp ask once more on a give-up under 1.5s (Amber, 16:22).
 - Dry cases: `KEEPLEG=retry|via|walk` in `locate_dry.js`, `QUICKFAIL` / `LOOTFAIL` in `placer_dry.js`.
+
+## 2026-10-22: Precursor crystal walk no longer waits out nav's 15s stall
+
+### Fixed
+- 4 of 136 Precursor runs spent ~15s on the 17-block slab walk (normally ~1.5s): nav parked ~0.5 from the slab and
+  kept reporting "awaiting a path", which skipped the parked check. Standing still within 0.6 for 10 ticks now
+  stops nav and claims even while it's awaiting a path, and logs nav's state when it does.
+- The 15s slab-walk timeout now also fires while nav is awaiting a path (it never could before).
+- New dry harness `dev/crystal_dry.js` (normal / stuck / far).
 
 ## 2026-10-22: item grabs stop waiting on nothing (user)
 

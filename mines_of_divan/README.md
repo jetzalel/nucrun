@@ -81,11 +81,13 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
    (`entity.interact` if the crosshair misses). Lines: `Excellent! You have returned the Scavenged ...`,
    `already restored`, `You found all of the items! Behold... the Jade Crystal!`, and the
    `haven't placed / already placed the Jade Crystal` replies (= this area is already done). 3 tries.
-5. **toClaim / look / claim**: the barrier cluster below centre + `(5, 17, 5)` is the crystal. Stand 6 blocks
-   out from it (flat), on whichever side is closest to where the last hand-in left you (floor in that column
-   picked so a straight look lands near pitch −40), face its centre, pitch random −45..−35, then jump and left
-   click on the first tick the jump stops rising, same as the goblin queen. Repeats until `CRYSTAL FOUND` (or
-   `already placed this crystal`), retrying a refusal for 6 s.
+5. **toClaim / claim**: the crystal is the 11x13x11 barrier box at the scanner point + `(-1, 0, -1)` (its max corner
+   is centre + `(5, 17, 5)`). The claim spot is its roof by etherwarp when all four items were carried and you have
+   an etherwarp item (wins over a ground spot up to 20 blocks closer; a planner that won't warp there falls back to
+   a ground spot), otherwise the cheapest floor block in reach. Any spot with a barrier within 3.5 blocks counts as
+   arrived. Then aim at the nearest visible barrier and left click with the crosshair on the box (a jump click only
+   when nothing is in reach standing). Repeats until `CRYSTAL FOUND` (or `already placed this crystal`), retrying a
+   refusal for 6 s. Untested in game (no dry case reaches the claim yet).
 
 ## Unverified, check these first in game
 

@@ -18,11 +18,11 @@ global.ButtonSetting = (n, d, fn) => ({ n, fn });
 const SETTING_VALUES = { "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v, dependsOn() { return this; } });
 global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
-// cage anchor (700, 51, 466): barriers x 695..705 z 461..471 on two layers
-const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && (y === 51 || y === 52);
+// cage anchor (700, 51, 466): the topaz crystal's 11x13x11 barrier box, x 695..705 y 51..63 z 461..471
+const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && y >= 51 && y <= 63;
 // LAVA=1: knocked off the ledge into lava 5 shots into the fight, back on the ledge the next tick
 let fellAt = 0;
-global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51, eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
+global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51 || barrier(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
@@ -82,18 +82,26 @@ starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
   const t = (now - 1e6) / 1000;
-  // GROW=1: he respawns on his spawn block one size a second (1 -> 576 over 24s) and only roams once grown;
+  // GROW=1: he respawns on his spawn block one size a second (1 -> 625 over 25s) and only roams once grown;
   // GROW=26: grows to his usual full 676; SHRINK=1: someone else kills him as we arrive (676 down one size a second)
-  if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(process.env.GROW === "1" ? 24 : +process.env.GROW, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
+  if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(process.env.GROW === "1" ? 25 : +process.env.GROW, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
   // ARRIVE=one: he's at size 1 when we get there and grows from it; ARRIVE=full: already full and sitting on his spawn
   else if (process.env.ARRIVE === "one") { const size = Math.min(26, Math.max(1, Math.floor(t - 1))); if (shots === 0) bal.health = bal.maxHealth = size * size; }
   else if (process.env.ARRIVE === "full") { if (shots === 0) bal.health = bal.maxHealth = 676; }
   // HIT=1: alive and up, someone's hit knocks him down a size (529 -> 484 0.25s apart) on the way in (2026-10-21)
   else if (process.env.HIT) { if (shots === 0) bal.health = bal.maxHealth = t < 2.75 ? 529 : 484; }
+  // SNAP=arrive: others are fighting him as we get there (roaming, knocked down to size 24, so not ours to start on),
+  // then their kill: his death teleport onto the spawn block (702 51 482) and a shrink there one size a second
+  else if (process.env.SNAP === "arrive") {
+    if (t < 3) Object.assign(bal, { x: 712, z: 482, health: 576, maxHealth: 576 });
+    else { const size = Math.max(1, 24 - Math.floor(t - 3)); Object.assign(bal, { x: 702, z: 482, health: size <= 1 ? 0.1 : size * size }); }
+  }
   else if (process.env.SHRINK) { const size = Math.max(1, 26 - Math.floor(t)); bal.health = size <= 1 ? 0.1 : size * size; }
   else {
-    if (t > 4 && bal.health < 576 && shots === 0) { bal.health = 576; bal.maxHealth = 576; }
-    if (t > 6) { bal.x = 705; }
+    if (t > 4 && bal.health < 625 && shots === 0) { bal.health = 625; bal.maxHealth = 625; }
+    if (t > 6 && !bal.killed) { bal.x = 705; }
+    // SNAP=fight: he roams 10 out while we fight, so our kill's teleport onto the spawn block is a real jump
+    if (process.env.SNAP === "fight" && t > 4 && !bal.killed) bal.x = 712;
     // ROAM=1: once fighting he wanders off the cage's -x side; ROAM=diag: out by the -x/+z corner, past -x by only 1
     if (process.env.ROAM && t > 7 && !bal.killed) Object.assign(bal, process.env.ROAM === "diag" ? { x: 690, z: 475 } : { x: 680, z: 470 });
   }
@@ -106,6 +114,8 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   const shrink = () => { const size = Math.round(Math.sqrt(bal.health)); bal.health = (size - 1) * (size - 1); };
   if (shots >= Number(process.env.KILLSHOTS || 20) && !bal.killed) {
     bal.killed = true;
+    // SNAP=fight: our kill teleports him back onto his spawn block before the shrink
+    if (process.env.SNAP === "fight") Object.assign(bal, { x: 702, z: 482 });
     if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
   }
   if (bal.shrinkAt && now >= bal.shrinkAt) { bal.shrinkAt = 0; shrink(); }

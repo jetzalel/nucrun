@@ -58,8 +58,30 @@ The standalone module folders keep working on their own.
   Only Divan has it so far (its Tools From Storage step); the jungle key and precursor apparatus will reuse it with
   an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
 - `runstat.js`: **shared run stats, identical in every module** (see below).
+- `crystal.js`: **shared crystal box, identical in every module that claims** (see below).
 - `loadout.js`: **shared** `/loadout` swap (`createLoadoutSwap({ log, say }).tick(n)` → null while working, then
   `{ ok, why }`); tracks the equipped loadout from `Equipped Loadout N` chat in every copy. Bal and Divan use it.
+
+## Crystal claims (`crystal.js`)
+
+Every crystal sits in an 11x13x11 box of barriers (Bal's cage is the Topaz one; each nucleus slot has one too), and
+a left click on **any** of its barriers claims it. Claims are planned from the box, never from a recorded spot:
+
+```js
+const { box, why } = crystal.findBox("Jade", { hint, anchors }); // box.from: "barriers" (checked) | "estimate" (unloaded)
+const { spots } = crystal.planSpots(box, { from, roof, preferRoof }); // cheapest first: { feet, support, jump, roof, aim }
+crystal.reachNow(box, { reach });   // a barrier clickable from here (standing, or at a jump's peak), or null
+const click = crystal.createClaimClick({ log, box }); // tick(): null | { clicked: true, block, jump } | { clicked: false, why }
+```
+
+`BOXES` holds each box's min corner from the structure scanner point (measured 2026-10-22: Jungle Temple (50, -42,
+15), Precursor City (-21, 4, 16), Goblin Queen (-2, 4, -2), Mines of Divan (-1, 0, -1), Bal (-5, 0, -5) but Bal's
+point drifts, so `bal_starter` uses its cage). A box reads solid barrier while the crystal is hidden; once it shows,
+its middle fills with the crystal model as blocks (`shown()`). Walks stop once `reachNow` finds a barrier within
+`STOP_REACH`; the click picks the barrier again from where you stopped and only goes out with the crosshair on the
+box. A spot is a jump one only when nothing is in reach standing; the jump's look is set for the peak's eye before
+jumping, because a claim never turns mid-air. Roof spots (an etherwarp landing on the box) are offered when a module
+passes `roof: true` (Goblin, Divan); Jungle and Precursor only walk.
 
 ## Run stats and retries (`runstat.js`)
 
@@ -223,6 +245,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   compon-` then `Wait a minute. This will work just fine.`; a refusal is `That's not one of the components I need!
   Bring me one of the missing components:` (same opening, so never match the bare prefix).
 - Crystal claim success chat: `✦ CRYSTAL FOUND (n/5)`. Already claimed: `You have already placed/obtained this Crystal`.
+- Crystal hitbox: an 11x13x11 barrier box around each crystal; any barrier of it takes the claim click (see
+  `crystal.js`). Claims seen working from 0.3 to 1.9 blocks out, from the side, the roof and below it.
 - Placing one in the nucleus: `✦ You placed the Sapphire Crystal!`; all five placed gives `CRYSTAL NUCLEUS LOOT
   BUNDLE` and `Pick it up near the Nucleus Vault!`. `/warp nucleus` lands at (513.5, 106, 526.5).
 - Nucleus slots: five columns of 3 hologram stands at y 110.15 / 110.52 / 110.89, at (547.5, 529.5), (547.5, 497.5),
@@ -258,6 +282,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   (size 28), even with his nametag up (read 200 and 576 in a fight). Yogs are magma cubes too: one near his spawn
   read 1024/1024 (size 32), then 34949 once its tag loaded, and got locked and shot. Any cube over 900 hp is ruled out
   for the lobby (`couldBeBal`), including a remembered id.
+  Killed anywhere, he teleports onto his spawn block and shrinks there (the run reads that jump as the death). The fight
+  only starts at size 25+ (user): a smaller Bal is usually someone else's kill already shrinking.
 
 ## Testing
 

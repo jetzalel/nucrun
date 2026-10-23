@@ -1,15 +1,16 @@
 # Precursor module (Nucleus run)
 
-Lost Precursor City: hand Professor Robot the Precursor Apparatus, walk onto the slab in front of the
-Sapphire crystal, face it and claim it. Sits beside `jungle_temple/` and will run under the nuc run governor,
+Lost Precursor City: hand Professor Robot the Precursor Apparatus, walk into reach of the Sapphire crystal's
+barrier box and click one of its barriers. Sits beside `jungle_temple/` and will run under the nuc run governor,
 which is responsible for having the apparatus in the inventory. First in-game run 2026-10-14 16:17: crystal claimed in 20.3 s from the nucleus (before the bridge change).
 
 ## Files
 
 | File | What it does |
 |---|---|
-| `main.js` | Logs Professor Robot's spot, measures the crystal slab from it, modules, event hooks, waypoints |
-| `run.js` | **Precursor Run**: robot → apparatus → crystal slab → look → claim |
+| `main.js` | Logs Professor Robot's spot, finds the crystal's barrier box, modules, event hooks, waypoints |
+| `run.js` | **Precursor Run**: robot → apparatus → into reach of the crystal box → claim |
+| `crystal.js` | Shared crystal box: find it, plan where to stand, aim and click (identical copy in every module that claims) |
 | `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
 | `travel.js` | Shared nuc run travel (identical copy in every module) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
@@ -21,7 +22,7 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 ## Modules (QOL category)
 
 - **Precursor Waypoints**: main module, its toggle gates every hook. Logs the robot once he's loaded
-  (cyan outline) and fills the crystal slab (blue). Both follow the robot into each new lobby on their own.
+  (cyan outline) and outlines the top middle of the crystal's box (blue). Both follow the robot into each new lobby on their own.
   The robot spot survives script reloads in the same lobby (same persistence as the jungle).
 - **Precursor Run**: start anywhere in the lobby, the nucleus included, once the robot has been logged. Needs a Precursor Apparatus anywhere in the inventory, unless it was already handed in this lobby
 - **Precursor Grabber** (off by default), **Apparatus Amount** (1-10) and **Apparatus Slot** (1-9, default 9): first thing the run
@@ -44,11 +45,9 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
 
 - Robot spot = feet block of Professor Robot. His nameplate is usually a hologram stand above an unnamed body,
   so the lowest entity within 1.2 blocks under the nameplate is taken as his feet.
-- Crystal slab = robot + (-10, 2, 15), built in (measured from 648 114 764 in the lobby where the robot stood at
-  658 112 749, matched in others). A `crystalOffset` saved by an older version still wins.
-  Assumes the city is never rotated between lobbies, same as the jungle temple.
-- Standing on a bottom slab puts your feet at slab y + 0.5. If the block isn't a slab (or the given y is the
-  air above one) the run falls back to a full block. The arrival check is flat distance only.
+- Crystal box = the 11x13x11 barrier box at the structure scanner point (= the robot's feet block) + (-21, 4, 16),
+  checked against the barriers (2026-10-22: 629..639 119..131 637..647 with the robot at 650 115 621). Assumes the
+  city is never rotated between lobbies, same as the jungle temple. A saved `crystalOffset` is no longer read.
 
 ## The run
 
@@ -65,16 +64,19 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
    counts. A click that didn't go out (`leftClick()` false) is retried next tick, not counted. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
    `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as
    taken too. With no apparatus at all the run clicks him once to check, and stops only if he doesn't say that.
-4. **toCrystal**: straight W walk with yaw re-aim and coast release, the same as the jungle crystal walk.
-   Uses nav from the start if it's over 25 blocks or there's no straight line, and falls back to nav after
-   a 0.5 s stall or 6 s.
-5. **look**: yaw 44–47, pitch −16 to −7 (picked once per run). Starts while coasting.
-6. **claim**: left click, success on `CRYSTAL FOUND`. A `haven't earned this Crystal` reply is retried for 6 s
-   (the robot is still talking after the hand-in), with up to 5 clicks.
+4. **toCrystal**: finds the box (waits up to 3 s for it to load) and plans the cheapest floor block in reach of it
+   from where you are, then the straight W walk with yaw re-aim and coast release, the same as the jungle crystal
+   walk. Uses nav from the start if it's over 25 blocks or there's no straight line, and falls back to nav after
+   a 0.5 s stall or 6 s. Stops as soon as a barrier of the box is within 3.5 blocks, wherever that is.
+5. **claim**: aims at the nearest barrier visible from where it stopped (a jump click only if nothing is in reach
+   standing), clicks with the crosshair on the box, success on `CRYSTAL FOUND`. A `haven't earned this Crystal`
+   reply is retried for 6 s (the robot is still talking after the hand-in), with up to 5 clicks. Nothing in reach
+   plans again from there (retry).
 
 Verified 16:17: hand-in line `That's not one of the compon-` with the apparatus held, then "Wait a minute. This
 will work just fine."; left click on the barrier at (647, 116, 765) claims (`✦ CRYSTAL FOUND (2/5)`, Sapphire).
-The slab is only measured when the crystal walk starts, since it reads `void_air` from the nucleus.
+The box is only checked when the crystal walk starts, since it reads `void_air` from the nucleus. Claims logged by
+the crystal_scan probe 2026-10-22: the box's corner barrier 639 119 637 from 1.6-1.9 out, first click every time.
 
 ## Retries, status line, summary
 

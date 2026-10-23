@@ -1,5 +1,6 @@
-// robot -> hand in the Precursor Apparatus -> straight walk onto the crystal slab -> face the crystal -> claim
+// robot -> hand in the Precursor Apparatus -> walk into reach of the crystal's barrier box -> aim at a barrier -> claim
 const createTravel = require("./travel");
+const crystal = require("./crystal");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
@@ -34,16 +35,17 @@ const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
 const STALL_MOVE = 0.01;
 const CRYSTAL_ARRIVAL = 0.3;
-// nav can park on the slab without ever reporting finished (stood 13s at 0.41 once)
+// nav can park beside the spot without ever reporting finished (stood 13s at 0.41 once)
 const CRYSTAL_NAV_PARKED = 0.6;
+// a box that hasn't loaded when the walk starts gets this long before the run gives up on it
+const BOX_WAIT_MS = 3000;
 const CRYSTAL_STALL_TICKS = 10;
 const CRYSTAL_DIRECT_TIMEOUT_MS = 6000;
 const CRYSTAL_NAV_TIMEOUT_MS = 15000;
 // past this, or with no straight line, nav does the whole walk instead of W
 const DIRECT_WALK_MAX = 25;
-// user's look for the claim, which is also roughly the walking direction from the robot
-const CLAIM_YAW = [44, 47];
-const CLAIM_PITCH = [-16, -7];
+// pitch held while walking at the box; the claim aim is picked on arrival
+const WALK_PITCH = [-12, -4];
 const CLAIM_CLICKS = 5;
 // the robot talks for a few seconds after the hand-in, so an early refusal gets retried
 const CLAIM_PATIENCE_MS = 6000;
@@ -129,8 +131,9 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     travel: { to: "travel", reset: () => ({ approachWalk: false }) },
     approach: { to: "travel", reset: () => ({ approachWalk: false, walk: null }) },
     give: { to: "approach", reset: () => ({ approachWalk: false, tries: 0, clickedAt: 0, aimedAt: 0, walk: null }) },
-    toCrystal: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
-    look: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null }) },
+    toCrystal: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null, claimSpot: null }) },
+    // no barrier in reach where it stopped: plan again from there
+    claim: { to: "toCrystal", reset: () => ({ crystalMode: null, claimLookAt: 0, walk: null, claimSpot: null }) },
   };
 
   function recover(reason) {
@@ -256,15 +259,15 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     return Math.hypot(e.x - (run.origin.x + 0.5), e.z - (run.origin.z + 0.5)) < 1.5;
   }
 
-  // a bottom slab tops out half a block up, so you stand at y + 0.5; full blocks (or the air above a slab) get + 1
-  function standPoint(spot) {
-    for (const y of [spot.y, spot.y - 1]) {
-      const id = world.blockAt(spot.x, y, spot.z);
-      if (/slab/.test(id)) return { x: spot.x + 0.5, y: y + 0.5, z: spot.z + 0.5, block: id, blockY: y };
-    }
-    const solid = world.isSolid(spot);
-    const y = solid ? spot.y + 1 : spot.y;
-    return { x: spot.x + 0.5, y, z: spot.z + 0.5, block: world.blockAt(spot.x, solid ? spot.y : spot.y - 1, spot.z), blockY: y - 1 };
+  // the crystal's box and the cheapest spot in reach of it from here; null while the box isn't loaded
+  function planClaim() {
+    const res = getCrystal();
+    if (!res.box || res.box.from !== "barriers") return { why: res.why };
+    const plan = crystal.planSpots(res.box, { from: player.pos() });
+    const best = plan.spots[0];
+    if (!best) return { why: `no floor in reach of the ${crystal.describeBox(res.box)}` };
+    tracer.log("CRYSTAL", `${crystal.describeBox(res.box)} (${res.why}), crystal ${crystal.shown(res.box) ? "showing" : "hidden"}, ${plan.spots.length} spots in ${plan.ms}ms, best ${crystal.describeSpot(best)}`);
+    return { box: res.box, spot: best };
   }
 
   function trackStall() {
@@ -279,11 +282,20 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
   }
 
+  // turns toward the planned barrier while coasting in, so the claim aim has little left to do
   function startClaimLook(why) {
     if (run.claimLookAt) return;
     run.claimLookAt = Date.now();
-    rotation.generalRotateToYawPitch(run.claimYaw, run.claimPitch);
-    tracer.log("ROTATE", `claim look (${why}) yaw=${run.claimYaw.toFixed(2)} pitch=${run.claimPitch.toFixed(2)}`);
+    const a = run.claimSpot.aim.aim;
+    rotation.generalRotateToVec(a.x, a.y, a.z);
+    tracer.log("ROTATE", `toward the box (${why})`);
+  }
+
+  // in reach already (standing, or by jump when the spot itself is a jump one): no need to park on the exact spot
+  function inReachHere() {
+    if (!player.onGround() || run.stepTicks % 2) return false;
+    const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
+    return !!r && (!r.jump || run.claimSpot.jump);
   }
 
   // releases W on the tick whose predicted coasting stop lands closest to the target; true once released
@@ -305,14 +317,15 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
 
   function startCrystalNav(why) {
     player.resetWASD();
-    const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
     const t = run.stand;
-    const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
+    const endLook = run.claimSpot.aim.aim;
     const started = walk({ x: t.x, y: t.y, z: t.z }, { arrivalRange: CRYSTAL_ARRIVAL, endLook });
     tracer.log("CRYSTAL", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
-    if (!started) return finish(false, "no path to the crystal slab");
+    if (!started) return finish(false, "no path to the crystal's claim spot");
     run.crystalMode = "nav";
     run.crystalNavAt = Date.now();
+    run.stall = 0;
+    run.lastPos = player.pos();
   }
 
   const STEPS = {
@@ -423,12 +436,27 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     // straight W at the slab like the jungle crystal walk; nav takes over on a stall, a timeout or a long walk
     toCrystal() {
       if (Date.now() < run.walkAt) return;
-      if (!run.crystalMode) run.stand = standPoint(run.spot);
+      if (!run.claimSpot) {
+        const plan = planClaim();
+        if (!plan.box) {
+          if (elapsed() > BOX_WAIT_MS) return finish(false, `crystal box not found: ${plan.why}`);
+          return;
+        }
+        run.box = plan.box;
+        run.claimSpot = plan.spot;
+        run.stand = { ...plan.spot.feet };
+      }
       const target = run.stand;
       const d = flatDist(player.pos(), target);
+      if (run.crystalMode !== "settle" && inReachHere()) {
+        nav.stop();
+        tracer.log("CRYSTAL", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
+        run.crystalMode = "settle";
+        startClaimLook("in reach");
+      }
       if (!run.crystalMode) {
         const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target) && floorAlong(player.pos(), target);
-        tracer.log("CRYSTAL", `to ${fmt(target)} on ${run.stand.block} dist=${d.toFixed(2)} straight=${straight}`);
+        tracer.log("CRYSTAL", `to ${fmt(target)} dist=${d.toFixed(2)} straight=${straight}`);
         if (straight) run.crystalMode = "direct";
         else return startCrystalNav("no straight walk");
       }
@@ -440,7 +468,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         } else {
           const yaw = yawTo(target);
           if (run.stepTicks % 3 === 1 && Math.abs(yawDelta(yaw, normYaw(player.yaw()))) > 3) {
-            rotation.generalRotateToYawPitch(yaw, run.claimPitch);
+            rotation.generalRotateToYawPitch(yaw, run.walkPitch);
           }
           player.setKey("forward", true);
           if (coastRelease(target)) {
@@ -458,13 +486,18 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       }
 
       if (run.crystalMode === "nav") {
-        if (walkFailed()) return finish(false, `path to the crystal slab failed at ${fmt(player.pos())}`);
-        if (nav.awaitingPath() || !walkSettled()) return;
+        if (walkFailed()) return finish(false, `path to the crystal's claim spot failed at ${fmt(player.pos())}`);
+        if (!walkSettled()) return;
+        if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) return finish(false, `never reached the crystal's claim spot (dist ${d.toFixed(2)})`);
+        const close = d <= CRYSTAL_NAV_PARKED && player.onGround();
+        const stood = trackStall() >= CRYSTAL_STALL_TICKS;
+        // nav can sit "awaiting a path" beside the slab until its own ~15s timeout (4 of 136 runs by 2026-10-22)
+        if (nav.awaitingPath() && !(close && stood)) return;
         const released = coastRelease(target);
-        const parked = d <= CRYSTAL_NAV_PARKED && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED;
-        if (!released && !nav.finished() && !parked && d > CRYSTAL_ARRIVAL) {
-          if (Date.now() - run.crystalNavAt > CRYSTAL_NAV_TIMEOUT_MS) finish(false, `never reached the crystal slab (dist ${d.toFixed(2)})`);
-          return;
+        const parked = close && (stood || Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED);
+        if (!released && !nav.finished() && !parked && d > CRYSTAL_ARRIVAL) return;
+        if (parked && !released && !nav.finished()) {
+          tracer.log("CRYSTAL", `nav parked ${d.toFixed(2)} out without finishing after ${Date.now() - run.crystalNavAt}ms (awaitingPath=${nav.awaitingPath()} nodes=${nav.remainingNodes()} stillTicks=${run.stall}), taking it`);
         }
         if (!released) nav.stop();
         run.crystalMode = "settle";
@@ -475,19 +508,10 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       player.setKey("sprint", false);
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED || !player.onGround()) return;
       const p = player.pos();
-      tracer.log("CRYSTAL", `on the slab at ${fmt(p)} dist=${d.toFixed(3)} feetY-standY=${(p.y - target.y).toFixed(3)}`);
+      tracer.log("CRYSTAL", `stopped at ${fmt(p)} ${d.toFixed(3)} from the planned spot`);
       // a walk that "finished" somewhere else must not end in clicks at nothing
-      if (d > 1.5) return finish(false, `stopped ${d.toFixed(1)} blocks from the crystal slab, not clicking from there`);
-      enter("look");
-    },
-
-    look() {
-      startClaimLook("standing");
-      // the rotation engine can report done on the tick a target is set, so give it 0.1s first
-      if (Date.now() - run.claimLookAt < 100 || !rotation.generalIsDone()) {
-        if (elapsed() > 3000) finish(false, "claim rotation never finished");
-        return;
-      }
+      if (!crystal.reachNow(run.box)) return finish(false, `stopped ${d.toFixed(1)} blocks from the claim spot with no barrier of the box in reach`);
+      run.clicker = crystal.createClaimClick({ log: tracer.log, box: run.box });
       enter("claim");
     },
 
@@ -506,12 +530,14 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         if (!crystalStillNeeded("Sapphire")) return finish(true, `clicked the crystal ${run.clicks}x, no claim line, but the tab list has the Sapphire`);
         return finish(false, `crystal never claimed: ${run.clicks} clicks, no claim line, the tab list still says Sapphire not found`);
       }
-      const block = player.mouseOverBlock();
-      const ent = entity.mouseOver();
-      if (!player.leftClick()) return;
+      const res = run.clicker.tick();
+      if (!res) return;
+      run.clicker.reset();
+      if (!res.clicked) return finish(false, res.why);
       run.clicks++;
       if (!run.claimedAt) run.claimedAt = Date.now();
-      tracer.log("CLAIM", `left click #${run.clicks} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
+      const b = res.block;
+      tracer.log("CLAIM", `${res.jump ? "jump " : ""}left click #${run.clicks} on (${b.x},${b.y},${b.z}) from ${fmt(player.pos())}${refused ? " (after a refusal)" : ""}`);
       // a refusal usually means he's still talking, so wait longer before the next try
       run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
     },
@@ -534,7 +560,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         return;
       }
       const origin = getOrigin();
-      const spot = getCrystal();
       if (!origin) {
         const l = createLocate({ log: tracer.log, match: STRUCTURE, what: "Professor Robot", ready: () => getOrigin() !== null });
         if (!l.begin()) return finishEarly("Professor Robot not logged yet and Polinex's structure scanner hasn't found Precursor City (turn its scanner on, or get him loaded)");
@@ -542,11 +567,10 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         say("Professor Robot not logged yet, heading for the structure scanner's Precursor City");
         return;
       }
-      if (!spot) return finishEarly("Professor Robot not placed yet, so there is no crystal spot");
       const app = findApparatus();
       const robot = findRobot(origin);
-      const stand = standPoint(spot);
-      tracer.log("SETUP", `robot=${JSON.stringify(origin)} crystal=${JSON.stringify(spot)} stand=${fmt(stand)} on ${stand.block}@y${stand.blockY} `
+      const box = getCrystal();
+      tracer.log("SETUP", `robot=${JSON.stringify(origin)} crystal ${box.box ? crystal.describeBox(box.box) : "box not found"} (${box.why}) `
         + `apparatusSlot=${app.hotbar} apparatusAnywhere=${app.anywhere} robotEntity=${robot ? `${robot.id}@${fmt(robot)}` : "not in sight"} from ${fmt(player.pos())}`);
       // it may already be handed in this lobby, so no apparatus isn't a reason to stop yet
       if (app.anywhere === 0) say("no Precursor Apparatus, checking whether it was already handed in");
@@ -555,9 +579,9 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       tracer.log("SETUP", `travel to ${fmt(travelTarget)} ${world.blockAt(travelTarget.x, travelTarget.y, travelTarget.z)}`
         + `${travelTarget.unloaded ? " (his area isn't loaded yet)" : travelTarget.fallback ? " (no free block beside him, using his own)" : ""}`);
       run = {
-        step: null, origin, robot, stand, spot, travelTarget, trip: null, approachWalk: false, apparatusSlot: app.hotbar, hadApparatus: app.anywhere > 0, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
+        step: null, origin, robot, stand: null, box: null, claimSpot: null, clicker: null, travelTarget, trip: null, approachWalk: false, apparatusSlot: app.hotbar, hadApparatus: app.anywhere > 0, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
-        claimYaw: rand(CLAIM_YAW[0], CLAIM_YAW[1]), claimPitch: rand(CLAIM_PITCH[0], CLAIM_PITCH[1]),
+        walkPitch: rand(WALK_PITCH[0], WALK_PITCH[1]),
       };
       if (!stats.active()) stats.begin();
       enter("travel");

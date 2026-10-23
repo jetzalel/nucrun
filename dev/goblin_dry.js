@@ -1,5 +1,7 @@
 // goblin dry run: start 3 blocks flat from the king but 8 below his platform; the planner fails once, the king answers
-// "You must hurry!" (stench already on), the den is ~125 blocks away. usage: node goblin_dry.js <goblin_holdout dir>
+// "You must hurry!" (stench already on), the den is ~125 blocks away: the crystal's barrier box (513 123 611 .. 523 135
+// 621) beside a floor patch is out of the 96-block loaded range at the start, so the first claim spot is an estimate on
+// its roof, planned again once it loads. usage: node goblin_dry.js <goblin_holdout dir>
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 let now = 1e6; Date.now = () => now;
@@ -26,19 +28,27 @@ let clicksSeen = 0;
 const P = { x: 388.5, y: 89, z: 604.5, px: 388.5, pz: 604.5 };
 const K = { id: 66490, name: "King Yolkar", x: 385.5, y: 97, z: 605.5 };
 const plat = (x, y, z) => y === 96 && x >= 380 && x <= 390 && z >= 600 && z <= 610;
-const solid = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return y < 89 || plat(x, y, z) || (y === 122 && Math.abs(x - 509) < 4 && Math.abs(z - 616) < 4); };
+const BOX = { x: 513, y: 123, z: 611 };
+const inBox = (x, y, z) => x >= BOX.x && x <= BOX.x + 10 && y >= BOX.y && y <= BOX.y + 12 && z >= BOX.z && z <= BOX.z + 10;
+const solid = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return y < 89 || plat(x, y, z) || inBox(x, y, z) || (y === 122 && Math.abs(x - 509) < 4 && Math.abs(z - 616) < 4); };
+const loaded = (x, z) => Math.hypot(x - P.x, z - P.z) <= 96;
 global.world = {
-  blockAt: (x, y, z) => (Math.hypot(x - P.x, z - P.z) > 96 ? "minecraft:void_air" : solid(x, y, z) ? "minecraft:stone" : "minecraft:air"),
-  blockState: (p) => (Math.hypot(p.x - P.x, p.z - P.z) > 96 ? null : {}),
-  isSolid: (p) => solid(p.x, p.y, p.z), canWalkBetween: () => true,
+  blockAt: (x, y, z) => (!loaded(x, z) ? "minecraft:void_air" : inBox(x, y, z) ? "minecraft:barrier" : solid(x, y, z) ? "minecraft:stone" : "minecraft:air"),
+  blockState: (p) => (loaded(p.x, p.z) ? {} : null),
+  isSolid: (p) => loaded(p.x, p.z) && solid(p.x, p.y, p.z), canWalkBetween: () => true,
+  eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }),
 };
+// the crosshair lands on the block the last rotation aimed into
+let lastAim = null;
 const level = () => Math.abs(P.y - 97) < 2;
 global.player = { pos: () => ({ x: P.x, y: P.y, z: P.z }), x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionZ: () => 0, yaw: () => 270, pitch: () => 0,
   itemInfo: (s) => inv[s], etherwarpSlot: () => 1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, heldItemName: () => (inv[held] || {}).name || "",
+  mouseOverBlock: () => (lastAim && inBox(lastAim.x, lastAim.y, lastAim.z) ? lastAim : null), isKeyDown: () => false, motionY: () => 0,
+  leftClick: () => { if (lastAim && inBox(lastAim.x, lastAim.y, lastAim.z)) chat.push({ ms: now + 150, text: "✦ CRYSTAL FOUND (2/5)" }); logs.push(`FAKE left click on ${JSON.stringify(lastAim)}`); return true; },
   rightClick: () => { if (level() && ++clicksSeen > SILENT) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; },
   resetWASD() {}, setKey() {}, health: () => 40, onGround: () => true };
 global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOver: () => (level() ? K : null), visiblePointOn: () => ({ x: K.x, y: 98.4, z: K.z }), standingPosOf: () => null, interact: () => true };
-global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
+global.rotation = { generalRotateToVec: (x, y, z) => { lastAim = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
   distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3),
@@ -80,17 +90,16 @@ global.etherwarp = {
 const tracer = { start() {}, stop(r) { logs.push("STOP " + r); }, log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), chatSince: (ms, re) => chat.find((c) => c.ms >= ms && c.ms <= now && re.test(c.text)) || null };
 function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js")); return m.exports; }
 const createRunner = load("run.js");
-const den = { claim: { x: 509.7, y: 123, z: 616.15, yaw: 270, pitch: -25 }, transform: "rot 0", aim: { x: 512.5, y: 126.5, z: 616.5 }, from: "scan" };
+const C = load("crystal.js");
+const den = { transform: "rot 0", seat: { x: 518, y: 125, z: 616 }, aim: { x: 518.5, y: 126.5, z: 616.5 }, from: "scan" };
 let ended = null;
-const estimate = { ...den, claim: { ...den.claim, z: den.claim.z + 6 }, from: "structure" };
-const getDen = () => (process.env.GOBLIN_DENMOVE && now - 1e6 < 7000 ? estimate : den);
-const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), getDen, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff" });
+const box = () => C.findBox("Amber", { min: BOX, what: "test den" });
+const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff", box });
 r.start();
 for (let i = 0; i < 20 * 120 && r.running(); i++) {
   now += 50; P.px = P.x; P.pz = P.z;
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 0.25) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   r.tick();
-  if (logs.some((l) => /RUN step look|step claim/.test(l))) break;
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|ROUTE|FAKE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped/.test(l)).map((l) => l.slice(0, 190)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|ROUTE|FAKE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped|CLAIM/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
 console.log(`=> ended=${ended} at (${P.x.toFixed(1)}, ${P.y.toFixed(1)}, ${P.z.toFixed(1)})`);

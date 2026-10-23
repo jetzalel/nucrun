@@ -10,6 +10,8 @@
 // only a click from off its column opens it
 // HUNT=walled (divan): the chest sits on the floor behind a gold block at feet height, the run pressed against the
 // block (10-21 19:21); the line to the chest's middle hits the gold, only its top shows over it
+// KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
+// pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -71,6 +73,7 @@ const blockAt = (x, y, z) => {
     for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b < y && y < c.y + b + 3 && c.z + d === z) return "minecraft:air";
   }
   if (process.env.HUNT && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 60) return y < lobby.center.y - 21 ? "minecraft:stone" : "minecraft:air";
+  if (pit && x === pit.x && z === pit.z && y >= pit.y && y < lobby.center.y) return "minecraft:air";
   // the keepers' floor, so their legs can be warped
   if (process.env.KEEPLEG && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 40) return y < lobby.center.y ? "minecraft:smooth_stone" : "minecraft:air";
   // only chunks within 96 blocks are loaded
@@ -148,7 +151,8 @@ global.world = {
   isSolid: (p) => !/air/.test(blockAt(p.x, p.y, p.z)),
   eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }),
 };
-let navT = null, navRange = 1, hunt = null;
+let navT = null, navRange = 1, hunt = null, pit = null;
+const pitClimb = () => pit && process.env.KEEPLEG === "pit" && navT.y > P.y && Math.hypot(navT.x - P.x, navT.z - P.z) <= 1.5;
 global.nav = {
   walkTo(t, o) {
     if (hunt && process.env.HUNT === "idle" && !hunt.idled && Math.hypot(t.x - hunt.b.x - 0.5, t.z - hunt.b.z - 0.5) < 4) { hunt.idled = true; hunt.stuck = true; navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; return true; }
@@ -167,7 +171,14 @@ global.etherwarp = {
   pathfindTo(x, y, z) {
     if (LEG_FAILS && !legTarget && logs.some((l) => /step toKeeper/.test(l))) legTarget = `${x},${y},${z}`;
     if (legTarget === `${x},${y},${z}` && legFails < LEG_FAILS) { if (!warpFail) legFails++; warpFail = true; return false; }
-    if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+    if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5;
+    if (/^pit/.test(process.env.KEEPLEG || "") && !pit && logs.some((l) => /step toKeeper/.test(l))) {
+      const k = lobby.ents.reduce((a, e) => (Math.hypot(e.x - P.x, e.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? e : a));
+      pit = { x: Math.floor(k.x) + 2, y: k.y - 2, z: Math.floor(k.z) + 1 };
+      P.x = pit.x + 0.5; P.y = pit.y; P.z = pit.z + 0.5;
+      logs.push(`FAKE warp landed in the pit at ${P.x} ${P.y} ${P.z}, ${k.name} at ${k.x} ${k.y} ${k.z}`);
+    }
+    return true; },
   etherwarpTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 4) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; logs.push(`FAKE etherwarp landed on ${x} ${y} ${z}`); return true; },
   canReach: () => !!process.env.EWHUNT,
   stop() { warp = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail, range: () => 57,
@@ -193,7 +204,7 @@ function tick(n) {
     P.px = P.x; P.pz = P.z;
     if (navT && !(hunt && hunt.stuck)) {
       const d = Math.hypot(navT.x - P.x, navT.z - P.z);
-      if (d <= navRange) navT = null;
+      if (d <= navRange) { if (pitClimb()) P.y = navT.y; navT = null; }
       else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; }
     }
     // no stepping up in the fake: the gold block in front holds you 0.3 off its face
@@ -243,8 +254,8 @@ function runLobby(label, sx, sz) {
     if (st && (process.env.KEEPLEG ? /step give/ : /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/).test(st)) { lastStep = st; break; }
   }
   if (process.env.KEEPLEG) {
-    console.log(logs.filter((l) => /WARP|WARN|KEEPER|step /.test(l)).map((l) => l.slice(0, 220)).join("\n"));
-    console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "did NOT reach a give"}, leg planner fails ${legFails}`);
+    console.log(logs.filter((l) => /WARP|WARN|KEEPER|FAKE|step |stopped/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
+    console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "did NOT reach a give"}, leg planner fails ${legFails}, feet y ${P.y} (keeper floor ${lobby.center.y})`);
     process.exit(0);
   }
   if (process.env.HUNT && /step hunt/.test(lastStep)) { huntReplay(runMod); process.exit(0); }

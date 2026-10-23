@@ -4,6 +4,7 @@
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLoadoutSwap } = require("./loadout");
+const crystal = require("./crystal");
 
 // stand on the cage roof's edge row closest to bal, any block from -5 to +5 along it (user's lobby: anchor 692 41 673,
 // +z edge 687..697 54 678): shooting across the roof, the topaz crystal on it eats arrows
@@ -51,6 +52,16 @@ const SIZE_STEP_MS = 1000;
 // his full size (676 hp) until a fight shows it; one spawn read 841 (size 29)
 const FULL_SIZE_GUESS = 26;
 const SPAWN_RADIUS = 1;
+// shooting only starts at this size (hp size^2 = 625) or more: arriving as someone else's kill shrinks him from 676
+// through 625 to 576 got the run shooting at 576 and claiming a kill that wasn't ours (2026-10-22, user)
+const START_SIZE = 25;
+// killed anywhere, he teleports onto his spawn block and shrinks there: a jump this far this fast onto it is a death
+// (he sat 1.6 off the predicted spawn while shrinking, so the spawn check is looser than SPAWN_RADIUS)
+const SNAP_DIST = 3;
+const SNAP_SPEED = 10;
+const SNAP_SPAWN_RADIUS = 2;
+// a snap seen this recently (with no regrowth since) means he's dead or dying, never a fight to start
+const SNAP_HOLD_MS = 30000;
 // fallback end if his cube unloads: the entity and the tag both gone for a while
 const GONE_TICKS = 60;
 const TAG_RISE_DEFAULT = 15;
@@ -468,6 +479,9 @@ function toTravel(resume) {
   enter("travel");
 }
 
+// the cage anchor is the middle of the box's bottom layer
+const cageBox = () => crystal.boxAt({ x: cage.x - 5, y: cage.y, z: cage.z - 5 }, "barriers");
+
 // how far past an edge's row a point is, outward
 const edgeOut = (e, p) => (p.x - cage.x) * e.nx + (p.z - cage.z) * e.nz;
 const edgeToward = (p) => EDGES.reduce((best, e) => (edgeOut(e, p) > edgeOut(best, p) ? e : best));
@@ -778,6 +792,20 @@ function readPhase(prevHp, hp, prevAt) {
   stats.signal(sig);
 }
 
+// true on the read where his cube jumps onto the spawn block (his death teleport)
+function snapped(cube) {
+  const now = Date.now();
+  const prev = run.lastCube;
+  run.lastCube = { x: cube.x, z: cube.z, at: now };
+  if (!prev || !balSpawn || Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SNAP_SPAWN_RADIUS) return false;
+  const jump = Math.hypot(cube.x - prev.x, cube.z - prev.z);
+  const secs = Math.max(0.05, (now - prev.at) / 1000);
+  if (jump < SNAP_DIST || jump / secs < SNAP_SPEED) return false;
+  run.snapAt = now;
+  log("BOSS", `snapped onto his spawn block from ${jump.toFixed(1)} away in ${secs.toFixed(2)}s (hp ${cube.health}): killed`);
+  return true;
+}
+
 function isSizeSquare(hp) {
   if (hp <= DORMANT_HP) return true;
   const r = Math.round(Math.sqrt(hp));
@@ -814,6 +842,19 @@ function fightTick() {
     return enter("wait");
   }
   if (cube && cube.health > run.fightHp) run.fightHp = cube.health;
+  // the death teleport onto his spawn block ends the fight at once, before the shrink steps confirm it
+  if (cube && snapped(cube)) {
+    run.drop = null;
+    if (!run.shots) {
+      log("BOSS", "killed before we shot, waiting for the respawn");
+      run.hp = null;
+      run.fightHp = 0;
+      return enter("wait");
+    }
+    log("BOSS", `dead: cube ${run.cubeId} snapped onto his spawn block after ${run.shots} shots`);
+    fullSize = sizeOf(run.fightHp);
+    return toClaim();
+  }
   // shrink steps are whole size^2 values; arrow damage leaves fractions like 565.09. one whole step down can also be
   // a hit from someone else while he's alive, so a death needs a second, lower step, or the same low size held for
   // DEATH_HOLD_MS; a rise or a fraction (he's taking damage, so alive) calls it off
@@ -885,9 +926,12 @@ function trackBal() {
     log("BOSS", `locked cube ${cube.id} ${cube.type} at ${fmt(cube)} hp ${cube.health} (${how}) during ${run.step}`);
   }
   if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+  snapped(cube);
   if (cube.health !== run.hp) {
     log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
     const rising = run.hp != null && cube.health > run.hp;
+    // growing again is a respawn: the snap is history
+    if (rising) run.snapAt = 0;
     const onSpawn = !balSpawn || Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) <= SPAWN_RADIUS;
     // the first reading isn't a step, so its gap to the next one says nothing about his step time
     if (onSpawn && isSizeSquare(cube.health)) readPhase(run.hp, cube.health, run.hpStepped ? run.hpAt : 0);
@@ -945,13 +989,16 @@ const STEPS = {
       const steady = Date.now() - run.hpAt >= GROWN_MS;
       // at his full size on the spawn block (grown, or already full when we got here): no need to wait out steady
       const full = sizeOf(cube.health) >= fullSize;
-      if (cube.health > DORMANT_HP && (roaming || steady || full)) {
+      const bigEnough = sizeOf(cube.health) >= Math.min(START_SIZE, fullSize);
+      const dying = run.snapAt && Date.now() - run.snapAt < SNAP_HOLD_MS;
+      if (cube.health > DORMANT_HP && bigEnough && !dying && (roaming || steady || full)) {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
         run.fightAt = Date.now();
         return enter("fight");
       }
       if (run.stepTicks % 100 === 1 && cube.health <= DORMANT_HP) log("WAIT", `Bal dormant (hp ${cube.health}), waiting for him to spawn`);
+      else if (run.stepTicks % 100 === 1) log("BOSS", `Bal at hp ${cube.health}${dying ? ", snapped onto his spawn (killed), waiting for the respawn" : bigEnough ? "" : `, under size ${START_SIZE}: not starting the fight`}`);
       return;
     }
     if (run.stepTicks % 100 === 1) {
@@ -1000,9 +1047,8 @@ const STEPS = {
     loadoutStep(loadoutNo(returnLoadout), "claim");
   },
 
-  // face the claim block on the cage roof and click it, up to CLAIM_CLICKS times until the claim line shows
+  // face a roof barrier picked from where you stand and click it, up to CLAIM_CLICKS times until the claim line shows
   claim() {
-    const b = run.claim;
     if (run.firstClickAt) {
       const got = chatSince(run.firstClickAt, CRYSTAL_CLAIMED) || chatSince(run.firstClickAt, CRYSTAL_ALREADY);
       if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
@@ -1021,22 +1067,34 @@ const STEPS = {
       if (Date.now() - run.clickedAt < CLAIM_RETRY_MS) return;
     }
     if (!run.lookAt) {
+      // the cage is the topaz crystal's box: any barrier of it claims, so take the nearest one in reach
       const eye = world.eyePos();
-      const dist = Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z);
-      if (dist > CLICK_REACH) log("WARN", `claim block is ${dist.toFixed(2)} from the eye, past click reach`);
-      rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+      const pick = crystal.aimFrom(cageBox(), eye);
+      if (pick) {
+        run.claim = pick.cell;
+        run.claimAim = pick.aim;
+      } else {
+        const c = run.claim;
+        run.claimAim = { x: c.x + 0.5, y: c.y + 0.5, z: c.z + 0.5 };
+      }
+      const b = run.claim, a = run.claimAim;
+      const dist = Math.hypot(a.x - eye.x, a.y - eye.y, a.z - eye.z);
+      if (!pick) log("WARN", `no roof barrier in reach from ${fmt(player.pos())}, facing the edge's claim block ${b.x} ${b.y} ${b.z} (${dist.toFixed(2)} from the eye)`);
+      else if (dist > CLICK_REACH) log("WARN", `claim block is ${dist.toFixed(2)} from the eye, past click reach`);
+      rotation.generalRotateToVec(a.x, a.y, a.z);
       run.lookAt = Date.now();
       log("CLAIM", `facing ${b.x} ${b.y} ${b.z} ${world.blockAt(b.x, b.y, b.z)}, ${dist.toFixed(2)} from the eye${run.claimClicks ? ` (no reply to click ${run.claimClicks}, trying again)` : ""}`);
       return;
     }
+    const b = run.claim;
     if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
     const block = player.mouseOverBlock();
-    // only a click with the crosshair on the claim block gets a reply: every "on nothing" click went unanswered
-    const onIt = block && block.x === b.x && block.y === b.y && block.z === b.z;
+    // only a click with the crosshair on the box gets a reply: every "on nothing" click went unanswered
+    const onIt = block && crystal.inBox(cageBox(), block.x, block.y, block.z) && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier";
     if (!onIt && Date.now() - run.lookAt < CLAIM_LOOK_MS) {
       if (Date.now() - (run.reaimAt || 0) > 250) {
         run.reaimAt = Date.now();
-        rotation.generalRotateToVec(b.x + 0.5, b.y + 0.5, b.z + 0.5);
+        rotation.generalRotateToVec(run.claimAim.x, run.claimAim.y, run.claimAim.z);
       }
       return;
     }

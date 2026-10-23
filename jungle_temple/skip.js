@@ -40,7 +40,7 @@ const MAX_START_FROM_ORANGE = 5;
 // past the walk everything happens within ~1.5 blocks of red (the fall ends ~5 west), so further means the
 // player took over (a paused run kept holding W and jump 25 blocks away)
 const MAX_DRIFT_FROM_RED = 4;
-const DRIFT_FREE_STEPS = ["mole", "walk", "mole2", "finish", "land", "toCrystal", "lookCrystal", "claim"];
+const DRIFT_FREE_STEPS = ["mole", "walk", "mole2", "finish", "land", "toCrystal", "claim"];
 // look used for the first mount; the crosshair has to land on the armadillo for the ride click
 const MOUNT_YAW = 170.6;
 const MOUNT_PITCH = 55.8;
@@ -80,12 +80,10 @@ const PUSH_END_CONFIRM_TICKS = 2;
 const FINAL_SWAP_DELAY_MS = [60, 150];
 // out of the wall block for real: west of it or dropped into the temple
 const TEMPLE_DROP = 2;
-// crystal spot inside the temple, relative to the red block: measured at (384.352, 76, 575.361) with red at
-// (395, 85, 576), looking yaw 164.1 / pitch -4.0. temples face the same way in every lobby, so offsets carry over
+// a point by the crystal inside the temple, relative to the red block (a manual claim stood at (384.352, 76, 575.361)
+// with red at (395, 85, 576)): where to look while falling in, and where to search for its barrier box if the
+// structure scanner has none. temples face the same way in every lobby, so the offset carries over
 const CRYSTAL_OFFSET = { x: -10.648, y: -9, z: -0.639 };
-const CRYSTAL_YAW = 164.1;
-const CRYSTAL_PITCH = -4.0;
-const CRYSTAL_LOOK_JITTER = 0.5;
 const CRYSTAL_ARRIVAL = 0.3;
 const CRYSTAL_CLICKS = 3;
 // straight walk to the crystal; no progress for this long (or the timeout) hands over to polinex's pathfinder
@@ -127,6 +125,7 @@ const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
 const createRunStats = require("./runstat");
+const crystal = require("./crystal");
 
 // high ping option (user's friend): on the armadillo but not moving at all, the mount hasn't reached the server yet.
 // with the option on, that cancels the step (sneak off the armadillo) and does the mount again, HP_RETRIES times
@@ -383,11 +382,14 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
   }
 
+  // turns toward the planned barrier while coasting in, so the claim aim has little left to do
   function startCrystalLook(why) {
     if (run.crystalLookIssued) return;
     run.crystalLookIssued = true;
     run.crystalLookAt = Date.now();
-    look(CRYSTAL_YAW + rand(-CRYSTAL_LOOK_JITTER, CRYSTAL_LOOK_JITTER), CRYSTAL_PITCH + rand(-CRYSTAL_LOOK_JITTER, CRYSTAL_LOOK_JITTER), `crystal (${why})`);
+    const a = run.crystalSpot.aim.aim;
+    rotation.generalRotateToVec(a.x, a.y, a.z);
+    tracer.log("ROTATE", `toward the crystal box (${why})`);
   }
 
   function startNav(why) {
@@ -736,11 +738,29 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
 
     // 13. pathfind to the crystal spot, coasting in like the opening walk
     toCrystal() {
-      const target = run.crystalPoint;
-      const d = flatDist(player.pos(), target);
       if (run.stepTicks === 1) {
+        const res = crystal.findBox("Amethyst", { hint: run.crystalPoint });
+        if (!res.box || res.box.from !== "barriers") return finish(false, `crystal box not found: ${res.why}`);
+        const plan = crystal.planSpots(res.box, { from: player.pos() });
+        if (!plan.spots.length) return finish(false, `nowhere to stand in reach of the ${crystal.describeBox(res.box)}`);
+        run.box = res.box;
+        run.crystalSpot = plan.spots[0];
+        run.crystalTarget = { ...run.crystalSpot.feet };
         run.crystalMode = "direct";
-        tracer.log("CRYSTAL", `walking straight to ${JSON.stringify(target)} dist=${d.toFixed(2)}`);
+        tracer.log("CRYSTAL", `${crystal.describeBox(res.box)} (${res.why}), crystal ${crystal.shown(res.box) ? "showing" : "hidden"}, ${plan.spots.length} spots in ${plan.ms}ms, `
+          + `walking straight to ${crystal.describeSpot(run.crystalSpot)} dist=${flatDist(player.pos(), run.crystalTarget).toFixed(2)}`);
+      }
+      const target = run.crystalTarget;
+      const d = flatDist(player.pos(), target);
+      // in reach on the way (well inside it): stop there instead of parking on the exact spot
+      if (run.crystalMode !== "settle" && run.stepTicks % 2 === 0 && player.onGround()) {
+        const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
+        if (r && (!r.jump || run.crystalSpot.jump)) {
+          nav.stop();
+          tracer.log("CRYSTAL", `in reach of the box at ${relRed(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
+          run.crystalMode = "settle";
+          startCrystalLook("in reach");
+        }
       }
 
       if (run.crystalMode === "direct") {
@@ -760,9 +780,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
             if (stall >= CRYSTAL_STALL_TICKS || elapsed() > CRYSTAL_DIRECT_TIMEOUT_MS) {
               player.resetWASD();
               tracer.log("WARN", `straight walk to the crystal ${stall >= CRYSTAL_STALL_TICKS ? "stalled" : "timed out"} at ${relRed(player.pos())} dist=${d.toFixed(2)}, falling back to nav`);
-              const yawR = CRYSTAL_YAW * Math.PI / 180, pitchR = CRYSTAL_PITCH * Math.PI / 180;
-              const lookAt = { x: target.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: target.y + 1.62 - Math.sin(pitchR) * 3, z: target.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
-              if (!nav.walkTo(target, { arrivalRange: CRYSTAL_ARRIVAL, endLook: lookAt })) return finish(false, "no path to the crystal");
+              if (!nav.walkTo(target, { arrivalRange: CRYSTAL_ARRIVAL, endLook: run.crystalSpot.aim.aim })) return finish(false, "no path to the crystal");
               run.crystalMode = "nav";
               run.crystalNavAt = Date.now();
             }
@@ -787,23 +805,14 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       player.resetWASD();
       player.setKey("sprint", false);
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED) return;
-      tracer.log("CRYSTAL", `at the crystal spot ${relRed(player.pos())} dist=${d.toFixed(3)}`);
-      enter("lookCrystal");
-    },
-
-    // 14. face the crystal
-    lookCrystal() {
-      startCrystalLook("standing");
-      // the look normally started while coasting; click the moment it's done (the engine can claim done on the
-      // tick a target is set, so give it 0.1s first)
-      if (Date.now() - run.crystalLookAt < 100 || !rotation.generalIsDone()) {
-        if (elapsed() > 3000) finish(false, "crystal rotation never finished");
-        return;
-      }
+      tracer.log("CRYSTAL", `stopped at ${relRed(player.pos())} dist=${d.toFixed(3)} from the planned spot`);
+      if (!player.onGround()) return;
+      if (!crystal.reachNow(run.box)) return finish(false, `stopped ${d.toFixed(2)} from the claim spot with no barrier of the crystal box in reach`);
+      run.clicker = crystal.createClaimClick({ log: tracer.log, box: run.box });
       enter("claim");
     },
 
-    // 15. left click the crystal; stop once a claim message shows up or after a few clicks
+    // 14. click a barrier of the crystal box; stop once a claim message shows up or after a few clicks
     claim() {
       const refused = run.claimClickedAt && tracer.chatSince(run.claimClickedAt, CRYSTAL_REFUSED);
       if (refused) return finish(false, `crystal not earned yet ("${refused.text}"), give the Jungle Key to the door guardian first (Jungle Temple Run does that)`);
@@ -818,12 +827,14 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
         if (!crystalStillNeeded("Amethyst")) return finish(true, `clicked the crystal ${run.clicks}x, no claim line, but the tab list has the Amethyst`);
         return finish(false, `crystal never claimed: ${run.clicks} clicks, no claim line, the tab list still says Amethyst not found`);
       }
-      const block = player.mouseOverBlock();
-      const ent = entity.mouseOver();
-      if (!player.leftClick()) return;
+      const res = run.clicker.tick();
+      if (!res) return;
+      run.clicker.reset();
+      if (!res.clicked) return finish(false, res.why);
       run.clicks++;
       if (!run.claimClickedAt) run.claimClickedAt = Date.now();
-      tracer.log("CLAIM", `left click #${run.clicks} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}`);
+      const b = res.block;
+      tracer.log("CLAIM", `${res.jump ? "jump " : ""}left click #${run.clicks} on (${b.x},${b.y},${b.z}) from ${relRed(player.pos())}`);
       run.nextClick = Date.now() + rand(400, 550);
     },
 

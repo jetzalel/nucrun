@@ -1,5 +1,7 @@
-// king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal -> aim -> claim
+// king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal's
+// barrier box (its roof when you can etherwarp) -> aim at a barrier -> claim
 const createTravel = require("./travel");
+const crystal = require("./crystal");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
@@ -46,15 +48,13 @@ const SPOT_STALL_TICKS = 10;
 const SPOT_DIRECT_TIMEOUT_MS = 6000;
 const SPOT_NAV_TIMEOUT_MS = 15000;
 const DIRECT_WALK_MAX = 25;
-// humanized spread around the user's claim look, picked once per run
-const LOOK_JITTER_YAW = 1.5;
-const LOOK_JITTER_PITCH = 1.2;
 const CLAIM_CLICKS = 5;
-// user's claim: jump with the look untouched and click on the first tick the jump stops rising.
-// a real key press: player.jump() moved feet +1.02 in one tick and back, which the server set back
-const JUMP_PEAK_MIN_RISE = 0.5;
-const JUMP_PEAK_MAX_MS = 800;
-const JUMP_KEY_MAX_TICKS = 3;
+// the den is ~140 from the king, so its roof (an etherwarp landing) wins over any ground spot this many blocks closer
+const ROOF_PREFERENCE = 20;
+// a spot planned on an unloaded box is an estimate, planned again once it loads
+const REPLAN_MS = 1000;
+// a claim with nothing in reach plans a new spot and goes again this many times
+const CLAIM_RETARGETS = 2;
 const CLAIM_PATIENCE_MS = 4000;
 const CRYSTAL_REFUSED = /haven'?t earned this crystal/i;
 const CRYSTAL_CLAIMED = /crystal found/i;
@@ -108,6 +108,8 @@ const PLAN_WAIT_MS = 1500;
 // claim spot, like the other scripts' endings (user)
 const DEN_ETHER_RANGE = 60;
 const FOLLOW_SETTLE_MS = 400;
+// a claim spot planned again mid-route this close to the old one keeps the route
+const FOLLOW_KEEP = 12;
 // walking speed samples: moving on the ground this fast or faster counts
 const SPEED_MIN_BPS = 2;
 const SPEED_EMA = 0.05;
@@ -179,7 +181,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     warpNucleus: { to: "toDen", reset: () => ({ spotMode: null }) },
     followDen: { to: "toDen", reset: () => ({ spotMode: null }) },
     toSpot: { to: "toDen", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
-    look: { to: "toSpot", reset: () => ({ spotMode: null, claimLookAt: 0, walk: null }) },
     // "haven't earned this Crystal": the stench wore off on the way, so back to the king for a fresh one
     claim: { to: "travel", reset: () => ({ approachWalk: false, clicks: 0, clickedAt: 0, firstClickAt: 0, aimedAt: 0, walk: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, travelTarget: pickTravelTarget(run.origin) }) },
   };
@@ -267,24 +268,57 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return { hotbar: found.find((s) => s < 9) ?? -1, anywhere: found.length };
   }
 
-  function takeDen(den) {
-    const c = den.claim;
-    run.claim = { x: c.x, y: c.y, z: c.z };
-    run.denTarget = { x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) };
-    run.claimYaw = normYaw(c.yaw + rand(-LOOK_JITTER_YAW, LOOK_JITTER_YAW));
-    run.claimPitch = c.pitch + rand(-LOOK_JITTER_PITCH, LOOK_JITTER_PITCH);
+  // the crystal's box and the cheapest spot in reach of it from here; the roof when you can etherwarp onto it
+  function boxSpot() {
+    const res = opts.box ? opts.box() : { box: null, why: "no crystal box finder" };
+    if (!res.box) return { why: res.why };
+    const plan = crystal.planSpots(res.box, { from: player.pos(), roof: player.etherwarpSlot() >= 0, preferRoof: ROOF_PREFERENCE });
+    if (!plan.spots.length) return { why: `nowhere to stand in reach of the ${crystal.describeBox(res.box)}` };
+    return { box: res.box, spot: plan.spots[0], why: res.why, count: plan.spots.length, ms: plan.ms };
   }
 
+  function takeSpot(t) {
+    run.box = t.box;
+    run.claimSpot = t.spot;
+    run.claim = { ...t.spot.feet };
+    run.denTarget = { ...t.spot.support };
+  }
+
+  const sameBox = (a, b) => a && b && a.min.x === b.min.x && a.min.y === b.min.y && a.min.z === b.min.z;
+
+  // a spot planned on an estimate (unloaded box) is planned again once the box loads, or when the box itself moved
   function denMoved() {
     if (Date.now() < (run.denCheckAt || 0)) return false;
-    run.denCheckAt = Date.now() + 1000;
-    const den = getDen();
-    if (!den) return false;
-    const c = den.claim;
-    if (flatDist(c, run.claim) < 0.5 && Math.abs(c.y - run.claim.y) < 0.5) return false;
-    tracer.log("DEN", `claim spot moved to ${fmt(c)} (${den.from}), was ${fmt(run.claim)}`);
-    takeDen(den);
+    run.denCheckAt = Date.now() + REPLAN_MS;
+    if (run.claimSpot && !run.claimSpot.estimate && run.box.from === "barriers") {
+      const res = opts.box();
+      if (!res.box || sameBox(res.box, run.box)) return false;
+    }
+    const t = boxSpot();
+    if (!t.spot || (t.spot.estimate && run.claimSpot)) return false;
+    tracer.log("DEN", `claim spot now ${crystal.describeSpot(t.spot)} on the ${crystal.describeBox(t.box)} (${t.why}), was ${run.claim ? fmt(run.claim) : "none"}`);
+    takeSpot(t);
     return true;
+  }
+
+  // nothing of the box in reach where the run stopped: plan a spot from here and go again, a couple of times
+  function retarget(why) {
+    if (run.retargets >= CLAIM_RETARGETS) return finish(false, why);
+    run.retargets++;
+    const t = boxSpot();
+    if (!t.spot) return finish(false, `${why}; ${t.why}`);
+    takeSpot(t);
+    tracer.log("SPOT", `${why}: new claim spot ${crystal.describeSpot(t.spot)} (#${run.retargets})`);
+    run.spotMode = null;
+    run.claimLookAt = 0;
+    return enter("toSpot");
+  }
+
+  // close enough to click the box from here (standing, or by jump when the spot is a jump one)
+  function inReachHere() {
+    if (!run.box || run.box.from !== "barriers" || !player.onGround()) return false;
+    const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
+    return !!r && (!r.jump || run.claimSpot.jump);
   }
 
   function scentActive() {
@@ -355,11 +389,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
   }
 
+  // turns toward the planned barrier while coasting in, so the claim aim has little left to do
   function startClaimLook(why) {
-    if (run.claimLookAt) return;
+    if (run.claimLookAt || !run.claimSpot.aim) return;
     run.claimLookAt = Date.now();
-    rotation.generalRotateToYawPitch(run.claimYaw, run.claimPitch);
-    tracer.log("ROTATE", `claim look (${why}) yaw=${run.claimYaw.toFixed(2)} pitch=${run.claimPitch.toFixed(2)}`);
+    const a = run.claimSpot.aim.aim;
+    rotation.generalRotateToVec(a.x, a.y, a.z);
+    tracer.log("ROTATE", `toward the box (${why})`);
   }
 
 
@@ -383,8 +419,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function startSpotNav(why) {
     player.resetWASD();
     const t = run.claim;
-    const yawR = run.claimYaw * Math.PI / 180, pitchR = run.claimPitch * Math.PI / 180;
-    const endLook = { x: t.x - Math.sin(yawR) * Math.cos(pitchR) * 3, y: t.y + 1.62 - Math.sin(pitchR) * 3, z: t.z + Math.cos(yawR) * Math.cos(pitchR) * 3 };
+    const endLook = run.claimSpot.aim ? run.claimSpot.aim.aim : run.box.centre;
     const started = walk({ x: t.x, y: t.y, z: t.z }, { arrivalRange: SPOT_ARRIVAL, endLook });
     tracer.log("SPOT", `nav.walkTo (${why}) ${fmt(t)} started=${started}`);
     if (!started) return finish(false, "no path to the claim spot");
@@ -425,9 +460,14 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function planTick() {
     const p = run.plan;
     if (!p.started) {
-      const den = getDen();
-      if (!den) return;
-      p.target = supportOf(den.claim);
+      if (!run.claimSpot) {
+        if (Date.now() < (run.denCheckAt || 0)) return;
+        run.denCheckAt = Date.now() + REPLAN_MS;
+        const t = boxSpot();
+        if (!t.spot) return;
+        takeSpot(t);
+      }
+      p.target = { ...run.denTarget };
       const ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
       p.king = nav.findPathAsync(supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), p.target, ether);
       if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = nav.findPathAsync(NUCLEUS_SUPPORT, p.target, ether);
@@ -592,14 +632,16 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     // the crystal scan runs in the background from main.js; it's usually found long before this
     findDen() {
       if (Date.now() < run.walkAt) return;
-      const den = getDen();
-      if (!den) {
-        if (elapsed() > DEN_WAIT_MS) finish(false, "the scan never found the crystal's blocks (den not loaded or its layout changed)");
+      const t = boxSpot();
+      if (!t.spot) {
+        if (elapsed() > DEN_WAIT_MS) finish(false, `crystal box not found: ${t.why}`);
         return;
       }
-      const c = den.claim;
-      takeDen(den);
-      tracer.log("DEN", `crystal (${den.transform}) claim spot ${fmt(c)} on ${world.blockAt(run.denTarget.x, run.denTarget.y, run.denTarget.z)}, look ${run.claimYaw.toFixed(2)}/${run.claimPitch.toFixed(2)}`);
+      // a spot the background route was planned for stays, unless the box moved or it was only an estimate
+      if (!run.claimSpot || !sameBox(t.box, run.box) || (run.claimSpot.estimate && !t.spot.estimate)) takeSpot(t);
+      const shown = run.box.from === "barriers" ? crystal.shown(run.box) : null;
+      tracer.log("DEN", `${crystal.describeBox(run.box)} (${t.why}), crystal ${shown === null ? "not loaded" : shown ? "showing" : "hidden"}, `
+        + `${t.count} spots in ${t.ms}ms, claim spot ${crystal.describeSpot(run.claimSpot)}`);
       releaseControls();
       return enter("chooseRoute");
     },
@@ -652,11 +694,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
     // polinex follows the planned route; shared travel takes over if it stops short
     followDen() {
-      if (denMoved()) {
+      const was = run.claim;
+      // the route was planned to the estimate; a real spot near it is still on the way, the warp at the end gets there
+      if (denMoved() && (!was || flatDist(was, run.claim) > FOLLOW_KEEP)) {
         nav.stop();
         return enter("toDen");
       }
-      const near = flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
+      const near = (flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2) || inReachHere();
       if (near && player.onGround()) {
         nav.stop();
         tracer.log("DEN", `arrived along the planned route at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
@@ -682,7 +726,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     // never got there
     toDen() {
       const p = player.pos();
-      const near = () => flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2;
+      const near = () => (flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2) || inReachHere();
       if (denMoved() && run.trip) {
         run.trip.stop();
         run.trip = null;
@@ -716,11 +760,22 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
     // straight W onto the exact spot like the jungle crystal walk; nav takes over on a stall, a timeout or a long walk
     toSpot() {
+      if (denMoved()) {
+        nav.stop();
+        player.resetWASD();
+        run.spotMode = null;
+      }
       const target = run.claim;
       const d = flatDist(player.pos(), target);
       if (!run.spotMode && d <= SPOT_CLOSE_ENOUGH && player.onGround()) {
         run.spotMode = "settle";
         startClaimLook("already there");
+      }
+      if (run.spotMode !== "settle" && run.stepTicks % 2 === 0 && inReachHere()) {
+        nav.stop();
+        tracer.log("SPOT", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
+        run.spotMode = "settle";
+        startClaimLook("in reach");
       }
       if (!run.spotMode) {
         const straight = d <= DIRECT_WALK_MAX && world.canWalkBetween(player.pos(), target) && floorAlong(player.pos(), target);
@@ -740,7 +795,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         } else {
           const yaw = yawTo(target);
           if (run.stepTicks % 3 === 1 && Math.abs(yawDelta(yaw, normYaw(player.yaw()))) > 3) {
-            rotation.generalRotateToYawPitch(yaw, run.claimPitch);
+            rotation.generalRotateToYawPitch(yaw, run.walkPitch);
           }
           // a W press before the turn lands walks off in the old direction (strayed 2.2 blocks from a 0.4 start)
           if (Math.abs(yawDelta(yaw, normYaw(player.yaw()))) > FACE_BEFORE_WALK) {
@@ -789,17 +844,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       player.setKey("sprint", false);
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED || !player.onGround()) return;
       tracer.log("SPOT", `settled at ${fmt(player.pos())} dist=${d.toFixed(3)}`);
-      if (d > DEN_ARRIVAL) return finish(false, `stopped ${d.toFixed(1)} blocks from the claim spot, not clicking from there`);
-      enter("look");
-    },
-
-    look() {
-      startClaimLook("standing");
-      // the rotation engine can report done on the tick a target is set, so give it 0.1s first
-      if (Date.now() - run.claimLookAt < 100 || !rotation.generalIsDone()) {
-        if (elapsed() > 3000) finish(false, "claim rotation never finished");
-        return;
+      if (!crystal.reachNow(run.box)) {
+        if (d > DEN_ARRIVAL) return finish(false, `stopped ${d.toFixed(1)} blocks from the claim spot with no barrier of the box in reach`);
+        return retarget("nothing in reach from the claim spot");
       }
+      run.clicker = crystal.createClaimClick({ log: tracer.log, box: run.box });
       enter("claim");
     },
 
@@ -820,30 +869,14 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         if (!crystalStillNeeded("Amber")) return finish(true, `clicked the crystal ${run.clicks2}x, no claim line, but the tab list has the Amber`);
         return finish(false, `crystal never claimed: ${run.clicks2} clicks, no claim line, the tab list still says Amber not found`);
       }
-      if (!run.jumpAt) {
-        if (!player.onGround()) return;
-        run.jumpAt = Date.now();
-        run.jumpTicks = 0;
-        run.jumpFromY = player.y();
-        player.setKey("jump", true);
-        return;
-      }
-      // let go once airborne so it doesn't hop again on landing
-      if (player.isKeyDown("jump") && (!player.onGround() || ++run.jumpTicks >= JUMP_KEY_MAX_TICKS)) player.setKey("jump", false);
-      const rise = player.y() - run.jumpFromY;
-      const atPeak = rise >= JUMP_PEAK_MIN_RISE && player.motionY() <= 0;
-      if (!atPeak && Date.now() - run.jumpAt < JUMP_PEAK_MAX_MS) return;
-      run.jumpAt = 0;
-      player.setKey("jump", false);
-      const block = player.mouseOverBlock();
-      const ent = entity.mouseOver();
-      if (!player.leftClick()) {
-        tracer.log("CLAIM", "jump click didn't go out, jumping again");
-        return;
-      }
+      const res = run.clicker.tick();
+      if (!res) return;
+      run.clicker.reset();
+      if (!res.clicked) return retarget(res.why);
       run.clicks2++;
       if (!run.claimedAt) run.claimedAt = Date.now();
-      tracer.log("CLAIM", `jump click #${run.clicks2} rise=${rise.toFixed(2)} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)} block=${block ? `(${block.x},${block.y},${block.z}) ${world.blockAt(block.x, block.y, block.z)}` : "none"} entity=${ent ? `${ent.id}:"${util.stripColor(ent.name || "")}"` : "none"}${refused ? " (after a refusal)" : ""}`);
+      const b = res.block;
+      tracer.log("CLAIM", `${res.jump ? `jump click (rise ${res.rise.toFixed(2)})` : "click"} #${run.clicks2} on (${b.x},${b.y},${b.z}) from ${fmt(player.pos())} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)}${refused ? " (after a refusal)" : ""}`);
       run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
     },
   };
@@ -877,8 +910,9 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const egg = findEgg();
       const king = findKing(origin);
       const den = getDen();
+      const box = opts.box ? opts.box() : { box: null, why: "no crystal box finder" };
       tracer.log("SETUP", `king=${JSON.stringify(origin)} eggSlot=${egg.hotbar} eggsAnywhere=${egg.anywhere} kingEntity=${king ? `${king.id}@${fmt(king)}` : "not in sight"} `
-        + `crystal=${den ? `${den.transform} aim ${fmt(den.aim)}` : "not found yet"} from ${fmt(player.pos())}`);
+        + `throne=${den ? `${den.transform} seat ${fmt(den.seat)}` : "not found yet"} crystal ${box.box ? crystal.describeBox(box.box) : "box not found"} (${box.why}) from ${fmt(player.pos())}`);
       const scent = scentActive();
       if (egg.anywhere === 0 && !scent) return finishEarly("no Goblin Egg in your inventory");
       if (scent) tracer.log("SETUP", "King's Scent is still on (tab list), the king only needs a click");
@@ -890,8 +924,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       run = {
         step: null, origin, king, travelTarget, trip: null, approachWalk: false, eggSlot: egg.hotbar,
         clicks: 0, clickedAt: 0, firstClickAt: 0, nextClickAt: 0, aimedAt: 0, walkAt: 0,
-        claim: null, denTarget: null, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, jumpAt: 0, jumpTicks: 0, jumpFromY: 0, startedAt: Date.now(),
-        claimYaw: 0, claimPitch: 0, retravels: 0, plan: { started: 0 }, route: null, followAt: 0,
+        claim: null, denTarget: null, box: null, claimSpot: null, clicker: null, retargets: 0, spotMode: null, claimLookAt: 0, claimedAt: 0, clicks2: 0, nextClick: 0, startedAt: Date.now(),
+        walkPitch: rand(-12, -4), retravels: 0, plan: { started: 0 }, route: null, followAt: 0,
       };
       if (!stats.active()) stats.begin();
       // already beside him (the usual case after the previous crystal): skip the planner

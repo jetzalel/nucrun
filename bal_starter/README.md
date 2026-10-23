@@ -47,8 +47,10 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    Fields, so the bridge hops onto scanned standable blocks until the planner takes over.
 2. **wait**: lock onto Bal (remembered cube id → cube under the "Bal" tag → magma cube on the spawn block or
    one with 400+ max hp within 40 of it). A magma cube over 900 hp is never Bal (his max is 784): a Yog near his
-   spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once his hp is above 1 and he's either off his spawn block
-   (already fighting) or his hp hasn't changed for 2 s (done growing), or he reaches his full size. While his hp climbs on his spawn block
+   spawn read 1024 and was shot for 50 s before this check, so those are ruled out for the lobby. He's up once he's size 25 or more (hp 625+, user: a
+   smaller Bal is usually someone else's kill already shrinking) and he's either off his spawn block (already
+   fighting) or his hp hasn't changed for 2 s (done growing), or he reaches his full size. A death teleport seen
+   while waiting (below) blocks a start until he grows again. While his hp climbs on his spawn block
    the run is in a separate **grow** step. Each hp step on the spawn block is also read as his phase (growing,
    shrinking or dormant on arrival, with times) and signalled to the Nuc Run governor, which stays or comes back later.
    Tracking starts as soon as his cube loads, during travel and the loadout swap too. 0.1 hp is dormant; 1 is a size
@@ -57,8 +59,10 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
    it stops after 180 s with no Bal.
 3. **fight**: bow in hand, aim at him and hold right click while the aim is on him (within 6°), so a shortbow fires
    on its own. Right click is let go whenever the aim is off, for each cloak use, and the moment he dies
-   (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when his hp drops to a whole size² below
-   the fight max (arrow damage leaves fractions, which don't count), or his cube and tag are both gone for 3 s.
+   (**disengage**, before the veil goes off, the return loadout swap and the claim). Ends when he teleports onto his spawn block (killed
+   anywhere, he snaps there: a 3+ block jump at 10+ b/s landing within 2 of it), when his hp drops to a whole size²
+   below the fight max and keeps shrinking (arrow damage leaves fractions, which don't count), or when his cube and
+   tag are both gone for 3 s. The claim clicks a roof barrier of the cage (the Topaz crystal's box) picked from the stand.
    A death before we fired a shot goes back to waiting (the crystal only goes to players who hit him).
    With **Wither Cloak** on and a Wither Cloak Sword in the hotbar, the run casts the creeper veil as soon as it's on
    the ledge, before Bal is up: it lets go of right click, holds the sword for ~120 ms, right clicks it, then goes

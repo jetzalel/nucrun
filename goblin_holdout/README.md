@@ -59,17 +59,22 @@ cauldron braziers either side, a cyan terracotta seat between them and clay behi
    sends `/warp nucleus` and waits to land (10 s). **followDen** follows the chosen plan with `nav.followPath`. A
    missing plan, a follow that won't start or stops short, or a warp that never lands falls back to toDen.
    `ROUTE` lines in the log show the plans and the choice. Untested in game.
-4. **toDen / toSpot**: shared `travel.js` to the claim spot (the den is ~170 blocks out, past the planner's range),
-   then a straight walk onto it. A walk that ends more than 1.5 blocks off travels again, and the run never clicks
-   the crystal from further than that.
-5. **claim**: stand at seat centre + `(-2.8, -2, -0.354)` (rotated with the throne), look `269.8 / -26.8` with a
-   small one-off jitter, jump with the real jump key and left click on the first tick the jump stops rising.
-   Never rotates during the claim. Success: `CRYSTAL FOUND`; `already placed this Crystal` counts as done;
-   `haven't earned this Crystal` = no stench.
+4. **toDen / toSpot**: the claim spot is planned from the Amber crystal's 11x13x11 barrier box (scanner point +
+   `(-2, 4, -2)`, or searched for around the throne): its roof when you carry an etherwarp item (wins over a ground
+   spot up to 20 blocks closer), otherwise the cheapest floor block in reach. While the den is unloaded the spot is
+   an estimate on the roof, planned again once it loads (a followed route is kept if the new spot is within 12).
+   Shared `travel.js` gets there (the den is ~170 blocks out, past the planner's range); any spot with a barrier
+   within 3.5 blocks counts as arrived.
+5. **claim**: aim at the nearest barrier of the box visible from where you stopped and left click with the crosshair
+   on it. A jump click (look set for the peak's eye, click on the first tick the jump stops rising, never rotating
+   mid-air) only when nothing is in reach standing. Nothing in reach plans a new spot, twice. Success:
+   `CRYSTAL FOUND`; `already placed this Crystal` counts as done; `haven't earned this Crystal` = no stench.
 
 ## Notes
 
-- Plain clicks from the floor hit a barrier and get no reply; the jump click is what works.
+- Before the box was known (2026-10-14), plain clicks from the floor hit a barrier at seat + 4 and got no reply,
+  and only the jump click worked. That barrier may not have been part of the crystal's box; the run now only clicks
+  barriers inside it, standing when it can. If standing claims go unanswered in game, force the jump again.
 - Losing the stench (water, timeout) means going back to the king.
 
 ## Retries, status line, summary

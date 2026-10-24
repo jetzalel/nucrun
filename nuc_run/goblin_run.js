@@ -37,8 +37,6 @@ const DEN_WAIT_MS = 8000;
 const DEN_TRAVEL_TIMEOUT_MS = 45000;
 const DEN_ARRIVAL = 1.5;
 
-// released keys keep ~2.2x the per-tick motion while coasting (measured on the jungle walks)
-const COAST_FACTOR = 1 + (0.6 * 0.91) / (1 - 0.6 * 0.91);
 const COAST_MIN_SPEED = 0.02;
 const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
@@ -403,11 +401,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   // releases W on the tick whose predicted coasting stop lands closest to the target; true once released
   function coastRelease(target) {
+    const stop = player.predictStop();
+    if (!stop) return false;
+    const p = player.pos();
     const mx = player.motionX(), mz = player.motionZ(), speed = Math.hypot(mx, mz);
     if (speed <= COAST_MIN_SPEED) return false;
     const stepX = player.x() - player.prevX(), stepZ = player.z() - player.prevZ();
-    const p = player.pos();
-    const stop = { x: p.x + mx * COAST_FACTOR, z: p.z + mz * COAST_FACTOR };
     const stopDist = flatDist(stop, target);
     const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
     if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
@@ -893,7 +892,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       // the grab comes before anything moves; the stats go live for it, so a start after it skips it
       if (opts.grab && opts.grab.on() && !stats.active() && !scentActive()) {
         const gr = opts.grab;
-        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1 });
         stats.begin();
         stats.step("fetch");
         grabbing.begin();

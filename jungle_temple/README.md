@@ -33,12 +33,13 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   Setting: Show Anchor.
   Waypoints persist across script reloads (`script.set("origin")`).
   A restored origin is checked against this lobby's structure scanner and replaced if it's from another lobby.
-- **Jungle Temple Run** — start anywhere in/near the temple. Needs a Jungle Key in the **hotbar** and an etherwarp item.
+- **Jungle Temple Run** — start anywhere in/near the temple. Moves a Jungle Key from the main inventory into the
+  hotbar when needed, and needs an etherwarp item.
 - **Jungle Grabber** (off by default), **Key Amount** (1-10) and **Key Slot** (1-9, default 7): first thing the run
   does, before it moves. Carrying a Jungle Key already: no fetch. Otherwise `/gfs jungle_key <amount>`, and only if
   nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
-  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
-  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
+  into the chosen hotbar slot with `inventory.moveToHotbar`. A failed grab still starts the run, whose own item
+  check says what's missing.
   It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
   either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all
   for 1.2 s, it holds sneak to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
@@ -65,8 +66,9 @@ Temples face the same way in every lobby (verified in 3 lobbies), so everything 
 ## The skip, step by step
 
 1. **walk** — `nav.walkTo` to the stand point rel `(0.42, 1.685)`. Released early so momentum coasts onto it
-   (stop ≈ pos + motion × 2.2; motionX/Z is the speed kept after release, the prediction steps by real travel).
-   The mount look and rod switch start while coasting. Do NOT walk a straight line here: a step ~1.2 blocks past
+   (`player.predictStop()` simulates the rest position after releasing movement input; when it returns null the walk
+   continues). The mount look and rod switch start while coasting.
+   Do NOT walk a straight line here: a step ~1.2 blocks past
    orange made a straight walk slide west and fall 8 blocks; nav's "curve" routes around it.
 2. **mount** — rod cast swaps Mole → Armadillo (Autopet rule on cast; reel does nothing), click the pet to ride.
    Yaw 170.6 / pitch 55.8. The pet spawns as an unnamed Zombie (hitbox) + Armor Stand; either under the
@@ -91,7 +93,8 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 
 ## The run (run.js)
 
-Key search matches name or SkyBlock id `jungle key` in all 36 slots (must be in the hotbar to use). No key at all is
+Key search matches name or SkyBlock id `jungle key` in all 36 slots. A key in the main inventory is moved into the
+hotbar before travel. No key at all is
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
 Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
 The trip to the guardian uses the full planner (walk + etherwarp + IT) up to a range around the temple, and only a
@@ -124,14 +127,15 @@ first (green sits on a ledge above it).
 - `world.canWalkBetween` ignores height (misses steps/drops).
 - `rotation.general*IsDone()` can report done on the tick a target is set; wait a couple of ticks.
 - `player.rightClick()` sends its packets a tick later; read packet counters before clicking.
-- No riding API: riding = rotation-only move packets with unchanged look, no position packets.
+- `player.vehicle()` supplies the ride state. Rod use packets classify cast/reel until a steady `player.fishingHook()`
+  disagrees; Autopet chat supplies the pet immediately, with `skyblock.pet()` as the fallback.
 - Pausing Polinex doesn't stop a script; toggle the module off. Safety stops: health < 10, > 4 blocks from red
   during the clip steps, step timeouts, wrong wall block.
 - Chat from the network thread: only set flags there, act in tick.
 
 ## Safety stops worth knowing
 
-Run refuses without a hotbar key / etherwarp item. Skip refuses > 5 blocks from orange. Any step timing out,
+Run refuses if it cannot move the key into the hotbar or has no etherwarp item. Skip refuses > 5 blocks from orange. Any step timing out,
 the push not reaching deep into the wall (stays mounted rather than swapping you into the wall to suffocate),
 or a clip landing in the wrong block ends the run with the reason in chat and `latest.log` (`[JTS]` lines).
 

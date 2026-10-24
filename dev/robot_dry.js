@@ -14,6 +14,7 @@ let held = 0;
 const R = { id: 9, name: "Professor Robot", x: 10.5, y: 60, z: 10.5 };
 const reply = { done: "[NPC] Professor Robot: You've already completed the task! Go claim your crystal! (x3)", give: "[NPC] Professor Robot: That's not one of the compon-", none: "[NPC] Professor Robot: Bring me the parts!", unplaced: "[NPC] Professor Robot: You haven't placed the Sapphire Crystal yet!", refused: "[NPC] Professor Robot: That's not one of the components I need! Bring me one of the missing components:" }[mode];
 global.player = { pos: () => ({ x: 9, y: 60, z: 9 }), x: () => 9, y: () => 60, z: () => 9, itemInfo: (s) => inv[s], etherwarpSlot: () => 0, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
+  predictStop: () => ({ x: 9, y: 60, z: 9 }),
   heldItemName: () => (inv[held] || {}).name || "", leftClick: () => { later.push(() => chat.push({ ms: now, text: reply })); return true; }, rightClick: () => true,
   resetWASD() {}, setKey() {}, health: () => 20, onGround: () => true, motionX: () => 0, motionZ: () => 0, prevX: () => 9, prevZ: () => 9, yaw: () => 0 };
 global.entity = { near: () => [{ ...R, player: false }], byId: () => R, mouseOver: () => R, visiblePointOn: () => ({ x: R.x, y: 61.4, z: R.z }), interact: () => true };

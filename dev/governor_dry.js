@@ -273,13 +273,13 @@ function mount(lobbyTest) {
   let structs = [];
   // records visibleWhen/dependsOn so which section shows what can be checked
   const allSettings = [];
-  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: 0, onChange(fn) { this.change = fn; return this; }, set(v) { this.value = v; return true; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn() { this.deps++; return this; } }; allSettings.push(x); return x; };
+  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: [], onChange(fn) { this.change = fn; return this; }, set(v) { this.value = v; return true; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn(other) { this.deps.push(other); return this; } }; allSettings.push(x); return x; };
   const g = {
     on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
     script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
       set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after: (t, fn) => fn(), every() {}, clearTimer() {}, readJson: () => null },
     util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
-    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => structs, tablist: () => [], scoreboard: () => [] },
+    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => structs, tablist: () => [], scoreboard: () => [], pet: () => null },
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
@@ -297,9 +297,13 @@ function mount(lobbyTest) {
     get: () => null,
   };
   const cache = {};
+  const sourceDirs = { jungle: "jungle_temple", precursor: "precursor_city", goblin: "goblin_holdout", divan: "mines_of_divan", bal: "bal_starter", placer: "crystal_placer" };
   function load(file) {
     if (cache[file]) return cache[file].exports;
-    const code = fs.readFileSync(path.join(dir, file), "utf8");
+    const match = /^(jungle|precursor|goblin|divan|bal|placer)_main\.js$/.exec(file);
+    const source = file === "main.js" ? path.join(repo, "governor", "main.js") : match ? path.join(repo, sourceDirs[match[1]], "main.js") : path.join(dir, file);
+    let code = fs.readFileSync(source, "utf8");
+    if (match) code = `module.exports = function (script, require, module, exports) {\n${code}\nreturn module.exports;\n};`;
     const m = file === "main.js" ? Object.assign(moduleGlobal, { exports: {} }) : { exports: {} };
     cache[file] = m;
     const names = Object.keys(g);
@@ -341,16 +345,19 @@ function mount(lobbyTest) {
   console.log(`storage menu opens: ${panelOpens}, chip cleared: ${edit.value.length === 0}, commands cancelled: ${cancelled}`);
   const section = byName("Section");
   for (const toggles of [false, true]) {
+    byName("Jungle Grabber").value = toggles;
+    byName("Precursor Grabber").value = toggles;
+    byName("Goblin Grabber").value = toggles;
     byName("Tools From Storage").value = toggles;
     byName("Loadout Swap").value = toggles;
     byName("Divan Loadout Swap").value = toggles;
     for (const sec of section.options) {
       section.value = sec;
-      const shown = allSettings.filter((x) => x !== section && x.vis && x.vis()).map((x) => x.name);
+      const shown = allSettings.filter((x) => x !== section && x.vis && x.vis() && x.deps.every((dep) => !!dep.value)).map((x) => x.name);
       console.log(`VISIBLE toggles=${toggles} [${sec}]: ${shown.join(", ")}`);
     }
   }
-  console.log(`dependsOn calls: ${allSettings.reduce((a, x) => a + x.deps, 0)}`);
+  console.log(`dependsOn calls: ${allSettings.reduce((a, x) => a + x.deps.length, 0)}`);
 }
 
 const scenario = process.argv[2] || "flow";

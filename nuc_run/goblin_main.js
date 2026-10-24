@@ -56,7 +56,8 @@ const grabOn = BooleanSetting("Goblin Grabber", "At the nucleus before the run: 
 const grabAmount = SliderSetting("Egg Amount", "How many Goblin Eggs to take from sacks or buy when you carry none", 1, 10, 1, 1);
 const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-9) the Goblin Egg is moved to", 1, 9, 8, 1);
 const grab = { item: { label: "Goblin Egg", id: "GOBLIN_EGG", name: "Goblin Egg" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
-const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+grabAmount.dependsOn(grabOn);
+grabSlot.dependsOn(grabOn);
 // the crystal's barrier box: scanner point + offset, or searched for around the throne this script found
 const crystalBox = () => crystal.findBox("Amber", { hint: den ? den.aim : null });
 const runner = createRunner(tracer, () => { checkLobby(); return king; }, () => { checkLobby(); return den; }, () => runModule.toggle(false), { nucleusShortcut: () => nucleusShortcut.value, grab, box: crystalBox });
@@ -66,12 +67,9 @@ const runModule = module.create({
   description: "Gives King Yolkar a Goblin Egg until he covers you in his foul stench, then travels to the Amber crystal and claims it",
   category: "QOL",
   settings: [nucleusShortcut, grabOn, grabAmount, grabSlot],
-  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
-// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
-if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 // the king's spot and the den survive a script reload (user: keep saved spots unless updated)
 // the reload may have happened after a lobby change this script never saw, so a restored king is only a guess until

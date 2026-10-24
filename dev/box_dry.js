@@ -30,6 +30,7 @@ const farAir = mode === "farair";
 const notLoaded = (z) => mode === "border" && z >= 206;
 let now = 1e6; Date.now = () => now;
 const pos = { x: 105.5, y: 61, z: 190.5 };
+let predictedStop = null;
 global.world = {
   blockAt: (x, y, z) => (unloaded ? "minecraft:void_air" : farAir || notLoaded(z) ? "minecraft:air" : blocks.get(key(x, y, z)) || "minecraft:air"),
   blockState: (p) => (notLoaded(p.z) ? null : {}),
@@ -38,7 +39,7 @@ global.world = {
 };
 const scannerOff = mode === "moved" ? 3 : 0;
 global.skyblock = { chStructures: () => [{ name: "Goblin Queen", x: MIN.x + 2 + scannerOff, y: MIN.y - 4, z: MIN.z + 2 }] };
-global.player = { pos: () => ({ ...pos }), x: () => pos.x, y: () => pos.y, z: () => pos.z, onGround: () => true };
+global.player = { pos: () => ({ ...pos }), x: () => pos.x, y: () => pos.y, z: () => pos.z, onGround: () => true, predictStop: () => predictedStop };
 function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "") + ".js")); return m.exports; }
 const C = load("crystal.js");
 
@@ -84,6 +85,14 @@ if (unloaded || farAir || mode === "border") {
   Object.assign(pos, { x: best.feet.x, y: best.feet.y, z: best.feet.z });
   const r = C.reachNow(found.box);
   check(!!r && r.jump === best.jump, `reachNow from the best spot (${r ? (r.jump ? "jump" : "standing") : "none"})`);
+  if (mode === "ground") {
+    predictedStop = { ...pos };
+    check(!!C.reachNow(found.box, { coasting: true }), "settled stop on this floor is in reach");
+    predictedStop = null;
+    check(!C.reachNow(found.box, { coasting: true }), "unsettled coast is not in reach");
+    predictedStop = { ...pos, y: pos.y - 1 };
+    check(!C.reachNow(found.box, { coasting: true }), "stop below this floor is not in reach");
+  }
   // far away: not in reach
   Object.assign(pos, { x: 105.5, y: 61, z: 185.5 });
   check(!C.reachNow(found.box), "15 out: not in reach");

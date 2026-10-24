@@ -105,7 +105,7 @@ global.script = {
 let macroStartedAt = 1;
 if (process.env.BUNDLE) global.script.macroStartedAt = () => macroStartedAt;
 global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
-global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true };
+global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true, pet: () => null };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 const fetchOn = !!process.env.DIVAN_STORAGE;
 const loadoutOn = !!process.env.DIVAN_LOADOUT;
@@ -114,13 +114,26 @@ global.SliderSetting = (n, d, a, b, v) => ({ n, value: loadoutOn && n === "Divan
 global.StringSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tool Storages" ? "ec 6" : v, dependsOn() { return this; } });
 const ec6 = {};
 if (process.env.DIVAN_STORAGE === "tools") ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"].forEach((t, i) => { ec6[9 + i * 2] = { name: `Scavenged ${t}`, id: "", count: 1, lore: [] }; });
-let ecOpen = false, loadoutMenu = false;
+let ecOpen = false;
+let guiOpen = !!process.env.DETECTOR_GUI;
+global.helper = { loadout(n) {
+  logs.push(`FAKE helper.loadout ${n}`);
+  const doneAt = now + 500;
+  let stopped = false;
+  return { running: () => !stopped && now < doneAt, successful: () => !stopped,
+    error: () => stopped ? "Loadout stopped" : null, stop() { stopped = true; } };
+} };
 global.math = { randomInt: (a) => a };
 global.inventory = {
-  isOpen: () => ecOpen || loadoutMenu, name: () => (loadoutMenu ? "Loadouts" : ecOpen ? "Ender Chest (6/9)" : ""), close() { ecOpen = false; loadoutMenu = false; },
+  moveToHotbar(from, slot, onDone) {
+    logs.push(`FAKE move inventory ${from} -> hotbar ${slot} (gui: ${ecOpen || guiOpen})`);
+    if (process.env.DETECTOR_MOVE === "fail" || ecOpen || guiOpen || !inv[from]) return onDone(false);
+    [inv[from], inv[slot]] = [inv[slot], inv[from]];
+    onDone(true);
+  },
+  isOpen: () => ecOpen, name: () => (ecOpen ? "Ender Chest (6/9)" : ""), close() { logs.push("FAKE close screen"); ecOpen = false; guiOpen = false; },
   openItems: () => Object.entries(ec6).map(([slot, it]) => ({ slot: +slot, ...it })),
   clickSlot(slot) {
-    if (loadoutMenu) { const n = Math.floor((slot - 14) / 9) * 3 + (slot - 14) % 9 + 1; logs.push(`FAKE equipped loadout ${n}`); emit("chatReceive", `Equipped Loadout ${n}!`); return; }
     const to = inv.indexOf(null); if (to < 0 || !ec6[slot]) return; inv[to] = ec6[slot]; delete ec6[slot]; logs.push(`FAKE took ${inv[to].name}`); },
 };
 global.esp = { blockOutline() {}, blockFill() {} };
@@ -130,15 +143,16 @@ global.scan = { create: () => ({ start() {}, stop() {}, positions: () => [], cou
 const heldNames = { jungle: ["Jungle Key", "JUNGLE_KEY"], precursor: ["Precursor Apparatus", "PRECURSOR_APPARATUS"], goblin: ["Goblin Egg", "GOBLIN_EGG"], divan: ["Metal Detector", "DWARVEN_METAL_DETECTOR"] };
 const inv = new Array(36).fill(null);
 inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID", count: 1, lore: [] };
-inv[1] = { name: heldNames[which][0], id: heldNames[which][1], count: 1, lore: [] };
+inv[process.env.DETECTOR_MOVE && which === "divan" ? 12 : 1] = { name: heldNames[which][0], id: heldNames[which][1], count: 1, lore: [] };
 inv[2] = { name: "Fishing Rod", id: "ROD", count: 1, lore: [] };
+if (process.env.DETECTOR_MOVE === "full" && which === "divan") for (let i = 1; i < 9; i++) if (!inv[i]) inv[i] = { name: `Hotbar item ${i}`, id: `ITEM_${i}`, count: 1, lore: [] };
 global.player = {
   pos: () => ({ x: P.x, y: P.y, z: P.z }), blockPos: () => ({ x: Math.floor(P.x), y: Math.floor(P.y), z: Math.floor(P.z) }),
   x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
-  yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
-  heldItemName: () => "", itemInfo: (s) => inv[s], etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); }, isKeyDown: () => false,
+  yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, vehicle: () => null, fishingHook: () => null, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
+  heldItemName: () => "", itemInfo: (s) => inv[s], isGuiOpen: () => ecOpen || guiOpen, etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); }, isKeyDown: () => false,
   rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => { const c = overChest(); if (c && walled() && (!aimedAt || aimedAt.y < c.y + 0.6)) return { x: c.x, y: c.y, z: c.z + 1 }; return c; },
-  sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; if (c === "loadout") loadoutMenu = true; },
+  sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
 global.entity = {
@@ -262,6 +276,7 @@ function runLobby(label, sx, sz) {
   console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);
   console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped|STORAGE|FAKE/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
   console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "DID NOT reach the run's next step"}; saved store keys: ${Object.keys(store).filter((k) => /ffset/.test(k)).map((k) => `${k}=${store[k]}`).join(" ")}`);
+  if (process.env.DETECTOR_MOVE && which === "divan") console.log(`-> detector hotbar=${inv.findIndex((it, i) => i < 9 && it && it.id === "DWARVEN_METAL_DETECTOR")}, source=${inv[12]?.id || "empty"}, etherwarp=${inv[0]?.id || "empty"}, rod=${inv[2]?.id || "empty"}`);
   runMod.toggle(false);
   tick(5);
   if (which === 'divan') { navT = null; P.x = lobby.center.x; P.z = lobby.center.z; tick(200); console.log(logs.filter((l) => /ANCHOR|mines found/.test(l)).join('\n')); }

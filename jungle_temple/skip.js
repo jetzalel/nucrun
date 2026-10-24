@@ -13,10 +13,7 @@ const STAND_Z = 1.685;
 // x 0.31-0.48 and z 1.46-1.82, so just take it
 const STAND_TOLERANCE = 0.3;
 const NAV_RETRIES = 0;
-// released keys lose (1 - 0.6 * 0.91) of ground speed per tick (~1.2x the speed in coasting), plus one more full
-// tick before the release lands: coasts measured 0.31 @ 0.143, 0.332 @ 0.153 and 0.332 sprinting = 2.17x motion.
-// release nav once that predicted stop lands on the stand point instead of overshooting it
-const COAST_FACTOR = 1 + (0.6 * 0.91) / (1 - 0.6 * 0.91);
+// release nav once the predicted stop lands on the stand point instead of overshooting it
 const COAST_MIN_SPEED = 0.02;
 const COAST_RELEASE_WINDOW = 0.3;
 const NAV_ARRIVAL = 0.15;
@@ -163,11 +160,6 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     return new RegExp(name, "i").test(tracer.pet() || "");
   }
 
-  // riding detection trails a dismount by a few ticks, so only a mount that began during this step counts
-  function mountedThisStep() {
-    return tracer.riding() && tracer.mounts() > run.mountsAtEntry;
-  }
-
   function releaseAll() {
     player.setKey("forward", false);
     player.setKey("jump", false);
@@ -199,7 +191,6 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     run.stall = 0;
     run.lastPos = player.pos();
     run.stepStartPos = player.pos();
-    run.mountsAtEntry = tracer.mounts();
     say(`step ${step}`);
   }
 
@@ -283,7 +274,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
   // reel/cast until the armadillo is out, then click it to ride; same loop for both mounts.
   // never turns to chase the pet: yaw stays put, and each fresh armadillo gets a new pitch inside `pitchRange`
   function mountLoop(why, yaw, pitchRange) {
-    if (mountedThisStep() || !clickReady()) return;
+    if (tracer.riding() || !clickReady()) return;
     if (run.clicks >= MAX_CLICKS_PER_STEP) return finish(false, `${why}: never mounted after ${run.clicks} clicks`);
     if (!petIs("armadillo")) {
       run.repitched = false;
@@ -407,14 +398,13 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
   }
 
   // releases the walk on the tick whose predicted coasting stop lands closest to the target; true once released.
-  // motionX/Z is the speed left once keys release (coast = 2.2x it, walking or sprinting), while the prediction
-  // itself advances by the real per-tick travel (0.28 sprinting), so both are needed
   function coastRelease(target) {
     const mx = player.motionX(), mz = player.motionZ(), speed = Math.hypot(mx, mz);
     const stepX = player.x() - player.prevX(), stepZ = player.z() - player.prevZ();
     if (speed <= COAST_MIN_SPEED) return false;
+    const stop = player.predictStop();
+    if (!stop) return false;
     const p = player.pos();
-    const stop = { x: p.x + mx * COAST_FACTOR, z: p.z + mz * COAST_FACTOR };
     const stopDist = flatDist(stop, target);
     const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
     // a sprint moves the prediction ~0.28/tick, so the window has to be wider than one step
@@ -568,7 +558,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
 
     // 4. cast (mole -> armadillo) then click the armadillo to ride it
     mount() {
-      if (mountedThisStep()) {
+      if (tracer.riding()) {
         tracer.log("MOUNT", `riding at ${relRed(player.pos())}`);
         enter("corner");
         // the mount cast leaves the rod out; reeling during the corner makes the wall swap a single cast
@@ -678,7 +668,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     ride() {
       player.setKey("forward", true);
       if (Date.now() < run.rideAfter) return;
-      if (mountedThisStep()) {
+      if (tracer.riding()) {
         tracer.log("MOUNT", `riding in the wall at ${relRed(player.pos())}`);
         enter("push");
         run.reelAfterMount = tracer.rodOut();
@@ -873,8 +863,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
         startedAt: Date.now(),
       };
       tracer.start("automated skip", red);
-      const bobber = entity.near(5).some((e) => /fishing bobber/i.test(util.stripColor(e.name || "")));
-      tracer.setRodOut(bobber, bobber ? "bobber nearby at start" : "no bobber nearby at start");
+      tracer.setRodOut(player.fishingHook() !== null, "hook at start");
       tracer.log("SETUP", `orange=${JSON.stringify(wp.orange)} red=${JSON.stringify(red)} redBlock=${world.blockAt(red.x, red.y, red.z)} `
         + `above=${world.blockAt(red.x, red.y + 1, red.z)} redSolid=${redSolid} topY=${topY}`);
       tracer.log("SETUP", `stand=${JSON.stringify(run.standPoint)} corner=${JSON.stringify(run.cornerPoint)} rodSlot=${rodSlot} `

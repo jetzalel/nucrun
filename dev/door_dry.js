@@ -1,7 +1,8 @@
 // door-open dry run for jungle_temple/run.js: guardian beside you, the click answers with the door-open line
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
-const hasKey = process.argv[3] === "key";
+const mode = process.argv[3];
+const hasKey = ["key", "inventory", "clickgui", "movefail", "fullhotbar"].includes(mode);
 global.on = () => {};
 let now = 1e6; Date.now = () => now;
 const logs = [], chat = [];
@@ -9,13 +10,19 @@ global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 const inv = Array(36).fill(null);
 inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
-if (hasKey) inv[3] = { name: "Jungle Key", id: "JUNGLE_KEY" };
+if (mode === "fullhotbar") {
+  for (let i = 1; i < 9; i++) inv[i] = { name: `Item ${i}`, id: `ITEM_${i}` };
+  inv[2] = { name: "Fishing Rod", id: "ROD" };
+}
+if (hasKey) inv[["inventory", "clickgui", "movefail", "fullhotbar"].includes(mode) ? 12 : 3] = { name: "Jungle Key", id: "JUNGLE_KEY" };
 let held = 0;
+let guiOpen = mode === "clickgui";
+const later = []; const setTimeout0 = (f) => later.push(f);
+global.inventory = { isOpen: () => false, close() { logs.push("CLOSE ClickGUI"); guiOpen = false; }, moveToHotbar(from, slot, onDone) { logs.push(`MOVE inventory ${from} -> hotbar ${slot} (gui: ${guiOpen})`); if (mode === "movefail" || guiOpen || !inv[from]) return onDone(false); setTimeout0(() => { [inv[from], inv[slot]] = [inv[slot], inv[from]]; onDone(true); }); } };
 const G = { id: 5, name: "Kalhuiki Door Guardian", x: 10.5, y: 60, z: 10.5 };
-global.player = { pos: () => ({ x: 9, y: 60, z: 9 }), x: () => 9, y: () => 60, z: () => 9, itemInfo: (s) => inv[s], etherwarpSlot: () => 0, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
+global.player = { pos: () => ({ x: 9, y: 60, z: 9 }), x: () => 9, y: () => 60, z: () => 9, itemInfo: (s) => inv[s], isGuiOpen: () => guiOpen, etherwarpSlot: () => 0, fishingRodSlot: () => mode === "fullhotbar" ? 2 : -1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
   heldItemName: () => (inv[held] || {}).name || "", rightClick: () => { setTimeout0(() => chat.push({ ms: now, text: hasKey ? "[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you." : "[NPC] Kalhuiki Door Guardian: The door is open, go in! (x3)" })); return true; },
   resetWASD() {}, health: () => 20, onGround: () => true };
-const later = []; const setTimeout0 = (f) => later.push(f);
 global.entity = { near: () => [{ ...G, player: false }], byId: () => G, mouseOver: () => G, visiblePointOn: () => ({ x: G.x, y: 61.4, z: G.z }), standingPosOf: () => null, interact: () => true };
 global.rotation = { generalRotateToVec() {}, generalIsDone: () => true, generalStopRotation() {} };
 global.nav = { walkTo: () => true, finished: () => true, failed: () => false, stop() {} };
@@ -29,5 +36,6 @@ let ended = null;
 const r = createRunner(tracer, { start() {} }, () => wp, (ok) => { ended = ok; });
 r.start();
 for (let i = 0; i < 200 && r.running(); i++) { now += 50; r.tick(); later.splice(0).forEach((f) => f()); if (logs.some((l) => /step warpGreen/.test(l))) break; }
-console.log(logs.filter((l) => /KEY|step|STOP|CHAT/.test(l)).join("\n"));
+console.log(logs.filter((l) => /KEY|SETUP moving|step|STOP|CHAT|MOVE|CLOSE/.test(l)).join("\n"));
 console.log(`=> ${logs.some((l) => /step warpGreen/.test(l)) ? "reached warpGreen" : "did NOT reach warpGreen"} (ended=${ended})`);
+if (["inventory", "clickgui", "movefail", "fullhotbar"].includes(mode)) console.log(`=> key hotbar=${inv.findIndex((it, i) => i < 9 && it && it.id === "JUNGLE_KEY")}, etherwarp=${inv[0].id}, rod=${mode === "fullhotbar" ? inv[2].id : "none"}`);

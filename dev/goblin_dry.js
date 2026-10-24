@@ -42,6 +42,7 @@ global.world = {
 let lastAim = null;
 const level = () => Math.abs(P.y - 97) < 2;
 global.player = { pos: () => ({ x: P.x, y: P.y, z: P.z }), x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionZ: () => 0, yaw: () => 270, pitch: () => 0,
+  predictStop: () => process.env.GOBLIN_PREDICT_NULL ? null : ({ x: P.x, y: P.y, z: P.z }),
   itemInfo: (s) => inv[s], etherwarpSlot: () => 1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, heldItemName: () => (inv[held] || {}).name || "",
   mouseOverBlock: () => (lastAim && inBox(lastAim.x, lastAim.y, lastAim.z) ? lastAim : null), isKeyDown: () => false, motionY: () => 0,
   leftClick: () => { if (lastAim && inBox(lastAim.x, lastAim.y, lastAim.z)) chat.push({ ms: now + 150, text: "✦ CRYSTAL FOUND (2/5)" }); logs.push(`FAKE left click on ${JSON.stringify(lastAim)}`); return true; },

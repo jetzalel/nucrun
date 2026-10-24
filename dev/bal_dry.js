@@ -25,7 +25,7 @@ let fellAt = 0;
 global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51 || barrier(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 const P = { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
   // CLOAK=1: a wither cloak in slot 4; a right click with it in hand toggles the creeper veil, which runs out after
   // 10s. CLOAK=lag: the first click does nothing; CLOAK=cd: the first is refused with a 3s cooldown line;
@@ -63,12 +63,20 @@ const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 
 global.entity = { near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} }; global.etherwarp = { stop() {} };
-// LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=lag: the first menu click gets no reply; LOADOUT=silent: none do
-let menuOpen = false, menuClicks = 0;
+// LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=silent: native swap fails
+let menuOpen = false;
 const loadouts = [];
-player.sendCommand = (c) => { logs.push(`CMD /${c}`); if (c === "loadout") setTimeout0(() => { menuOpen = true; }); };
-global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { menuOpen = false; },
-  clickSlot: (slot) => { const n = Math.floor((slot - 14) / 9) * 3 + (slot - 14) % 9 + 1; loadouts.push(n); if (process.env.LOADOUT === "silent" || (process.env.LOADOUT === "lag" && ++menuClicks === 1)) return; setTimeout0(() => emit("chatReceive", `§aEquipped Loadout ${n}!`)); } };
+let loadoutStops = 0;
+global.helper = { loadout(n) {
+  loadouts.push(n);
+  logs.push(`FAKE helper.loadout ${n}`);
+  const doneAt = now + (process.env.LOADOUT === "lag" ? 1200 : 500);
+  let stopped = false;
+  return { running: () => !stopped && now < doneAt, successful: () => !stopped && process.env.LOADOUT !== "silent",
+    error: () => stopped ? "Loadout stopped" : process.env.LOADOUT === "silent" ? "loadout never confirmed" : null,
+    stop() { stopped = true; loadoutStops++; } };
+} };
+global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { menuOpen = false; } };
 let mods = [];
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 const cache = {};
@@ -124,4 +132,5 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   if (useDown) { shots++; heldTicks++; }
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
+console.log(`loadoutStops=${loadoutStops}`);
 console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

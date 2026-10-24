@@ -1,17 +1,14 @@
 // goblin grabber, run by this module only.
 // before the run leaves the nucleus: /gfs the item, insta-buy it from the bazaar only if the sacks gave none, then
-// swap it into the chosen hotbar slot from inside a menu opened by command (/av), the way a player would
+// swap it into the chosen hotbar slot
 // hypixel answers /gfs within ~0.25s; this only runs out when it stays silent (16:02 jungle key)
 const GFS_WAIT_MS = 1200;
 const BUY_TIMEOUT_MS = 30000;
 const BUY_ARRIVE_MS = 4000;
-// a /av sent right after /warp nucleus got no menu and no reply (21:02:18): sent again while nothing opens
-const OPEN_WAIT_MS = 2000;
-const OPEN_SENDS = 3;
 const MOVE_CONFIRM_MS = 2000;
+const GUI_CLOSE_MS = 2000;
 // refuse a buy over this multiple of the bazaar price, in case the book is thin or manipulated
 const MAX_COST_FACTOR = 1.5;
-const DEFAULT_MENU = "av";
 const SACKS_EMPTY = /you have no .+ in your sacks/i;
 
 // a buy outlives the run that started it: a helper can pause the macro, which drops the run mid-buy, and the next
@@ -39,25 +36,10 @@ function findSlot(item, notSlot) {
   return -1;
 }
 
-// a container menu lists its own N slots first, then main inventory 9-35 at N..N+26 and the hotbar at N+27..N+35
-const menuSlot = (n, invSlot) => (invSlot < 9 ? n + 27 + invSlot : n + invSlot - 9);
-
-// openItems may or may not include the player's slots: take the size whose mapping matches what we carry, else
-// round the highest container slot up to a full row
-function containerSize() {
-  const open = new Map(inventory.openItems().map((s) => [s.slot, s]));
-  const carried = inventory.items();
-  for (const n of [9, 18, 27, 36, 45, 54]) {
-    if (carried.length && carried.every((c) => { const o = open.get(menuSlot(n, c.slot)); return o && o.id === c.id && o.count === c.count; })) return n;
-  }
-  return Math.ceil((Math.max(-1, ...open.keys()) + 1) / 9) * 9;
-}
-
-// opts: { log, item: { label, id, name }, amount: n, slot: hotbar 0-8, menu: "av" }
+// opts: { log, item: { label, id, name }, amount: n, slot: hotbar 0-8 }
 // tick() returns null while it works, then { ok, source: "carried" | "sacks" | "bazaar" | null, why }
 function createItemGrab(opts) {
   const item = opts.item;
-  const menu = String(opts.menu || DEFAULT_MENU).trim().replace(/^\//, "") || DEFAULT_MENU;
   let g = null;
 
   function goTo(stage, minMs = 0, maxMs = minMs) {
@@ -121,32 +103,34 @@ function createItemGrab(opts) {
         if (isItem(player.itemInfo(opts.slot), item)) return end(true);
         if (opts.slot === player.etherwarpSlot()) return end(true, `hotbar slot ${opts.slot + 1} holds your etherwarp item, left it where it is`);
         if (findSlot(item, opts.slot) < 0) return end(false, `no ${item.label} to move`);
-        if (inventory.isOpen()) inventory.close();
-        player.sendCommand(menu);
-        g.opens++;
-        return goTo("menu");
-      }
-      case "menu":
-        if (inventory.isOpen()) return goTo("swap", 150, 300);
-        if (now - g.stageAt < OPEN_WAIT_MS) return;
-        if (g.opens < OPEN_SENDS) {
-          opts.log("GRAB", `${item.label}: no menu ${OPEN_WAIT_MS / 1000}s after /${menu} #${g.opens}, sending it again`);
-          return goTo("place", 300, 500);
+        if (player.isGuiOpen()) {
+          g.guiWaitAt = now;
+          inventory.close();
         }
-        return end(true, `/${menu} didn't open a menu (${g.opens} tries), ${item.label} not moved to slot ${opts.slot + 1}`);
+        return goTo("swap", 100, 200);
+      }
       case "swap": {
-        if (!inventory.isOpen()) return goTo("place");
+        if (player.isGuiOpen()) {
+          if (!g.guiWaitAt) g.guiWaitAt = now;
+          if (now - g.guiWaitAt >= GUI_CLOSE_MS) return end(false, "couldn't close the screen for the hotbar swap");
+          inventory.close();
+          return goTo("swap", 100, 200);
+        }
+        g.guiWaitAt = 0;
         const from = findSlot(item, opts.slot);
         if (from < 0) return goTo("place");
-        const n = containerSize();
-        opts.log("GRAB", `${item.label}: /${menu} "${inventory.name()}" (${n} slots), inventory ${from} -> hotbar ${opts.slot + 1}`);
-        // a swap click with the hotbar index as the button is pressing that number key over the item
-        inventory.clickSlot(menuSlot(n, from), opts.slot, "SWAP");
-        return goTo("moved");
+        opts.log("GRAB", `${item.label}: inventory ${from} -> hotbar ${opts.slot + 1}`);
+        const move = { done: null, at: 0 };
+        g.move = move;
+        goTo("moved");
+        inventory.moveToHotbar(from, opts.slot, (ok) => { move.done = ok; move.at = Date.now(); });
+        return;
       }
       case "moved":
+        if (!g.move || g.move.done === null) return;
+        if (!g.move.done) return end(true, `swap into hotbar slot ${opts.slot + 1} didn't take`);
         if (isItem(player.itemInfo(opts.slot), item)) return goTo("close", 100, 200);
-        if (now - g.stageAt < MOVE_CONFIRM_MS) return;
+        if (now - g.move.at < MOVE_CONFIRM_MS) return;
         return end(true, `swap into hotbar slot ${opts.slot + 1} didn't take`);
       case "close":
         return end(true);
@@ -155,7 +139,7 @@ function createItemGrab(opts) {
 
   return {
     begin() {
-      g = { stage: null, stageAt: 0, nextAt: 0, opens: 0, source: null, result: null };
+      g = { stage: null, stageAt: 0, nextAt: 0, move: null, source: null, result: null, guiWaitAt: 0 };
       goTo("check");
     },
 

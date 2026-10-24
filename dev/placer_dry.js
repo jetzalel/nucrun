@@ -84,10 +84,14 @@ let mainH = null, mods = [];
 global.module = undefined;
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); } }; mods.push(mod); return mod; }, export: (h) => { mainH = h; } }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 load("main.js", {});
-// RESTORED=1: the module comes on at load (polinex restoring a saved toggle) and must switch itself off
+// RESTORED=1: a saved on state only enables the module when restoreEnabled allows it
 const runMod = mods.find((m) => m.cfg.name === "Crystal Placer");
-if (process.env.RESTORED) { runMod.toggle(true); now += 50; emit("tick"); }
-else { now += 5000; runMod.toggle(true); }
+if (process.env.RESTORED) {
+  if (runMod.cfg.restoreEnabled !== false) runMod.toggle(true);
+} else {
+  if (!process.env.EARLY) now += 5000;
+  runMod.toggle(true);
+}
 for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   now += 50;
   for (const c of chatLater.splice(0).filter((c) => { if (c.at <= now) return true; chatLater.push(c); return false; })) emit("chatReceive", c.text);

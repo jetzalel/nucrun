@@ -22,6 +22,7 @@ const PARK = { normal: 0.1, stuck: 0.52, far: 3 }[mode];
 const pos = { x: 9, y: 63, z: 9 }, prev = { x: 9, z: 9 };
 let motion = 0, onCrystal = false, navOn = false, navDone = false, navStops = 0;
 global.player = { pos: () => ({ ...pos }), x: () => pos.x, y: () => pos.y, z: () => pos.z, itemInfo: (s) => inv[s], etherwarpSlot: () => 0, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
+  predictStop: () => process.env.PREDICT_NULL ? null : ({ x: pos.x + motion * 2.2, y: pos.y, z: pos.z }),
   heldItemName: () => (inv[held] || {}).name || "",
   leftClick: () => { later.push(() => chat.push({ ms: now, text: onCrystal ? "✦ CRYSTAL FOUND (3/5)" : "[NPC] Professor Robot: That's not one of the compon-" })); return true; }, rightClick: () => true,
   mouseOverBlock: () => (lastAim && inBoxCell(lastAim.x, lastAim.y, lastAim.z) ? lastAim : null), isKeyDown: () => false, motionY: () => 0,

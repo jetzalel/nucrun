@@ -31,7 +31,8 @@ const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the ru
 const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuss to take from sacks or buy when you carry none", 1, 10, 1, 1);
 const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-9) the Precursor Apparatus is moved to", 1, 9, 9, 1);
 const grab = { item: { label: "Precursor Apparatus", id: "PRECURSOR_APPARATUS", name: "Precursor Apparatus" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
-const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
+grabAmount.dependsOn(grabOn);
+grabSlot.dependsOn(grabOn);
 const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalBox(), () => runModule.toggle(false), { grab });
 
 const runModule = module.create({
@@ -39,12 +40,9 @@ const runModule = module.create({
   description: "Gives Professor Robot the Precursor Apparatus, walks into reach of the Sapphire crystal and claims it",
   category: "QOL",
   settings: [grabOn, grabAmount, grabSlot],
-  shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
-// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
-if (!runModule.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 // the robot spot survives a script reload, same as the jungle waypoints
 const SAVED_ORIGIN_KEY = "origin";

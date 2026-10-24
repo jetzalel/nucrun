@@ -25,18 +25,19 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
   loaded and outlines the centre (white), the four Keeper spots, the treasure candidates (yellow, red once
   solved) and the claim spot the run picked. A new lobby replaces the mines on its own.
   The mines centre survives script reloads in the same lobby (same persistence as the others).
-- **Mines of Divan Run**: start anywhere in the lobby once the mines have been logged. Needs the Metal
-  Detector in the **hotbar** (it fetches one from the Keeper of Lapis if you have none) and an etherwarp
-  item for the planner (falls back to walking).
+- **Mines of Divan Run**: start anywhere in the lobby once the mines have been logged. Moves a Metal
+  Detector from the main inventory into the hotbar when needed, or fetches one from the Keeper of Lapis if you
+  have none. An etherwarp item lets the planner warp; otherwise it walks.
 
 - **Tools From Storage** (off by default) and **Tool Storages** (e.g. `ec 5, ec 6, bp 1`): see step 0 below.
 - **Etherwarp Hunt** (off by default): a treasure more than 10 blocks away or 3+ blocks above/below is reached by a
   direct etherwarp onto a full-block stand spot beside it in sight (inside the area, `HUNT treasure ... warp to ...
   etherwarp hunt`), skipping the walk pricing. No spot in sight walks as before. Probes and repositions always walk.
 - **Divan Loadout Swap** (off) with **Divan Loadout** / **Divan Return Loadout** (1-12): swaps to the Divan loadout
-  through `/loadout` just before the first treasure hunt (e.g. one with the Mole pet: +25% Scavenged items), and to
+  through Polinex's native `helper.loadout` swap just before the first treasure hunt (e.g. one with the Mole pet: +25% Scavenged items), and to
   the return loadout after the Jade claim (the same number keeps it, e.g. the Mole for the nucleus loot bundle). No
-  hunt (all four tools from storage) means no swap. A swap that fails logs a `WARN` and the run carries on.
+  hunt (all four tools from storage) means no swap. The run waits for the helper's completion; a failed swap logs a
+  `WARN` and the run carries on.
 
 ## Geometry (from NEU's CrystalMetalDetectorSolver, checked against SkyHanni's list)
 

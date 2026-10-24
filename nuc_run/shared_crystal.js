@@ -36,8 +36,6 @@ const JUMP_COST = 3;
 const PRICE_TOP = 16;
 const PRICE_CAP = 200;
 const WALK_COST_PER_BLOCK = 1.3;
-// released keys keep ~2.2x the per-tick motion while coasting (measured on the jungle walks)
-const COAST_FACTOR = 1 + (0.6 * 0.91) / (1 - 0.6 * 0.91);
 const LOOK_SETTLE_MS = 100;
 const LOOK_TIMEOUT_MS = 2500;
 const REAIM_MS = 400;
@@ -332,11 +330,11 @@ function estimateSpots(box, from, opts) {
   return out;
 }
 
-// where letting go of the keys now would leave you: the coast, if it ends on a floor; null if it runs off one
+// only use a settled stop on this floor when deciding whether a barrier will be in reach
 function coastStop() {
   const p = player.pos();
-  const stop = { x: p.x + player.motionX() * COAST_FACTOR, y: p.y, z: p.z + player.motionZ() * COAST_FACTOR };
-  return solid(Math.floor(stop.x), Math.floor(stop.y - 0.2), Math.floor(stop.z)) ? stop : null;
+  const stop = player.predictStop();
+  return stop && Math.abs(stop.y - p.y) < 0.2 && solid(Math.floor(stop.x), Math.floor(p.y - 0.2), Math.floor(stop.z)) ? stop : null;
 }
 
 // can you click the box from where you stand right now (standing, or at a jump's peak). opts.reach tightens it:

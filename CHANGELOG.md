@@ -1,6 +1,6 @@
 # Changelog
 
-## 2026-10-24: Adopt native Polinex script APIs (requires a build with PR #1117)
+## 2026-10-24: Adopt native Polinex script APIs
 
 ### Changed
 - Bal and Divan loadout swaps use `helper.loadout` completion instead of manual `/loadout` menus and chat matching.

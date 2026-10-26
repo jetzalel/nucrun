@@ -12,18 +12,12 @@ const runner = createRunner(tracer, () => runModule.toggle(false));
 
 // one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind
 // did nothing)
-// polinex restores a module's saved toggle on load; a run must never start from that, only from a real toggle
-const loadedAt = Date.now();
-const RESTORE_MS = 3000;
-let restoredOn = false;
 const runModule = module.create({
   name: "Crystal Placer",
   description: "Etherwarps beside each crystal box at the Crystal Nucleus, places all five, then walks onto the loot",
   category: "QOL",
-  onEnable: () => {
-    if (Date.now() - loadedAt < RESTORE_MS) restoredOn = true;
-    else runner.start();
-  },
+  restoreEnabled: false,
+  onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },
 });
 module.export(runModule);
@@ -40,11 +34,6 @@ on("death", (message) => {
 on("chatReceive", (message) => tracer.onChat(message));
 
 on("tick", () => {
-  if (restoredOn) {
-    restoredOn = false;
-    script.log("[NUC] Crystal Placer was saved as on, switched off instead of starting a run on load");
-    runModule.toggle(false);
-  }
   tracer.onTick();
   runner.tick();
 });

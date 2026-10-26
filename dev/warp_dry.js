@@ -14,9 +14,10 @@ const inv = Array(36).fill(null);
 inv[0] = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID" };
 inv[3] = { name: "Jungle Key", id: "JUNGLE_KEY" };
 let held = 0;
+global.inventory = { moveToHotbar(from, slot, onDone) { if (player.isGuiOpen() || !inv[from]) return onDone(false); [inv[from], inv[slot]] = [inv[slot], inv[from]]; onDone(true); } };
 const P = { x: 9, y: 60, z: 9 };
 const G = { id: 5, name: "Kalhuiki Door Guardian", x: 10.5, y: 60, z: 10.5 };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, itemInfo: (s) => inv[s], etherwarpSlot: () => 0, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, itemInfo: (s) => inv[s], isGuiOpen: () => false, etherwarpSlot: () => 0, fishingRodSlot: () => -1, heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; },
   heldItemName: () => (inv[held] || {}).name || "", rightClick: () => { later.push(() => chat.push({ ms: now, text: "[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you." })); return true; },
   resetWASD() {}, health: () => 20, onGround: () => true };
 const later = [];

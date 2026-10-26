@@ -1,5 +1,5 @@
-// dry run of a module's grab.js (sacks, then bazaar, then the hotbar swap inside a menu) with a fake inventory.
-// usage: node grab_dry.js <grab.js> <sacks|buy|carried|coloured|ether|nomenu|lateav|resume>
+// dry run of a module's grab.js (sacks, then bazaar, then the native hotbar swap) with a fake inventory.
+// usage: node grab_dry.js <grab.js> <sacks|buy|carried|coloured|ether|resume|screen|clickgui|stuckgui|movefail>
 const fs = require("fs");
 const path = require("path");
 const file = path.resolve(process.argv[2]);
@@ -11,17 +11,14 @@ Date.now = () => now;
 const EGG = { name: "§fGoblin Egg", id: "GOBLIN_EGG", count: 1, lore: [] };
 const YELLOW = { name: "§eYellow Goblin Egg", id: "GOBLIN_EGG_YELLOW", count: 3, lore: [] };
 const AOTV = { name: "Aspect of the Void", id: "ASPECT_OF_THE_VOID", count: 1, lore: [] };
-const MENU_SIZE = 54;
-
 const inv = new Array(36).fill(null);
 inv[0] = AOTV;
 inv[3] = { name: "Pickaxe", id: "PICK", count: 1, lore: [] };
 let sackEggs = which === "sacks" ? 5 : 0;
-if (which === "carried" || which === "lateav") inv[20] = { ...EGG };
+if (["carried", "screen", "clickgui", "stuckgui", "movefail"].includes(which)) inv[20] = { ...EGG };
 if (which === "coloured") inv[15] = { ...YELLOW };
-const menuOpens = which !== "nomenu";
 
-let open = false, opening = null, arrive = null, buyDone = null;
+let open = ["screen", "clickgui", "stuckgui"].includes(which), arrive = null, buyDone = null, moveDone = null;
 const logs = [];
 const commands = [];
 const freeSlot = () => [...Array.from({ length: 27 }, (_, i) => i + 9), ...Array.from({ length: 9 }, (_, i) => i)].find((s) => !inv[s]);
@@ -33,6 +30,7 @@ let gfsAt = 0, sacksReply = null;
 global.skyblock = { price: () => 1000 };
 global.player = {
   itemInfo: (s) => inv[s],
+  isGuiOpen: () => open,
   etherwarpSlot: () => 0,
   sendCommand: (c) => {
     commands.push(c);
@@ -40,8 +38,6 @@ global.player = {
     if (m) gfsAt = now;
     if (m && sackEggs > 0) arrive = { at: now + 500, count: Math.min(sackEggs, +m[1]) };
     else if (m && which !== "silentsacks") sacksReply = now + 250;
-    // lateav: the first /av is dropped (sent on the heels of /warp nucleus, 21:02:18)
-    if (c === "av" && menuOpens && !(which === "lateav" && commands.filter((x) => x === "av").length === 1)) opening = now + 300;
   },
 };
 global.helper = {
@@ -53,18 +49,13 @@ global.helper = {
   },
 };
 global.inventory = {
-  isOpen: () => open,
-  name: () => (open ? "Accessory Bag" : ""),
-  items: () => inv.map((it, slot) => (it ? { slot, ...it } : null)).filter(Boolean),
-  openItems: () => [{ slot: 0, name: "pane", id: "minecraft:black_stained_glass_pane", count: 1, lore: [] }, { slot: 49, name: "Close", id: "minecraft:barrier", count: 1, lore: [] }],
-  clickSlot: (slot, button, action) => {
-    const invSlot = slot >= MENU_SIZE + 27 ? slot - MENU_SIZE - 27 : slot - MENU_SIZE + 9;
-    logs.push(`CLICK menu ${slot} (inv ${invSlot}) ${action} ${button}`);
-    const a = inv[invSlot];
-    inv[invSlot] = inv[button];
-    inv[button] = a;
+  isOpen: () => open && which === "screen",
+  moveToHotbar: (from, slot, onDone) => {
+    logs.push(`MOVE inventory ${from} -> hotbar ${slot} (open: ${open})`);
+    if (moveDone || open || !inv[from] || which === "movefail") return onDone(false);
+    moveDone = { at: now + 300, from, slot, onDone };
   },
-  close: () => { open = false; },
+  close: () => { logs.push("CLOSE inventory"); if (which !== "stuckgui") open = false; },
 };
 
 const { createItemGrab } = (() => {
@@ -77,7 +68,14 @@ function pump(g) {
   let res = null;
   for (let i = 0; i < 2000 && !res; i++) {
     now += 50;
-    if (opening && now >= opening) { open = true; opening = null; }
+    if (moveDone && now >= moveDone.at) {
+      const d = moveDone;
+      moveDone = null;
+      const old = inv[d.from];
+      inv[d.from] = inv[d.slot];
+      inv[d.slot] = old;
+      d.onDone(true);
+    }
     if (sacksReply && now >= sacksReply) { sacksReply = null; for (const h of handlers.chatReceive || []) h("§cYou have no Goblin Egg in your Sacks!"); }
     if (arrive && now >= arrive.at) { inv[freeSlot()] = { ...EGG, count: arrive.count }; sackEggs -= arrive.count; arrive = null; }
     if (buyDone && now >= buyDone.at) { inv[freeSlot()] = { ...EGG, count: buyDone.cfg.amount }; const d = buyDone; buyDone = null; d.cfg.onDone(d.h); }
@@ -86,7 +84,7 @@ function pump(g) {
   return res;
 }
 
-const opts = { log: (k, m) => logs.push(`${k} ${m}`), item: { label: "Goblin Egg", id: "GOBLIN_EGG", name: "Goblin Egg" }, amount: 2, slot: which === "ether" ? 0 : 7, menu: "/av" };
+const opts = { log: (k, m) => logs.push(`${k} ${m}`), item: { label: "Goblin Egg", id: "GOBLIN_EGG", name: "Goblin Egg" }, amount: 2, slot: which === "ether" ? 0 : 7 };
 let g = createItemGrab(opts);
 g.begin();
 let res;

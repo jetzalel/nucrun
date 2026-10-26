@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-10-24: Adopt native Polinex script APIs
+
+### Changed
+- Bal and Divan loadout swaps use `helper.loadout` completion instead of manual `/loadout` menus and chat matching.
+  Bal stops on a failed swap; Divan logs the failure and carries on.
+- Grabbers and the Jungle Key / Divan Metal Detector setup use `inventory.moveToHotbar`, removing the `/av`
+  workaround and its governor setting.
+- Crystal walks and the Jungle skip use `player.predictStop`; Jungle reads the native ride, fishing hook and pet
+  state. Run toggles use `restoreEnabled: false`, and setting dependencies combine with section visibility.
+- Dry-run cases cover native swaps, loadout completion and failure, and a null stop prediction.
+
 ## 2026-10-22: Divan keepers are only handed to from their own floor
 
 ### Fixed

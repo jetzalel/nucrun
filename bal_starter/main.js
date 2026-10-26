@@ -133,13 +133,13 @@ const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while f
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
-const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
+fightLoadout.dependsOn(swapSetting);
+returnLoadout.dependsOn(swapSetting);
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
   settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
-  shownWith,
   onEnable: () => start(),
   onDisable: () => {
     if (!run) return;
@@ -147,8 +147,6 @@ const mod = module.create({
     finish(false, "toggled off");
   },
 });
-// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
-if (!mod.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 let run = null;
 let firstBal = null;
@@ -584,6 +582,7 @@ function recover(reason) {
 function finish(ok, reason) {
   if (!run) return;
   if (!ok && recover(reason)) return;
+  if (run.ld) loadout.reset();
   if (run.ld && inventory.isOpen()) inventory.close();
   cloakOff();
   if (run.trip) run.trip.stop();
@@ -1024,8 +1023,7 @@ const STEPS = {
     hold(!!run && run.step === "fight" && aimed === true && Date.now() >= (run.holdAfter || 0) && !cloakDue());
   },
 
-  // right click is up: switch the veil off and swap back before the claim (the swap rearranges the hotbar, so the
-  // cloak's slot is only right before it)
+  // right click is up: leave the veil to expire and swap back before the claim (the swap rearranges the hotbar)
   disengage() {
     if (!useReleased()) return;
     if (!loadoutSwap()) return enter("claim");

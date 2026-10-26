@@ -1,0 +1,43 @@
+// event timing for the jungle skip's pet and rod decisions
+const path = require("path");
+const file = path.resolve(process.argv[2]);
+let now = 1_000_000;
+Date.now = () => now;
+let hook = false;
+let tabPet = null;
+global.packet = new Proxy({}, { get: (_, key) => String(key) });
+global.script = { log() {}, detailedTrace: () => false };
+global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
+global.skyblock = { pet: () => tabPet };
+global.player = { vehicle: () => null, fishingHook: () => hook ? { id: 7 } : null,
+  fishingRodSlot: () => 2, heldItemName: () => "Fishing Rod" };
+global.client = { tps: () => 20, fps: () => 120 };
+const trace = require(file)();
+const tick = (n) => { for (let i = 0; i < n; i++) { now += 50; trace.onTick(); } };
+const sendRod = () => trace.onPacketSend({ name: packet.SERVERBOUND_USE_ITEM, data: () => ({}) });
+
+trace.start("timing", null);
+tabPet = "Mole";
+tick(1);
+console.log(`fallback pet=${trace.pet()}`);
+tabPet = null;
+trace.onChat("Autopet equipped your [Lvl 100] Armadillo!");
+console.log(`chat pet=${trace.pet()} changed=${trace.petChangedAt() === now}`);
+tabPet = "Mole";
+tick(1);
+console.log(`stale tab pet=${trace.pet()}`);
+trace.setRodOut(false, "test start");
+sendRod();
+tick(4);
+console.log(`cast before hook=${trace.rodOut()}`);
+hook = true;
+tick(1);
+sendRod();
+tick(4);
+console.log(`reel with stale hook=${trace.rodOut()}`);
+hook = false;
+tick(4);
+console.log(`settled reel=${trace.rodOut()}`);
+hook = true;
+tick(12);
+console.log(`steady hook resync=${trace.rodOut()}`);

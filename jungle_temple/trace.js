@@ -4,14 +4,12 @@ const PET_CHAT = [
   /you summoned your (?:\[lvl \d+\] )?(.+?)!/i,
 ];
 const PET_DESPAWN = /you despawned your/i;
-const TAB_PET = /\[lvl \d+\] ([a-z' ]+)/i;
 const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"], ["use", "U"], ["attack", "K"]];
 const SENT_LOGGED = [
   packet.SERVERBOUND_USE_ITEM, packet.SERVERBOUND_USE_ITEM_ON, packet.SERVERBOUND_SWING, packet.SERVERBOUND_INTERACT,
   packet.SERVERBOUND_PLAYER_ACTION, packet.SERVERBOUND_SET_CARRIED_ITEM, packet.SERVERBOUND_PLAYER_COMMAND,
   packet.SERVERBOUND_PLAYER_INPUT, packet.SERVERBOUND_MOVE_VEHICLE, packet.SERVERBOUND_CHAT_COMMAND,
 ];
-const POSITION_PACKETS = [packet.SERVERBOUND_MOVE_POSITION, packet.SERVERBOUND_MOVE_POSITION_ROTATION, packet.SERVERBOUND_MOVE_STATUS];
 const NEAR_EVENT_RANGE = 8;
 // hypixel resends the stat bar and armadillo energy as overlay chat every few ticks
 const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ |^armadillo energy:/i;
@@ -36,21 +34,16 @@ module.exports = function createTracer() {
   let lastHealth = -1;
   const queue = [];
 
-  // a passenger client sends a rotation packet every tick even when it isn't turning, and never a position packet
-  let lastPosTick = -100;
-  let lastRotTick = -100;
-  let unchangedRotTick = -100;
-  let rotStreak = 0;
-  let lastSentYaw = NaN;
-  let lastSentPitch = NaN;
-  let riding = false;
-  let mounts = 0;
-
+  let lastVehicle = null;
+  let lastHook = false;
+  let lastPet = null;
+  let hookSteady = 0;
   let chatPet = null;
   let chatPetSeen = false;
   let petChangedAt = 0;
-  // each rod use packet toggles cast/reel; clicking the armadillo sends INTERACT instead
+  // rod packets decide cast/reel before the server's hook entity catches up
   let rodOut = false;
+  let lastRodUseAt = 0;
   let uses = 0;
   let interacts = 0;
   const lastOverlay = {};
@@ -70,17 +63,7 @@ module.exports = function createTracer() {
     return `rel=(${r3(p.x - ref.x)},${r3(p.y - ref.y)},${r3(p.z - ref.z)}) `;
   }
 
-  function tabPet() {
-    for (const line of skyblock.tablist()) {
-      const m = TAB_PET.exec(util.stripColor(line));
-      if (m) return m[1].trim();
-    }
-    return null;
-  }
-
-  function pet() {
-    return chatPetSeen ? chatPet : tabPet();
-  }
+  function pet() { return chatPetSeen ? chatPet : skyblock.pet(); }
 
   function crosshair() {
     const e = entity.mouseOver();
@@ -95,7 +78,7 @@ module.exports = function createTracer() {
     const p = player.pos();
     const body = `${relPos(p)}abs=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) yp=(${r1(player.yaw())},${r1(player.pitch())}) `
       + `v=(${r3(player.motionX())},${r3(player.motionY())},${r3(player.motionZ())}) g=${player.onGround() ? 1 : 0} `
-      + `ride=${riding ? 1 : 0} keys=${keyString()} slot=${player.heldItemSlot()} held="${player.heldItemName()}" `
+      + `vehicle=${player.vehicle()?.id ?? "-"} hook=${player.fishingHook()?.id ?? "-"} keys=${keyString()} slot=${player.heldItemSlot()} held="${player.heldItemName()}" `
       + `hp=${r1(player.health())} pet=${pet() || "?"} xh=${crosshair()}`;
     if (body !== lastLine || ++linesSinceFull >= FULL_LINE_EVERY) {
       script.log(`[JTS] ${stamp()} T ${body}`);
@@ -127,7 +110,7 @@ module.exports = function createTracer() {
       t0 = Date.now();
       lastLine = lastBlocks = lastEntities = "";
       script.log(`[JTS] ===== ${name} started, positions rel= are from the red waypoint ${ref ? `(${ref.x},${ref.y},${ref.z})` : "(none placed)"} =====`);
-      log("STATE", `pet=${pet() || "?"} rod=${rodOut ? "out" : "in"} tabPet=${tabPet() || "?"} rodSlot=${player.fishingRodSlot()} tps=${r1(client.tps())} fps=${client.fps()}`);
+      log("STATE", `pet=${pet() || "?"} vehicle=${player.vehicle()?.id ?? "-"} hook=${player.fishingHook()?.id ?? "-"} rodSlot=${player.fishingRodSlot()} tps=${r1(client.tps())} fps=${client.fps()}`);
     },
     stop(reason) {
       if (!label) return;
@@ -137,8 +120,7 @@ module.exports = function createTracer() {
     active: () => label !== null,
     log,
     pet,
-    riding: () => riding,
-    mounts: () => mounts,
+    riding: () => player.vehicle() !== null,
     rodOut: () => rodOut,
     setRodOut(out, why) {
       rodOut = out;
@@ -151,13 +133,26 @@ module.exports = function createTracer() {
 
     onTick() {
       tickNo++;
-      // on foot the client still sends a position reminder every 20 ticks, so 22 quiet ticks rules walking out
-      const onFoot = tickNo - lastPosTick <= 2 || tickNo - lastRotTick > 3;
-      const stillRot = unchangedRotTick >= tickNo - 3 && unchangedRotTick > lastPosTick;
-      const wasRiding = riding;
-      riding = !onFoot && (riding || stillRot || (rotStreak >= 3 && tickNo - lastPosTick > 22));
-      if (riding && !wasRiding) mounts++;
-      if (riding !== wasRiding) queue.push({ ms: Date.now(), kind: "RIDING", msg: riding ? `mounted (#${mounts})` : "dismounted" });
+      const vehicle = player.vehicle();
+      const vehicleId = vehicle?.id ?? null;
+      const hook = player.fishingHook() !== null;
+      const activePet = pet();
+      if (vehicleId !== lastVehicle) queue.push({ ms: Date.now(), kind: "RIDING", msg: vehicle ? `mounted ${vehicleId}` : "dismounted" });
+      if (hook !== lastHook) {
+        hookSteady = 1;
+        queue.push({ ms: Date.now(), kind: "ROD", msg: hook ? "hook out" : "hook in" });
+      } else hookSteady++;
+      if (hookSteady >= 5 && Date.now() - lastRodUseAt >= 500 && hook !== rodOut) {
+        rodOut = hook;
+        queue.push({ ms: Date.now(), kind: "ROD", msg: `steady hook ${hook ? "out" : "in"}, tracking resynced` });
+      }
+      if (activePet !== lastPet) {
+        if (activePet && !chatPetSeen) petChangedAt = Date.now();
+        queue.push({ ms: Date.now(), kind: "PET", msg: activePet || "none" });
+      }
+      lastVehicle = vehicleId;
+      lastHook = hook;
+      lastPet = activePet;
       while (queue.length) {
         const ev = queue.shift();
         if (label) script.log(`[JTS] ${((ev.ms - t0) / 1000).toFixed(2)}s #${tickNo} ${ev.kind} ${ev.msg}`);
@@ -166,24 +161,10 @@ module.exports = function createTracer() {
     },
 
     onPacketSend(ev) {
-      if (ev.name === packet.SERVERBOUND_MOVE_ROTATION) {
-        const yaw = player.yaw(), pitch = player.pitch();
-        if (yaw === lastSentYaw && pitch === lastSentPitch) unchangedRotTick = tickNo;
-        rotStreak = lastRotTick >= tickNo - 1 ? rotStreak + 1 : 1;
-        lastRotTick = tickNo;
-        lastSentYaw = yaw;
-        lastSentPitch = pitch;
-      } else if (POSITION_PACKETS.includes(ev.name)) {
-        lastPosTick = tickNo;
-        rotStreak = 0;
-        if (ev.name === packet.SERVERBOUND_MOVE_POSITION_ROTATION) {
-          lastSentYaw = player.yaw();
-          lastSentPitch = player.pitch();
-        }
-      }
       if (ev.name === packet.SERVERBOUND_USE_ITEM && /rod/i.test(player.heldItemName())) {
         uses++;
         rodOut = !rodOut;
+        lastRodUseAt = Date.now();
       } else if (ev.name === packet.SERVERBOUND_INTERACT) {
         interacts++;
       }
@@ -232,7 +213,6 @@ module.exports = function createTracer() {
             chatPet = m[1].trim();
             chatPetSeen = true;
             petChangedAt = Date.now();
-            // only a cast fires the autopet rule, so a swap proves the rod is out
             if (!rodOut) {
               rodOut = true;
               if (label) queue.push({ ms: Date.now(), kind: "ROD", msg: "pet swapped, so the rod is out (tracking resynced)" });

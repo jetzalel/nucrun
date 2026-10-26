@@ -36,9 +36,9 @@ The standalone module folders keep working on their own.
   (Jungle: `Jungle Skip`, its run hands over to the skip). Any failed end fails the task.
 - The governor starts and stops modules through their run module toggles, never by calling into them. In the
   bundle, the mount shim turns each module's `module.create` into an internal toggle (`internalModule` in
-  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page. A setting that should only show while another is on goes
-  in the module's `shownWith: [[setting, controller]]`, never a bare `dependsOn` (that overrides the section check
-  and shows it in every section); the module calls `dependsOn` itself only when its handle isn't `internal`.
+  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page. A setting that should only show while another is on calls
+  `dependsOn(controller)` in the module; the mount shim sets the section `visibleWhen`, and `dependsOn` ANDs on top
+  (`visibleWhen` and `.if()` replace each other).
 - `governor.js` reads the game only through its `env`, so `dev/governor_dry.js` runs it with fake modules.
 
 ## Layout of a module
@@ -59,8 +59,8 @@ The standalone module folders keep working on their own.
   an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
 - `runstat.js`: **shared run stats, identical in every module** (see below).
 - `crystal.js`: **shared crystal box, identical in every module that claims** (see below).
-- `loadout.js`: **shared** `/loadout` swap (`createLoadoutSwap({ log, say }).tick(n)` → null while working, then
-  `{ ok, why }`); tracks the equipped loadout from `Equipped Loadout N` chat in every copy. Bal and Divan use it.
+- `loadout.js`: **shared** native `helper.loadout(n)` wrapper (`createLoadoutSwap({ log }).tick(n)` → null while
+  working, then `{ ok, why }`); stops the native handle on reset. Bal and Divan use it.
 
 ## Crystal claims (`crystal.js`)
 
@@ -188,6 +188,15 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 
 - `player.jump()` is not a real jump: it moves the feet +1.02 for one tick and back, and the server sets you back.
 - `player.yaw()` is not normalised (can return -190 for 170). Wrap before comparing.
+- `player.predictStop()` gives a simulated rest position after releasing movement input, or null when it cannot
+  settle within 40 ticks. Use it on the client thread and handle null without ending a distant walk early.
+- `player.vehicle()`, `player.fishingHook()` and `skyblock.pet()` expose the current ride, hook and active pet on
+  the client thread. The hook and pet can be null when unavailable.
+- `inventory.moveToHotbar(from, slot, onDone)` opens the player inventory and makes one paced swap. An open screen,
+  empty source, held cursor item or concurrent swap fails through `onDone(false)`; `inventory.open()` is also available.
+- `helper.loadout(n)` uses GearSwapper and shares the script's menu-operation slot with bazaar, deposit and jax.
+  Another macro owning the gear menus fails the swap. A module toggle-off stops its handle.
+- `module.create({ restoreEnabled: false })` starts disabled after load/reload; only a real toggle enables it.
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
 - Before any planner phase, release everything (`nav.stop`, `rotation.generalStopRotation`,
   `rotation.pathFindStopRotation`, `player.resetWASD`). A leftover rotation fought the planner and no warp was cast.
@@ -206,7 +215,7 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `chatReceive` runs on the network thread: only record there, act from the tick.
 - `player.leftClick()`/`rightClick()` and `player.setHeldItemSlot()` return false when nothing was sent, which happens
   right after a hotbar swap or another click. Check the return value and retry next tick; never count it as a try.
-- A `player.sendCommand()` sent right after another can be dropped without any error. Confirm a command by the
+- `player.sendCommand()` is not client rate limited; the server can still drop a command. Confirm it by the
   game's reply (`Warping...`, the menu opening) and send it again if the reply never comes.
 - Several handlers for the same event are allowed (per `polinex.d.ts`), so a shared file like `travel.js` can
   register its own hook at load without the module wiring it up.

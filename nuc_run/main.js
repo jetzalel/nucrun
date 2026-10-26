@@ -26,7 +26,6 @@ const storeItems = BooleanSetting("Store Items", "Put junk and save items into t
 // one chip instead of a ButtonSetting: native buttons ignore visibleWhen and showed in every section, a toggle looked off.
 // any click on it opens the menu, so it never gets stuck on
 const storageEdit = MultiBoolSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", ["Edit"]);
-const grabMenu = StringSetting("Grab Menu Command", "The scripting API can't currently open your inventory, so name a menu you can move items in (e.g. av or et). The grabbers open it to move a grabbed item into its hotbar slot", "av");
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
 const gate = module.create({
@@ -81,7 +80,6 @@ function storeFor(ns) {
     after: (t, fn) => script.after(t, fn),
     every: (t, fn) => script.every(t, fn),
     clearTimer: (id) => script.clearTimer(id),
-    grabMenu: () => grabMenu.value,
     detailedTrace: () => detailedTrace.value,
     macroStartedAt: () => macroStartedAt,
   };
@@ -126,8 +124,7 @@ function mount(prefix, key) {
     const m = {
       exports: {},
       create: (cfg) => {
-        const deps = new Map(cfg.shownWith || []);
-        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting, dep: deps.get(setting) });
+        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting });
         return (handles[cfg.name] = internalModule(cfg));
       },
       export: () => {},
@@ -185,20 +182,16 @@ betweenEvery.visibleWhen(shownIn(GENERAL));
 storageEdit.visibleWhen(shownIn(GENERAL));
 autoSell.visibleWhen(shownIn(GENERAL));
 storeItems.visibleWhen(shownIn(GENERAL));
-grabMenu.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
-// a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
-// their dependencies over as shownWith and both go in one predicate
 for (const m of movedSettings) {
-  const inSection = shownIn(m.section);
-  m.setting.visibleWhen(m.dep ? () => inSection() && !!m.dep.value : inSection);
+  m.setting.visibleWhen(shownIn(m.section));
 }
 
 const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, grabMenu, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick

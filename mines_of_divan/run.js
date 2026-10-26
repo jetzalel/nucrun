@@ -340,7 +340,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const it = player.itemInfo(slot);
       if (it && (match.name.test(util.stripColor(it.name || "")) || match.id.test(it.id || ""))) found.push(slot);
     }
-    return { hotbar: found.find((s) => s < 9) ?? -1, anywhere: found.length };
+    return { hotbar: found.find((s) => s < 9) ?? -1, inventory: found.find((s) => s >= 9) ?? -1, anywhere: found.length };
   }
 
   const detector = () => findItem(DETECTOR);
@@ -514,7 +514,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.purpose = "detector";
       return enter("toKeeper");
     }
-    if (det.hotbar < 0) return finish(false, "move the Metal Detector into your hotbar");
+    if (det.hotbar < 0) {
+      run.detectorMoveNext = "decide";
+      return enter("moveDetector");
+    }
     run.detectorSlot = det.hotbar;
     if (!run.loadoutTried && options.loadoutSwap && options.loadoutSwap()) return enter("huntLoadout");
     return enter("hunt");
@@ -652,6 +655,41 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   }
 
   const STEPS = {
+    moveDetector() {
+      if (!run.detectorMove) {
+        const det = detector();
+        let slot = -1;
+        for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) { slot = i; break; }
+        if (slot < 0) {
+          const needed = [player.etherwarpSlot(), ...TYPES.map((t) => findItem(ITEMS[t]).hotbar)];
+          for (let i = 8; i >= 0; i--) if (!needed.includes(i)) { slot = i; break; }
+        }
+        if (det.inventory < 0 || slot < 0) return finish(false, "move the Metal Detector into your hotbar");
+        tracer.log("SETUP", `moving Metal Detector from inventory ${det.inventory} to hotbar ${slot}`);
+        const move = { ok: null, from: det.inventory, slot, at: Date.now(), closedAt: 0, sentAt: 0 };
+        run.detectorMove = move;
+      }
+      const move = run.detectorMove;
+      if (!move.sentAt) {
+        if (Date.now() - move.at >= 2000) return finish(false, "move the Metal Detector into your hotbar (screen stayed open)");
+        if (player.isGuiOpen()) {
+          inventory.close();
+          move.closedAt = Date.now();
+          return;
+        }
+        if (move.closedAt && Date.now() - move.closedAt < 100) return;
+        move.sentAt = Date.now();
+        inventory.moveToHotbar(move.from, move.slot, (ok) => { move.ok = ok; });
+        return;
+      }
+      if (move.ok === null && Date.now() - move.sentAt >= 2000) move.ok = false;
+      if (run.detectorMove.ok === null) return;
+      if (!run.detectorMove.ok || detector().hotbar < 0) return finish(false, "move the Metal Detector into your hotbar");
+      run.detectorMove = null;
+      if (run.detectorMoveNext === "setOff") setOff();
+      else decide();
+    },
+
     huntLoadout() {
       loadoutStep(options.huntLoadout(), (ok) => {
         run.loadoutTried = true;
@@ -1603,8 +1641,6 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const items = TYPES.filter((t) => findItem(ITEMS[t]).anywhere > 0);
       tracer.log("SETUP", `centre=${JSON.stringify(center)} detectorSlot=${det.hotbar} detectorAnywhere=${det.anywhere} carrying=[${items.join(",")}] `
         + `from ${fmt(player.pos())}`);
-      // with the tools from storage the detector may never be needed; decide() still stops if the hunt needs it
-      if (det.anywhere > 0 && det.hotbar < 0 && !(options && options.fromStorage())) return finishEarly("move the Metal Detector into your hotbar");
       run = {
         step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
         keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, climb: null, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
@@ -1617,6 +1653,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (since !== emptySince) {
         emptyStorages.clear();
         emptySince = since;
+      }
+      if (det.inventory >= 0 && det.hotbar < 0 && !(options && options.fromStorage())) {
+        run.detectorMoveNext = "setOff";
+        return enter("moveDetector");
       }
       if (options && options.fromStorage() && items.length < TYPES.length) enter("fetch");
       else setOff();

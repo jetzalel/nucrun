@@ -22,6 +22,7 @@ const GUARDIAN_REACH = 2.8;
 const GUARDIAN_WALK_TIMEOUT_MS = 20000;
 const KEY_TRIES = 3;
 const KEY_CONFIRM_MS = 1500;
+const KEY_MOVE_TIMEOUT_MS = 2000;
 const CROSSHAIR_WAIT_MS = 600;
 const WARP_ARRIVAL = 1.5;
 // green and orange sit just outside the temple's no-teleport border, but standing inside it (at the guardian) the
@@ -62,6 +63,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   let locating = null;
   // the item grabber at the nucleus, before the run (or its locating trip) starts
   let grabbing = null;
+  let movingKey = null;
 
   function say(msg) {
     script.chat(`§bJungle Run: §f${msg}`);
@@ -169,7 +171,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       const it = player.itemInfo(slot);
       if (it && (KEY_MATCH.test(util.stripColor(it.name || "")) || KEY_MATCH.test(it.id || ""))) found.push(slot);
     }
-    return { hotbar: found.find((s) => s < 9) ?? -1, anywhere: found.length };
+    return { hotbar: found.find((s) => s < 9) ?? -1, inventory: found.find((s) => s >= 9) ?? -1, anywhere: found.length };
   }
 
   function hotbarNames() {
@@ -392,16 +394,16 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
 
   const api = {
     draw: () => stats.draw(),
-    running: () => run !== null || locating !== null || grabbing !== null,
+    running: () => run !== null || locating !== null || grabbing !== null || movingKey !== null,
 
     start() {
-      if (run || locating || grabbing) return;
+      if (run || locating || grabbing || movingKey) return;
       const wp = getWaypoints();
       tracer.start("jungle run", wp ? wp.red : null);
       // the grab comes before anything moves; the stats go live for it, so a start after it skips it
       if (opts.grab && opts.grab.on() && !stats.active()) {
         const gr = opts.grab;
-        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1, menu: script.grabMenu ? script.grabMenu() : "" });
+        grabbing = createItemGrab({ log: tracer.log, item: gr.item, amount: gr.amount(), slot: gr.slot() - 1 });
         stats.begin();
         stats.step("fetch");
         grabbing.begin();
@@ -425,7 +427,28 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       // the door may already be open (key handed in earlier this lobby), so no key isn't a reason to stop yet
       if (keySlot < 0) {
         tracer.log("SETUP", `hotbar: ${hotbarNames()}`);
-        if (key.anywhere > 0) return finishEarly("move the Jungle Key into your hotbar");
+        if (key.inventory >= 0) {
+          const rodSlot = player.fishingRodSlot();
+          let slot = -1;
+          for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) { slot = i; break; }
+          if (slot < 0) {
+            const preferred = opts.grab ? opts.grab.slot() - 1 : 6;
+            slot = preferred !== etherSlot && preferred !== rodSlot ? preferred : -1;
+          }
+          if (slot < 0) for (let i = 8; i >= 0; i--) if (i !== etherSlot && i !== rodSlot) { slot = i; break; }
+          if (slot < 0) return finishEarly("move the Jungle Key into your hotbar");
+          tracer.log("SETUP", `moving Jungle Key from inventory ${key.inventory} to hotbar ${slot}`);
+          const move = { ok: null, from: key.inventory, slot, at: Date.now(), closedAt: 0, sentAt: 0 };
+          movingKey = move;
+          if (player.isGuiOpen()) {
+            inventory.close();
+            move.closedAt = Date.now();
+          } else {
+            move.sentAt = Date.now();
+            inventory.moveToHotbar(move.from, move.slot, (ok) => { if (movingKey === move) move.ok = ok; });
+          }
+          return;
+        }
         say("no Jungle Key in the hotbar, checking whether the door is already open");
       }
       if (etherSlot < 0) return finishEarly("no etherwarp item in your hotbar");
@@ -439,6 +462,10 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     },
 
     abort(reason) {
+      if (movingKey) {
+        movingKey = null;
+        return finishEarly(`stopped: ${reason}`);
+      }
       if (grabbing) {
         grabbing.stop();
         grabbing = null;
@@ -454,6 +481,30 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     },
 
     tick() {
+      if (movingKey) {
+        const move = movingKey;
+        if (!move.sentAt) {
+          if (Date.now() - move.at >= KEY_MOVE_TIMEOUT_MS) {
+            movingKey = null;
+            return finishEarly("move the Jungle Key into your hotbar (screen stayed open)");
+          }
+          if (player.isGuiOpen()) {
+            inventory.close();
+            move.closedAt = Date.now();
+            return;
+          }
+          if (Date.now() - move.closedAt < 100) return;
+          move.sentAt = Date.now();
+          inventory.moveToHotbar(move.from, move.slot, (ok) => { if (movingKey === move) move.ok = ok; });
+          return;
+        }
+        if (move.ok === null && Date.now() - move.sentAt >= KEY_MOVE_TIMEOUT_MS) move.ok = false;
+        if (movingKey.ok === null) return;
+        const ok = movingKey.ok;
+        movingKey = null;
+        if (!ok || findKey().hotbar < 0) return finishEarly("move the Jungle Key into your hotbar");
+        return api.start();
+      }
       if (grabbing) {
         const res = grabbing.tick();
         if (!res) return;

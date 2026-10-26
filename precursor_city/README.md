@@ -28,8 +28,8 @@ Dry run: `polinex/script-dev/precursor_city/dry_run.js <script dir> [hidden|nosl
 - **Precursor Grabber** (off by default), **Apparatus Amount** (1-10) and **Apparatus Slot** (1-9, default 9): first thing the run
   does, before it moves. Carrying a Precursor Apparatus already: no fetch. Otherwise `/gfs precursor_apparatus <amount>`, and only if
   nothing comes out of the sacks an insta-buy of the amount (max 1.5x the bazaar price). The item is then swapped
-  into the slot inside the main section's **Grab Menu Command** menu (`/av` by default), since scripts can't
-  open the inventory. A failed grab still starts the run, whose own item check says what's missing.
+  into the chosen hotbar slot with `inventory.moveToHotbar`. A failed grab still starts the run, whose own item
+  check says what's missing.
   (it's held for the click only when it's in the hotbar).
 
 ## Finding the robot

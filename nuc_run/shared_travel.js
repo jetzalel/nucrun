@@ -266,6 +266,11 @@ module.exports = function createTravel(opts) {
         t[k] = null;
       }
     }
+    if (t && t.plan && t.plan.priceQuery) {
+      t.plan.priceQuery.cancel();
+      t.plan.priceQuery = null;
+      t.plan.sampled = null;
+    }
     nav.stop();
     etherwarp.stop();
     rotation.generalStopRotation();
@@ -277,11 +282,9 @@ module.exports = function createTravel(opts) {
 
   // keeps hops whose walk actually heads for the goal, most progress first (so 50 short, then 70, then 90, then the
   // shorter legs); with none like that, the least bad ones
-  function priceHops(cands, flatNow) {
+  function priceHops(cands, flatNow, costs) {
     if (!cands.length) return cands;
     const p = player.pos();
-    const from = { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) };
-    const costs = nav.distances(from, cands.map((c) => ({ x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) })), HOP_COST_CAP);
     cands.forEach((c, i) => {
       c.cost = costs ? costs[i] : undefined;
       c.gain = flatNow - flatToGoal(c);
@@ -374,11 +377,23 @@ module.exports = function createTravel(opts) {
     pl.workMs += Date.now() - sliceStart;
     if (pl.i < pl.tasks.length) return false;
     if (t.wholeQuery && !t.wholeMissed && Date.now() - t.wholeQueryAt < WHOLE_WAY_WAIT_MS) return false;
-    const priceStart = Date.now();
-    const sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
+    if (!pl.sampled) {
+      pl.sampled = pl.found.sort((a, b) => b.guess - a.guess).slice(0, MAX_PRICED);
+      pl.priceStart = Date.now();
+      const p = player.pos();
+      pl.priceFrom = { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) };
+      pl.priceTargets = pl.sampled.map((c) => ({ x: Math.floor(c.x), y: c.y - 1, z: Math.floor(c.z) }));
+      if (pl.sampled.length && typeof nav.distancesAsync === "function") pl.priceQuery = nav.distancesAsync(pl.priceFrom, pl.priceTargets, HOP_COST_CAP);
+    }
+    let costs;
+    if (pl.priceQuery) {
+      if (pl.priceQuery.status() === "pending") return false;
+      costs = pl.priceQuery.costs();
+      pl.priceQuery = null;
+    } else costs = pl.sampled.length ? nav.distances(pl.priceFrom, pl.priceTargets, HOP_COST_CAP) : [];
     t.etherCands = [];
-    const out = priceHops(sampled, pl.flat).slice(0, MAX_HOPS);
-    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - priceStart}ms), ${out.length} worth walking${pl.avoided ? `, ${pl.avoided} dropped for going near the Goblin Queen's crystal` : ""}`);
+    const out = priceHops(pl.sampled, pl.flat, costs).slice(0, MAX_HOPS);
+    log("TRAVEL", `scanned ${pl.found.length} open spot(s) over ${pl.ticks} tick(s) (${pl.workMs}ms of work, pricing ${Date.now() - pl.priceStart}ms), ${out.length} worth walking${pl.avoided ? `, ${pl.avoided} dropped for going near the Goblin Queen's crystal` : ""}`);
     const p = player.pos();
     // a bare point is only a guess for when nothing ahead is loaded; with open spots scanned and none walkable, nav
     // can't walk to a bare point either (it froze ~150ms and failed every time)

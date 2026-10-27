@@ -48,6 +48,8 @@ global.nav = {
   finished: () => !navT, failed: () => navFailAt && now >= navFailAt, awaitingPath: () => false, remainingNodes: () => 0,
   stop() { navT = null; navFailAt = 0; },
   distances: (from, ts) => (pricings++, mode === "noprice") ? null : ts.map((t) => (navWalkable ? Math.hypot(t.x - from.x, t.z - from.z) * 1.3 : -1)),
+  // ASYNC_PRICE=1: the same prices from nav.distancesAsync, answering 150ms later
+  distancesAsync: process.env.ASYNC_PRICE ? (from, ts) => ((askedAt, costs) => ({ status: () => (now - askedAt < 150 ? "pending" : costs ? "found" : "unavailable"), costs: () => (now - askedAt < 150 ? null : costs), cancel() {} }))(now, global.nav.distances(from, ts)) : undefined,
   // the whole-way route is a straight line of nodes (through the den, in queen mode)
   findPathAsync: (from, to) => ((askedAt) => ({ status: () => (mode === "slowwhole" && now - askedAt < 2000 ? "pending" : navWalkable && mode !== "noprice" ? "found" : "no_path"), result: () => Array.from({ length: 21 }, (_, i) => ({ x: P.x + (to.x - P.x) * i / 20, y: FLOOR, z: P.z + (to.z - P.z) * i / 20, type: "WALK" })), error: () => null, cancel() {} }))(now),
 };

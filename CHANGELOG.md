@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-10-27: Hop pricing off the game thread
+
+### Fixed
+- Travel stuttered on every hop between crystals. `nav.distances` ran on the game thread and waited for any walk
+  search in flight (the whole-way check, nav's own replans), up to ~1s per pricing. Hops are now priced with
+  `nav.distancesAsync` while still walking; older Polinex builds without it keep the old blocking call.
+- Dry-run cases cover async pricing and an unavailable async answer.
+
 ## 2026-10-24: Adopt native Polinex script APIs
 
 ### Changed

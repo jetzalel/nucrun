@@ -518,6 +518,17 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     // shared nuc run travel (travel.js) to a floor block beside him; the landing gets re-picked while his area loads
     travel() {
       if (run.stepTicks % 5 === 1) spotKing();
+      // a scanner estimate or restored spot gets replaced once he loads; keep heading for the old one and the trip
+      // can end up under his floor (10-27: 6.4 out for 60s)
+      const k = run.stepTicks % 20 === 0 ? getKing() : null;
+      if (k && (k.x !== run.origin.x || k.y !== run.origin.y || k.z !== run.origin.z)) {
+        tracer.log("TRAVEL", `king moved ${fmt(run.origin)} -> ${fmt(k)} (${k.from}), replanning`);
+        run.origin = k;
+        run.king = null;
+        run.travelTarget = pickTravelTarget(k);
+        if (run.trip) run.trip.stop();
+        run.trip = null;
+      }
       if (!run.trip) {
         const o = run.origin;
         const feet = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };

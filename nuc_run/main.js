@@ -5,10 +5,10 @@ const createGovernor = require("./governor");
 const createBalTimer = require("./baltimer");
 const { createDeposit, stateRows, itemCategories } = require("./deposit");
 const createDepositEditor = require("./deposit_editor");
+const { createArrowRefill } = require("./arrows");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
-// the macro list's island grouping has no api; sharing the native crystal hollows macros' subcategory is the only lever
 const MACRO_SUBCATEGORY = "Crystal Hollows";
 
 function toggleNucRun() {
@@ -17,15 +17,13 @@ function toggleNucRun() {
 }
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
-// the scripting api has no way to open the player inventory, so the grabbers swap inside a menu opened by command
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 // one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
 const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
-// one chip instead of a ButtonSetting: native buttons ignore visibleWhen and showed in every section, a toggle looked off.
-// any click on it opens the menu, so it never gets stuck on
-const storageEdit = MultiBoolSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", ["Edit"]);
+const refillArrows = BooleanSetting("Refill Arrows", "On any quiver low or empty message, refill Flint Arrows with /call jax (needs Jax as an Abiphone contact)", true);
+const storageEdit = ButtonSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
 const gate = module.create({
@@ -124,7 +122,8 @@ function mount(prefix, key) {
     const m = {
       exports: {},
       create: (cfg) => {
-        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting });
+        const deps = new Map(cfg.shownWith || []);
+        for (const setting of cfg.settings || []) movedSettings.push({ section: SECTIONS[key], setting, dep: deps.get(setting) });
         return (handles[cfg.name] = internalModule(cfg));
       },
       export: () => {},
@@ -182,16 +181,21 @@ betweenEvery.visibleWhen(shownIn(GENERAL));
 storageEdit.visibleWhen(shownIn(GENERAL));
 autoSell.visibleWhen(shownIn(GENERAL));
 storeItems.visibleWhen(shownIn(GENERAL));
+refillArrows.visibleWhen(shownIn(GENERAL));
 detailedTrace.visibleWhen(shownIn(GENERAL));
+// a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
+// their dependencies over as shownWith and both go in one predicate
 for (const m of movedSettings) {
-  m.setting.visibleWhen(shownIn(m.section));
+  const inSection = shownIn(m.section);
+  m.setting.visibleWhen(m.dep ? () => inSection() && !!m.dep.value : inSection);
 }
 
 const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
-  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  location: "CRYSTAL_HOLLOWS",
+  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, ...movedSettings.map((m) => m.setting)],
 });
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
@@ -251,10 +255,6 @@ function openStorageSoon() {
     if (!openDepositEditor.isOpen()) openStorageEditor();
   });
 }
-storageEdit.onChange(() => {
-  storageEdit.set([]);
-  openStorageSoon();
-});
 on("chatSend", (text, event) => {
   if (!/^\/?nucstorage\s*$/i.test(String(text || "").trim())) return;
   event.cancel();
@@ -287,6 +287,7 @@ governor = createGovernor({
     tick: () => deposit.tick(),
     stop: () => deposit.stop(),
   },
+  freeSlots: () => inventory.freeSlots(),
   onStop: () => {
     const ref = macro.get("Nuc Run");
     if (ref && ref.isRunning()) ref.stop();
@@ -295,7 +296,6 @@ governor = createGovernor({
 
 mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
-  deposit.forget();
   mac.setState("NUC_RUN");
   macroStartedAt = Date.now();
   governor.start();
@@ -308,9 +308,16 @@ mac.onResume(() => governor.resume());
 mac.onState("NUC_RUN", () => {});
 mac.hud(() => governor.hud() || "Nuc Run idle");
 
+const arrows = createArrowRefill({
+  log,
+  say: (m) => script.chat(`§6Nuc Run: §f${m}`),
+  on: () => refillArrows.value,
+  after: (ms, fn) => script.after(Math.ceil(ms / 50), fn),
+});
 const chat = [];
 on("chatReceive", (text) => {
   chat.push(strip(text));
+  arrows.onChat(strip(text));
 });
 
 // a lobby change shows as structures seen before turning up far away (the scanner adds structures as you explore,

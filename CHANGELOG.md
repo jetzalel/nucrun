@@ -1,5 +1,43 @@
 # Changelog
 
+## 2026-10-30: Polinex helpers for storing and arrows, fixes from in-game runs
+
+### Added
+- **Refill Arrows** (Nuc Run section, on by default, `governor/arrows.js`): any `QUIVER!` low or out line, or "Your
+  quiver is now completely empty!", refills Flint Arrows with `helper.jax({ call: true })`, so the Hollows are never
+  left. Runs whenever Nuc Run Watchers is on.
+
+### Changed
+- **Store Items** uses Polinex's own deposit (`helper.deposit`, one call per storage list, by skyblock id, hotbar
+  included). `governor/storage_check.js` is gone, and backpacks go up to `/bp 18`, the most the deposit takes.
+  The Storage Items setting is a button again.
+- With fewer than 4 free inventory slots after a loot pickup, storing runs right away instead of waiting for the
+  Sell / Store timer.
+- Module sub-settings are handed to the bundle as `shownWith` and folded into the section check as one predicate.
+
+### Fixed
+- Bal: about 1 in 4 "ground starts to shake" lines bring no Bal. A shake with no growing cube within 10s is a dud,
+  and the Bal timer moves to the next shake so the governor does the other crystals first.
+- Bal: your own Bal pet's tag ("[Lvl 100] Bal") was read as his. Pet tags are filtered out and a tag only counts
+  within 6 blocks of a magma cube. Right click is held again after a menu (a Jax call) released it.
+- Bal: a respawn ends with the same hop onto the spawn block as a death, but at full size. A hop within 3s of
+  growing that hasn't shrunk him is a respawn, not a kill (it held fire for 30s).
+- Bal: a cage restored from another lobby passed the distance check (37 flat, 14 up). It is now dropped when it is
+  more than `CAGE_BELOW` off in height or its loaded anchor isn't a barrier.
+- Goblin: a stray armor stand under the nameplate was taken as King Yolkar's feet, logging him 2 blocks low. He is
+  logged from the solid block under the nameplate, and the trip replans when his logged spot changes.
+- Divan: the roof behind the emerald and gold keepers is in flat reach. Standing on it now counts as off his floor;
+  the run walks down beside him, and keeper warp legs land on a block beside him instead of his own column.
+- Divan: a treasure respawned on the chest just dug re-dug it before each side step moved. The on-the-way shortcut
+  waits until the support block is outside the tried sides; a crosshair miss logs what's under it.
+- Divan: taking tools out of storage stops as soon as the inventory has no free slot, instead of after clicks that
+  moved nothing.
+- Travel: hop spots far above the goal were dropped (`minFeet` used the goal's height). Now it is the lower of the
+  goal and you, minus 20.
+- Grabbers: Hypixel drops a `/gfs` sent on the heels of `/warp nucleus` with no reply. A silent `/gfs` is sent up to
+  3 times before buying, and a failed buy still uses the item if it turned up in the inventory.
+- Dry-run cases cover `helper.deposit` storing; the shift-click storing cases were dropped with it.
+
 ## 2026-10-27: Hop pricing off the game thread
 
 ### Fixed

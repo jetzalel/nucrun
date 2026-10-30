@@ -5,7 +5,6 @@ const STORAGE_ENTRY = /^\/?(ec|bp)\s*#?(\d{1,2})$/;
 const OPEN_TIMEOUT_MS = 6000;
 const MAX_OPEN_TRIES = 2;
 const MOVE_CONFIRM_MS = 700;
-// tools never stack, so one that won't shift-click out twice means the inventory has no free slot
 const MAX_CLICKS_PER_SLOT = 2;
 const GRAB_TIMEOUT_MS = 60000;
 
@@ -161,7 +160,9 @@ function createStorageGrab(opts) {
         }
         const tries = g.clicks[pick.slot] || { count: 0, at: 0 };
         if (tries.count > 0 && now - tries.at < MOVE_CONFIRM_MS) return;
-        if (tries.count >= MAX_CLICKS_PER_SLOT) return end(`inventory full, ${pick.it.label} stayed in /${current()}`);
+        // tools never stack, so each one needs an empty slot
+        if (inventory.freeSlots() === 0) return end(`inventory full, ${pick.it.label} stayed in /${current()}`);
+        if (tries.count >= MAX_CLICKS_PER_SLOT) return end(`${pick.it.label} didn't move out of /${current()} after ${tries.count} clicks`);
         inventory.clickSlot(pick.slot, 0, "QUICK_MOVE");
         g.clicks[pick.slot] = { count: tries.count + 1, at: now };
         if (!g.pending.includes(pick.it)) g.pending.push(pick.it);

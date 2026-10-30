@@ -3,8 +3,10 @@ module.exports = function (script, require, module, exports) {
 // goblin grabber, run by this module only.
 // before the run leaves the nucleus: /gfs the item, insta-buy it from the bazaar only if the sacks gave none, then
 // swap it into the chosen hotbar slot
-// hypixel answers /gfs within ~0.25s; this only runs out when it stays silent (16:02 jungle key)
+// hypixel answers /gfs within ~0.25s, but drops one sent on the heels of /warp nucleus with no reply at all
+// (every precursor grab 10-22..10-23): silence means send it again, only buy once every send went unanswered
 const GFS_WAIT_MS = 1200;
+const GFS_SENDS = 3;
 const BUY_TIMEOUT_MS = 30000;
 const BUY_ARRIVE_MS = 4000;
 const MOVE_CONFIRM_MS = 2000;
@@ -74,7 +76,10 @@ function createItemGrab(opts) {
           g.source = "carried";
           return goTo("place", 300, 600);
         }
-        opts.log("GRAB", `${item.label}: /gfs ${item.id.toLowerCase()} ${opts.amount}`);
+        return goTo("gfs");
+      case "gfs":
+        g.gfsSends++;
+        opts.log("GRAB", `${item.label}: /gfs ${item.id.toLowerCase()} ${opts.amount}${g.gfsSends > 1 ? ` #${g.gfsSends}, no sacks reply to the last one` : ""}`);
         player.sendCommand(`gfs ${item.id.toLowerCase()} ${opts.amount}`);
         return goTo("sacks");
       case "sacks":
@@ -83,6 +88,7 @@ function createItemGrab(opts) {
           return goTo("place", 100, 200);
         }
         if (sacksEmptyAt < g.stageAt && now - g.stageAt < GFS_WAIT_MS) return;
+        if (sacksEmptyAt < g.stageAt && g.gfsSends < GFS_SENDS) return goTo("gfs", 300, 500);
         startBuy();
         return goTo("buying");
       case "buying": {
@@ -92,7 +98,14 @@ function createItemGrab(opts) {
         pendingBuy = null;
         if (!p.done && p.handle && p.handle.running()) p.handle.stop();
         const h = p.done || p.handle;
-        if (!h || !h.successful()) return end(false, `bazaar buy failed (${h ? h.error() || "timed out" : "timed out"})`);
+        if (!h || !h.successful()) {
+          // a late sacks reply or a manual /gfs during the buy still leaves us carrying it (17:16:54)
+          if (countOf(item) > 0) {
+            g.source = "carried";
+            return goTo("place", 100, 200);
+          }
+          return end(false, `bazaar buy failed (${h ? h.error() || "timed out" : "timed out"})`);
+        }
         opts.log("GRAB", `${item.label}: bought ${h.bought()} for ${Math.round(h.spent())} coins`);
         g.source = "bazaar";
         return goTo("arrive");
@@ -141,7 +154,7 @@ function createItemGrab(opts) {
 
   return {
     begin() {
-      g = { stage: null, stageAt: 0, nextAt: 0, move: null, source: null, result: null, guiWaitAt: 0 };
+      g = { stage: null, stageAt: 0, nextAt: 0, move: null, gfsSends: 0, source: null, result: null, guiWaitAt: 0 };
       goTo("check");
     },
 

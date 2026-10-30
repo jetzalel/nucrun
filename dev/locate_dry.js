@@ -131,6 +131,8 @@ global.inventory = {
     [inv[from], inv[slot]] = [inv[slot], inv[from]];
     onDone(true);
   },
+  freeSlots: () => inv.filter((x) => !x).length,
+  items: () => inv.map((it, slot) => (it ? { slot, ...it } : null)).filter(Boolean),
   isOpen: () => ecOpen, name: () => (ecOpen ? "Ender Chest (6/9)" : ""), close() { logs.push("FAKE close screen"); ecOpen = false; guiOpen = false; },
   openItems: () => Object.entries(ec6).map(([slot, it]) => ({ slot: +slot, ...it })),
   clickSlot(slot) {

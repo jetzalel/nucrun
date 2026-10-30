@@ -40,6 +40,18 @@ const BIG_HP = 400;
 // skyblock hp), and the remembered id re-locked it the next run too: a cube over this is never bal
 const BAL_MAX_HP = 900;
 const BAL_TAG = /\bbal\b/i;
+// his own tag reads "[Lv263] Bal ???❤"; a bal pet's floats over its owner as "[Lvl 100] Bal" and read as his tag
+// (tabPet=Bal, 2026-10-22), locking cubes 30+ blocks off and calling a kill that never happened
+const PET_TAG = /\[lvl\s*\d+\]|'s\b/i;
+const OWN_PET_RADIUS = 3;
+// the cube under his tag is right below it; past this it's some other cube
+const TAG_CUBE_RADIUS = 6;
+// a real shake has his cube growing on the spawn block within 0-7s (50 shakes, 2026-10-20..25); about 1 in 4 brings
+// nothing and hypixel shakes again 15-100s later, which is the one that spawns him
+const SHAKE_LINE = /the ground starts to shake/i;
+const DUD_SHAKE_MS = 10000;
+// older than this, a shake with no bal is one he already spawned from and died after, not a dud
+const DUD_LOOK_MS = 30000;
 const MAGMA = /magma/i;
 // only once the topaz crystal is done: while it's still needed the wait has no limit (user)
 const WAIT_TIMEOUT_MS = 180000;
@@ -64,6 +76,9 @@ const SNAP_SPEED = 10;
 const SNAP_SPAWN_RADIUS = 2;
 // a snap seen this recently (with no regrowth since) means he's dead or dying, never a fight to start
 const SNAP_HOLD_MS = 30000;
+// a respawn ends with the same hop onto the spawn block, at full size (17:23:37, 676 0.28s after growing from 625);
+// a death hops already a size down, so a hop that hasn't shrunk him is the respawn
+const SNAP_GROW_MS = 3000;
 // fallback end if his cube unloads: the entity and the tag both gone for a while
 const GONE_TICKS = 60;
 const TAG_RISE_DEFAULT = 15;
@@ -135,13 +150,13 @@ const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while f
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
-fightLoadout.dependsOn(swapSetting);
-returnLoadout.dependsOn(swapSetting);
+const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
   settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
+  shownWith,
   onEnable: () => start(),
   onDisable: () => {
     if (!run) return;
@@ -149,6 +164,8 @@ const mod = module.create({
     finish(false, "toggled off");
   },
 });
+// on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
+if (!mod.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 let run = null;
 let firstBal = null;
@@ -224,12 +241,15 @@ function topazNeeded() {
   return !/✔|✓/.test(text);
 }
 
-// a restored cage far from where bal is detected is from another lobby
+// a restored cage far from where bal is detected is from another lobby. 37 flat but 14 down passed the distance alone
+// (10-26): detections sit level with the anchor, and a loaded anchor that isn't a barrier is no cage at all
 function checkRestoredCage(b) {
   if (!cage || !cage.restored) return;
-  const d = Math.hypot(b.x - cage.x, b.z - cage.z);
-  if (d > CAGE_STALE) {
-    log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} is ${d.toFixed(0)} blocks from Bal this lobby, dropped`);
+  const d = Math.hypot(b.x - cage.x, b.z - cage.z), dy = b.y - cage.y;
+  const block = world.blockState({ x: cage.x, y: cage.y, z: cage.z }) === null ? null : world.blockAt(cage.x, cage.y, cage.z);
+  const noBarrier = block && !/void_air/.test(block) && block !== "minecraft:barrier";
+  if (d > CAGE_STALE || Math.abs(dy) > CAGE_BELOW || noBarrier) {
+    log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} is ${d.toFixed(0)} blocks from Bal this lobby (${dy} up)${noBarrier ? `, ${block} at it` : ""}, dropped`);
     setCage(null);
     setSpawn(null);
     return;
@@ -532,7 +552,15 @@ function toClaim() {
 
 // holds or lets go of right click; each new hold counts as a shot (the shortbow fires while it's down)
 function hold(on) {
-  if (!run || !!run.holding === on) return;
+  if (!run) return;
+  if (!!run.holding === on) {
+    // opening a screen (the /call jax menu, 19:13:37) lets go of every key, so a hold from before it stopped firing
+    if (on && !player.isGuiOpen() && !player.isKeyDown("use")) {
+      player.setKey("use", true);
+      log("SHOOT", "right click was let go while a menu was open, holding it again");
+    }
+    return;
+  }
   player.setKey("use", on);
   run.holding = on;
   if (on) {
@@ -663,7 +691,13 @@ function findTag() {
   for (const e of entity.near(BOSS_SEARCH)) {
     if (e.player || MAGMA.test(e.type || "")) continue;
     const name = strip(e.customName || e.name);
-    if (BAL_TAG.test(name)) return e;
+    if (!BAL_TAG.test(name)) continue;
+    const why = PET_TAG.test(name) ? "a pet's tag" : Math.hypot(e.x - player.x(), e.z - player.z()) <= OWN_PET_RADIUS && Math.abs(e.y - player.y()) < 4 ? "floating over you (your pet)" : null;
+    if (!why) return e;
+    if (run && !run.petTags.includes(name)) {
+      run.petTags.push(name);
+      log("TAG", `ignoring "${name}" at ${fmt(e)}: ${why}`);
+    }
   }
   return null;
 }
@@ -675,6 +709,7 @@ function findCube(tag) {
   for (const e of entity.near(BOSS_SEARCH)) {
     if (e.player || !MAGMA.test(e.type || "") || !couldBeBal(e)) continue;
     const d = Math.hypot(e.x - ref.x, e.z - ref.z);
+    if (tag && d > TAG_CUBE_RADIUS) continue;
     if (!best || d < best.d) best = { e, d };
   }
   return best ? best.e : null;
@@ -802,6 +837,10 @@ function snapped(cube) {
   const jump = Math.hypot(cube.x - prev.x, cube.z - prev.z);
   const secs = Math.max(0.05, (now - prev.at) / 1000);
   if (jump < SNAP_DIST || jump / secs < SNAP_SPEED) return false;
+  if (run.roseAt && now - run.roseAt < SNAP_GROW_MS && !(cube.health < run.hp)) {
+    log("BOSS", `hopped onto his spawn block from ${jump.toFixed(1)} away (hp ${cube.health}) ${((now - run.roseAt) / 1000).toFixed(2)}s after growing: a respawn, not a death`);
+    return false;
+  }
   run.snapAt = now;
   log("BOSS", `snapped onto his spawn block from ${jump.toFixed(1)} away in ${secs.toFixed(2)}s (hp ${cube.health}): killed`);
   return true;
@@ -906,6 +945,21 @@ function fightTick() {
   return err <= AIM_TOLERANCE;
 }
 
+// a shake that brings no growing cube: the governor hears the next shake is the one that spawns him
+function checkDud(cube) {
+  const shake = chat.filter((c) => SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text)).pop();
+  if (!shake || shake.at <= run.dudShakeAt) return;
+  const age = Date.now() - shake.at;
+  if ((cube && cube.health > DORMANT_HP) || age > DUD_LOOK_MS) {
+    run.dudShakeAt = shake.at;
+    return;
+  }
+  if (age < DUD_SHAKE_MS) return;
+  run.dudShakeAt = shake.at;
+  log("WAIT", `dud shake: ${(age / 1000).toFixed(1)}s after "${shake.text}" there's ${cube ? `only a dormant cube (hp ${cube.health})` : "no cube"} at his spawn; the next shake is the one that spawns him`);
+  stats.signal({ bal: "dud", shakeAt: shake.at });
+}
+
 // finds and tracks his cube and reads his phase off each hp step; from the wait too, and on the way in (travel,
 // loadout swap) as soon as his cube loads, so the governor hears he's dead or growing before we're even there
 function trackBal() {
@@ -932,7 +986,10 @@ function trackBal() {
     log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);
     const rising = run.hp != null && cube.health > run.hp;
     // growing again is a respawn: the snap is history
-    if (rising) run.snapAt = 0;
+    if (rising) {
+      run.snapAt = 0;
+      run.roseAt = Date.now();
+    }
     const onSpawn = !balSpawn || Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) <= SPAWN_RADIUS;
     // the first reading isn't a step, so its gap to the next one says nothing about his step time
     if (onSpawn && isSizeSquare(cube.health)) readPhase(run.hp, cube.health, run.hpStepped ? run.hpAt : 0);
@@ -985,6 +1042,7 @@ const STEPS = {
     else if (balSpawn) aimAt(aimPoint(balSpawn));
     if (run.stepTicks % 5 !== 1) return;
     const { tag, cube } = trackBal();
+    checkDud(cube);
     if (cube) {
       const roaming = balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SPAWN_RADIUS;
       const steady = Date.now() - run.hpAt >= GROWN_MS;
@@ -1128,6 +1186,7 @@ function start() {
   run = {
     bal: live, ...spot, trip: null, cubeId: -1, tagRise: TAG_RISE_DEFAULT, hp: null, hpAt: Date.now(), fightHp: 0, step: null, stepAt: 0, stepTicks: 0, startedAt: Date.now(),
     gone: 0, aim: null, shots: 0, holding: false, releasedAt: 0, holdAfter: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
+    petTags: [], dudShakeAt: 0,
   };
   run.cloak = cloakSetup();
   stats.begin();

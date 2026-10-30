@@ -11,6 +11,8 @@ const GROW_MS_GUESS = 25000;
 const DEBOUNCE_MS = 5000;
 const KILL_LINE = /looks weak and tired|retreats into the lava/i;
 const SHAKE_LINE = /the ground starts to shake/i;
+// a dud shake (no bal) is followed by the real one 15-100s later, ~40s typically (2026-10-20..25 logs)
+const DUD_NEXT_MS = 45000;
 // mado's failsafe: the kill lines sometimes don't show but a topaz line does. "you placed the topaz crystal" is the
 // nucleus placement, not a kill
 const TOPAZ_LINE = /topaz crystal/i;
@@ -37,6 +39,8 @@ module.exports = function createBalTimer(log, opts = {}) {
   let fullAt = 0;
   // the kill time is a real reading, not the latest-possible bound from finding him dormant
   let killExact = false;
+  // the dud shake that put him back to dead, 0 otherwise
+  let dudAt = 0;
 
   function kill(how, at = Date.now(), exact = true) {
     if (state === "dead" && Math.abs(at - killAt) < DEBOUNCE_MS) return;
@@ -45,6 +49,7 @@ module.exports = function createBalTimer(log, opts = {}) {
     killExact = exact;
     shakeAt = 0;
     fullAt = 0;
+    dudAt = 0;
     log("BAL", `kill (${how}), respawn due in ${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s`);
   }
 
@@ -64,7 +69,8 @@ module.exports = function createBalTimer(log, opts = {}) {
       if (SHAKE_LINE.test(line)) {
         shakeAt = Date.now();
         // the shake is the respawn: measure how long after the kill it came, for the log
-        if (state === "dead") log("BAL", `respawn shake ${((shakeAt - killAt) / 1000).toFixed(1)}s after the kill`);
+        if (state === "dead" && dudAt) log("BAL", `shake again ${((shakeAt - dudAt) / 1000).toFixed(1)}s after the dud`);
+        else if (state === "dead") log("BAL", `respawn shake ${((shakeAt - killAt) / 1000).toFixed(1)}s after the kill`);
         return up("ground shake", shakeAt + growMs);
       }
       if (TOPAZ_LINE.test(line) && !PLACED_LINE.test(line) && state !== "dead") kill(`topaz line "${line.trim()}"`);
@@ -94,6 +100,17 @@ module.exports = function createBalTimer(log, opts = {}) {
         return up(`growing, full in ${Math.max(0, (sig.fullAt - Date.now()) / 1000).toFixed(0)}s`, sig.fullAt);
       }
       if (sig.bal === "dead") return kill("seen shrinking", sig.killAt);
+      // he never came out of that shake: back to waiting for the next one, timed like a respawn due then
+      if (sig.bal === "dud") {
+        state = "dead";
+        dudAt = sig.shakeAt;
+        killAt = sig.shakeAt + DUD_NEXT_MS - respawnMs;
+        killExact = false;
+        shakeAt = 0;
+        fullAt = 0;
+        log("BAL", `dud shake, the next one due in ~${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s`);
+        return;
+      }
       // dormant when we got there: he died between a respawn ago and killBy. a kill we already know of that fits beats
       // the guess; otherwise the middle of that window (the latest would leave a bal about to grow)
       if (sig.bal === "dormant") {
@@ -147,6 +164,7 @@ module.exports = function createBalTimer(log, opts = {}) {
       shakeAt = 0;
       fullAt = 0;
       killExact = false;
+      dudAt = 0;
     },
   };
 };

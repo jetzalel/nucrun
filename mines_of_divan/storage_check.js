@@ -2,7 +2,6 @@
 // every one has a navigation row on top: slots 0-8 are buttons and gaps (full /ec pages read "free 2-4", 21:06), the
 // storage is slot 9 to the end. openItems skips empty slots, so the size can't come from the menu (a greater backpack
 // read as 9 or 45 depending on what it held, 20:28)
-// identical copies in governor/ and mines_of_divan/; dev/build_nuc_run.js refuses to build if they differ
 const NAV_ROW = 9;
 const MENU_SIZES = [
   [/^ender chest\b/, 54],

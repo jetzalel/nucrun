@@ -1,14 +1,8 @@
-// puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. storages open in
-// list order and every matching stack is shift-clicked in; an item with several rows spills into the next storage once
-// one is full. what didn't fit stays in the inventory and is reported back
-const { readStorage } = require("./storage_check");
-const OPEN_TIMEOUT_MS = 6000;
-const MAX_OPEN_TRIES = 2;
-const MOVE_CONFIRM_MS = 700;
-// a stack that doesn't shrink after two shift-clicks means the storage has no room left for it
-const MAX_CLICKS_PER_SLOT = 2;
+// puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. an item with
+// several rows spills into the next storage once one is full. what didn't fit stays in the inventory and is reported back
 const DEPOSIT_TIMEOUT_MS = 90000;
-const LIMITS = { ec: 9, bp: 20 };
+// polinex's deposit takes bp 1-18
+const LIMITS = { ec: 9, bp: 18 };
 
 const norm = (text) => util.stripColor(String(text || "")).replace(/ /g, " ").trim().toLowerCase();
 // logs and chat use the item's own name, not however it was typed in the list
@@ -72,237 +66,119 @@ function matcher(label) {
 }
 
 // opts: { log, rows: () => [{ item, where, n }] }
+// polinex's own deposit does the storing: items with the same storage list go in one call, which spills down that list
 function createDeposit(opts) {
   let s = null;
-  // storages left with no empty slot aren't opened again until forget() (the macro starting over)
-  const knownFull = new Set();
-  const current = () => s.stops[s.index];
 
-  function closeGui() {
-    if (inventory.isOpen()) inventory.close();
-  }
-
-  function wait(minMs, maxMs) {
-    s.nextAt = Date.now() + math.randomInt(minMs, maxMs);
-  }
-
-  function goTo(stage, minMs = 250, maxMs = 450) {
-    s.stage = stage;
-    s.stageAt = Date.now();
-    wait(minMs, maxMs);
-  }
-
-  // inventory slots (0-35) holding any of these items, skipping ones already found not to fit here
-  function slotsFor(items) {
-    const slots = [];
-    for (let slot = 0; slot < 36; slot++) {
-      if (s.stuck[slot]) continue;
-      const info = player.itemInfo(slot);
-      const it = items.find((x) => x.match(info));
-      if (it) slots.push({ slot, it, name: shown(info), count: info.count });
+  // inventory items (hotbar too) that match a label, as skyblock ids: the deposit takes ids, the lists are typed names
+  function idsFor(items) {
+    const ids = [];
+    for (const info of Array.from(inventory.items())) {
+      if (info.id && items.some((it) => it.match(info)) && !ids.includes(info.id)) ids.push(info.id);
     }
-    return slots;
+    return ids;
   }
 
-  function isTargetOpen() {
-    if (!inventory.isOpen()) return false;
-    const title = norm(inventory.name());
-    return current().where === "bp" ? title.includes("backpack") : title.includes("ender chest");
-  }
-
-  const menuSlot = (slot) => (slot < 9 ? s.size + 27 + slot : s.size + slot - 9);
-  const read = () => readStorage() || { items: [], free: [], full: true, partStack: () => false, describe: () => "unread" };
-  const roomy = () => !s.noEmpty && read().free.length > 0;
-
-  // fossils, pickonimbus and the like never stack: a lone one in the storage isn't a part stack to top up (that sent
-  // helix fossils at full /ec pages every run, 19:15-19:48)
-  function stackable(name) {
-    for (let slot = 0; slot < 36; slot++) {
-      const info = player.itemInfo(slot);
-      if (info && info.count > 1 && bare(info.name) === bare(name)) return true;
+  function left() {
+    const out = {};
+    for (const info of Array.from(inventory.items())) {
+      if (!s.items.some((it) => it.match(info))) continue;
+      const name = shown(info);
+      out[name] = (out[name] || 0) + info.count;
     }
-    return read().items.some((m) => m.count > 1 && bare(m.name) === bare(name));
-  }
-
-  // read from the menu before clicking: a stack only goes in with an empty slot or a part stack of the same item
-  function fits(name) {
-    if (roomy()) return true;
-    return stackable(name) && read().partStack(name);
-  }
-
-  function noRoom(name, it) {
-    for (let slot = 0; slot < 36; slot++) if (it.match(player.itemInfo(slot))) s.stuck[slot] = true;
-    const what = `/${current().command}`;
-    if (!s.full.includes(what)) s.full.push(what);
-    opts.log("STORE", `${what} has no room for ${name}`);
-  }
-
-  function next(why) {
-    if (why) opts.log("STORE", `/${current().command}: ${why}`);
-    if (s.size > 0 && isTargetOpen() && !roomy()) knownFull.add(current().command);
-    closeGui();
-    s.index++;
-    s.opens = 0;
-    s.size = -1;
-    s.noEmpty = false;
-    s.clicks = {};
-    s.stuck = {};
-    while (s.index < s.stops.length && (knownFull.has(current().command) || slotsFor(current().items).length === 0)) {
-      if (knownFull.has(current().command) && !s.skipped.includes(`/${current().command}`)) s.skipped.push(`/${current().command}`);
-      s.index++;
-    }
-    if (s.index >= s.stops.length) return end(null);
-    goTo("open", 250, 400);
+    return Object.entries(out).map(([name, n]) => `${name} x${n}`);
   }
 
   function end(why) {
-    closeGui();
-    const left = [];
-    for (const it of s.items) {
-      let count = 0;
-      let name = it.label;
-      for (let slot = 0; slot < 36; slot++) {
-        const info = player.itemInfo(slot);
-        if (!it.match(info)) continue;
-        count += info.count;
-        name = shown(info);
-      }
-      if (count > 0) left.push(`${name} x${count}`);
-    }
-    const stored = Object.entries(s.stored).map(([k, n]) => `${k} x${n}`);
-    s.result = { stored, left, full: [...s.full, ...s.skipped.filter((x) => !s.full.includes(x))], unread: s.unread.slice(), why: why || "" };
-    opts.log("STORE", `done: stored ${stored.length ? stored.join(", ") : "nothing"}`
-      + (left.length ? `; left ${left.join(", ")}` : "")
-      + (s.full.length ? `; full ${s.full.join(", ")}` : "")
-      + (s.unread.length ? `; couldn't open ${s.unread.join(", ")}` : "")
-      + (s.skipped.length ? `; skipped ${s.skipped.join(", ")} (full earlier this macro run)` : "")
+    const l = left();
+    // a group whose items a later storage list took in after all didn't fail
+    const errors = s.errors.filter((e) => idsFor(e.items).length).map((e) => e.text);
+    s.errors = errors;
+    s.result = { stored: s.stored.slice(), left: l, errors, why: why || "" };
+    opts.log("STORE", `done: stored ${s.stored.length ? s.stored.join(", ") : "nothing"}`
+      + (l.length ? `; left ${l.join(", ")}` : "")
+      + (s.errors.length ? `; ${s.errors.join("; ")}` : "")
       + (why ? ` (${why})` : ""));
   }
 
-  // a clicked stack that shrank went in; one that didn't after two clicks has no room here
-  function settle(now) {
-    for (const [slot, c] of Object.entries(s.clicks)) {
-      if (now - c.at < MOVE_CONFIRM_MS) continue;
-      const info = player.itemInfo(Number(slot));
-      const count = c.it.match(info) ? info.count : 0;
-      if (count < c.count) {
-        const key = `${c.name} -> /${current().command}`;
-        s.stored[key] = (s.stored[key] || 0) + (c.count - count);
-        if (count === 0) delete s.clicks[slot];
-        else s.clicks[slot] = { ...c, count, tries: 0 };
-      } else if (c.tries >= MAX_CLICKS_PER_SLOT) {
-        s.stuck[slot] = true;
-        delete s.clicks[slot];
-        const what = `/${current().command}`;
-        if (!s.full.includes(what)) s.full.push(what);
-        // /ec 2 and 3 read free slots every run yet took nothing: once a stack sent at an empty slot stays put,
-        // the rest only try part stacks, and the storage counts as full for the macro run
-        if (c.viaEmpty && !s.noEmpty) {
-          s.noEmpty = true;
-          opts.log("STORE", `${what} has no room for ${c.name}: its free-looking slot(s) took nothing (${read().describe()}), treating it as full`);
-        } else opts.log("STORE", `${what} has no room for ${c.name}`);
+  // the next group with something in the inventory, or the end
+  function next() {
+    s.handle = null;
+    while (++s.index < s.groups.length) {
+      const grp = s.groups[s.index];
+      const ids = idsFor(grp.items);
+      if (!ids.length) continue;
+      const where = grp.pages.map((p) => `/${p}`).join(", ");
+      opts.log("STORE", `depositing ${ids.join(", ")} into ${where}`);
+      if (inventory.isOpen()) inventory.close();
+      try {
+        s.handle = helper.deposit({ items: ids, pages: grp.pages, hotbar: true });
+        s.where = where;
+        return;
+      } catch (e) {
+        s.errors.push({ text: `${where}: ${e}`, items: grp.items });
       }
     }
+    end(null);
   }
 
-  function step() {
-    const now = Date.now();
-    switch (s.stage) {
-      case "open":
-        if (s.opens >= MAX_OPEN_TRIES) {
-          s.unread.push(`/${current().command}`);
-          return next("never opened, check that page or backpack exists");
-        }
-        closeGui();
-        player.sendCommand(current().command);
-        s.opens++;
-        goTo("waitOpen", 0, 0);
-        return;
-      case "waitOpen":
-        if (!isTargetOpen()) {
-          if (now - s.stageAt > OPEN_TIMEOUT_MS) goTo("open", 500, 900);
-          return;
-        }
-        // contents arrive a moment after the title, give them time before reading the menu
-        goTo("inspect", 400, 700);
-        return;
-      case "inspect":
-        if (!isTargetOpen()) return goTo("open", 300, 500);
-        s.size = readStorage() ? readStorage().size : -1;
-        if (s.size < 0) {
-          s.unread.push(`/${current().command}`);
-          return next(`couldn't tell the size of "${inventory.name()}"`);
-        }
-        opts.log("STORE", `opened "${inventory.name()}" (size ${s.size}, ${read().describe()}) for ${current().items.map((it) => it.label).join(", ")}`);
-        goTo("move", 0, 0);
-        return;
-      case "move": {
-        if (!isTargetOpen()) return goTo("open", 300, 500);
-        settle(now);
-        const pending = Object.keys(s.clicks).map(Number);
-        let pick = null;
-        for (const x of slotsFor(current().items)) {
-          if (pending.includes(x.slot) && now - s.clicks[x.slot].at < MOVE_CONFIRM_MS) continue;
-          if (fits(x.name)) {
-            pick = x;
-            break;
-          }
-          delete s.clicks[x.slot];
-          noRoom(x.name, x.it);
-        }
-        if (!pick) {
-          if (pending.length) return;
-          return next(null);
-        }
-        const c = s.clicks[pick.slot] || { it: pick.it, name: pick.name, count: pick.count, tries: 0, at: 0 };
-        inventory.clickSlot(menuSlot(pick.slot), 0, "QUICK_MOVE");
-        s.clicks[pick.slot] = { ...c, tries: c.tries + 1, at: now, viaEmpty: roomy() };
-        wait(200, 350);
-        return;
-      }
-    }
+  function settle() {
+    const h = s.handle;
+    if (h.running()) return;
+    const n = h.deposited();
+    if (n > 0) s.stored.push(`${n} -> ${s.where}`);
+    if (!h.successful()) s.errors.push({ text: `${s.where}: ${h.error() || "deposit failed"}`, items: s.groups[s.index].items });
+    next();
   }
 
   return {
-    // false when nothing listed is in the inventory (no menu opened)
+    // false when nothing listed is in the inventory (no deposit started)
     begin() {
-      const rows = cleanRows(opts.rows());
+      const groups = [];
       const items = [];
-      const stops = [];
-      for (const r of rows) {
+      // each item's storages in row order; items sharing the same list deposit together
+      const pagesOf = new Map();
+      for (const r of cleanRows(opts.rows())) {
         let it = items.find((x) => norm(x.label) === norm(r.label));
-        if (!it) items.push((it = { label: r.label, match: matcher(r.label) }));
-        let stop = stops.find((x) => x.command === r.command);
-        if (!stop) stops.push((stop = { command: r.command, where: r.where, items: [] }));
-        if (!stop.items.includes(it)) stop.items.push(it);
+        if (!it) {
+          items.push((it = { label: r.label, match: matcher(r.label) }));
+          pagesOf.set(it, []);
+        }
+        if (!pagesOf.get(it).includes(r.command)) pagesOf.get(it).push(r.command);
       }
-      s = { stops, items, index: -1, stage: null, stageAt: 0, nextAt: 0, opens: 0, size: -1, noEmpty: false, clicks: {}, stuck: {}, stored: {}, full: [], unread: [], skipped: [], result: null, startedAt: Date.now() };
-      if (!rows.length) {
+      for (const [it, pages] of pagesOf) {
+        const grp = groups.find((x) => x.pages.join() === pages.join());
+        if (grp) grp.items.push(it);
+        else groups.push({ pages, items: [it] });
+      }
+      s = { groups, items, index: -1, handle: null, where: "", stored: [], errors: [], result: null, startedAt: Date.now() };
+      if (!items.length) {
         end("no items set up");
         return false;
       }
-      // index starts at -1 so next() lands on the first storage that has something to take
-      next(null);
-      return !s.result;
+      if (!idsFor(items).length) {
+        end(null);
+        return false;
+      }
+      next();
+      return true;
     },
 
-    // null while it works, then { stored: ["Helix Fossil -> /ec 2 x3"], left: ["Gemstone Mixture x12"], full, unread, why }
+    // null while it works, then { stored: ["3 -> /ec 2, /ec 3"], left: ["Gemstone Mixture x12"], errors, why }
     tick() {
       if (!s) return null;
-      if (!s.result && Date.now() - s.startedAt > DEPOSIT_TIMEOUT_MS) end("timed out");
+      if (!s.result && Date.now() - s.startedAt > DEPOSIT_TIMEOUT_MS) {
+        if (s.handle) s.handle.stop();
+        end("timed out");
+      }
       if (s.result) return s.result;
-      if (Date.now() < s.nextAt) return null;
-      step();
+      if (s.handle) settle();
       return s.result;
     },
 
     stop() {
-      if (s && !s.result) closeGui();
+      if (s && s.handle && s.handle.running()) s.handle.stop();
       s = null;
-    },
-
-    forget() {
-      knownFull.clear();
     },
   };
 }

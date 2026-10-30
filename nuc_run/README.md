@@ -30,16 +30,23 @@ the first lobby re-learns them like the first run did.
    lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
    The next run's first leg starts straight from the loot spot, never through `/warp nucleus` (it lands 25 blocks
    away). Between runs (Nuc Run section) one timer, **Sell / Store Every N Runs** (3 = after runs 3, 6, 9, ...;
-   counted from the macro start), drives two switches. **Store Items** goes first: junk and save items are
-   shift-clicked into their storages (`governor/deposit.js`). **Auto Sell** then hands over to Polinex's built-in Auto
+   counted from the macro start), drives two switches. **Store Items** goes first: junk and save items go into their
+   storages through Polinex's own deposit (`helper.deposit`, one call per storage list, by skyblock id, hotbar
+   included; `governor/deposit.js`). With fewer than 4 free inventory slots after a loot pickup, storing runs right
+   away instead of waiting for the timer (the sell keeps its own count); with Store Items off it says so once.
+   **Auto Sell** then hands over to Polinex's built-in Auto
    Sell helper: the macro sits in its HELPER state until it finishes (set up what it sells in Polinex's own Auto Sell
    settings; a helper that hasn't started 5 s after the request is given up on). Runs in between, or with both off, go
    straight to the next module.
-   The storage menu (`deposit_editor.js`) opens from the **Storage Items** "Edit" chip or `/nucstorage`. It holds a
+   The storage menu (`deposit_editor.js`) opens from the **Storage Items** button or `/nucstorage`. It holds a
    Junk Storages and a Save Storages list (`/ec` pages and `/bp` slots, filled in order: the next one takes over once
    one is full), then every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper, ruby
-   and treasurite left out) and a Custom Items section for typed names or skyblock ids. Whatever doesn't fit anywhere
-   in its list stays in the inventory and is said in chat. (Not "stash": that's SkyBlock's own item stash.)
+   and treasurite left out) and a Custom Items section for typed names or skyblock ids. Backpacks go up to `/bp 18`,
+   the most Polinex's deposit takes. Whatever doesn't fit anywhere in its list stays in the inventory and is said in chat. (Not "stash": that's SkyBlock's own item stash.)
+   **Refill Arrows** (on by default, `governor/arrows.js`): any `QUIVER! ...` low or out line, or "Your quiver is now
+   completely empty!", refills Flint Arrows with `helper.jax({ call: true })`, over `/call jax` so the Hollows are never
+   left. Explosive lines refill flint too. One refill at a time; lines within 5 s of one ending are ignored, and a failed
+   refill (said in chat) waits 30 s. It runs whenever Nuc Run Watchers is on, not only during Bal.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

@@ -165,7 +165,7 @@ function run(scenario) {
   const deposit = {
     on: () => storeScenario,
     begin: () => { out.push("FAKE deposit begin"); depositTicks = 0; return scenario !== "storenothing"; },
-    tick: () => (++depositTicks >= 40 ? { stored: ["Helix Fossil -> /ec 2 x1"], left: ["Gemstone Mixture x3"], full: ["/bp 6"], unread: [], why: "" } : null),
+    tick: () => (++depositTicks >= 40 ? { stored: ["1 -> /ec 2"], left: ["Gemstone Mixture x3"], errors: ["/bp 6: storage full"], why: "" } : null),
     stop: () => { out.push("FAKE deposit stop"); },
   };
   let sellWanted = false, sellAt = 0, selling = false;
@@ -283,7 +283,7 @@ function mount(lobbyTest) {
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
     macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
-    BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n) => setting(n, null), MultiBoolSetting: (n, d, opts) => setting(n, []),
+    BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n, d, fn) => Object.assign(setting(n, null), { click: fn }), MultiBoolSetting: (n, d, opts) => setting(n, []),
     SliderSetting: (n, d, a, b, v) => setting(n, v),
     StringSetting: (n, d, v) => setting(n, v),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
@@ -337,12 +337,11 @@ function mount(lobbyTest) {
   for (const c of chats) console.log(`CHAT ${c}`);
   const byName = (n) => allSettings.find((x) => x.name === n || x.name.startsWith(`${n} (`));
   const edit = byName("Storage Items");
-  edit.value = ["Edit"];
-  edit.change("Edit", true);
+  edit.click();
   let cancelled = 0;
   for (const h of hooks.chatSend || []) h("/nucstorage", { cancel: () => { cancelled++; } });
   for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
-  console.log(`storage menu opens: ${panelOpens}, chip cleared: ${edit.value.length === 0}, commands cancelled: ${cancelled}`);
+  console.log(`storage menu opens: ${panelOpens}, commands cancelled: ${cancelled}`);
   const section = byName("Section");
   for (const toggles of [false, true]) {
     byName("Jungle Grabber").value = toggles;

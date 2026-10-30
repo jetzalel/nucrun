@@ -46,7 +46,8 @@ const WHOLE_WAY_DIRECT = 60;
 // makes the hops moot, so pricing waits this long for it; once a check of this trip comes back empty it stops waiting
 const WHOLE_WAY_WAIT_MS = 1000;
 const MAX_HOPS = 5;
-// a floor far under the goal led into the area below the mines with no way back up
+// a floor far under the goal led into the area below the mines with no way back up; measured from our height when
+// the goal is above us, or a king 50 up dropped every floor near the nucleus
 const MAX_BELOW_GOAL = 20;
 // etherwarp routes are checked off-thread (findPathAsync) while still walking; a miss on every landing waits until
 // this much closer before checking again. etherwarp.scan was dropped: it froze the game ~7s from the nucleus
@@ -354,7 +355,7 @@ module.exports = function createTravel(opts) {
       if (flat <= r + 2 * HOP_HANDOFF) continue;
       for (let a = 0; a < 8; a++) tasks.push({ x: s.x + Math.cos(a * Math.PI / 4) * r, z: s.z + Math.sin(a * Math.PI / 4) * r, y0: s.y, label: `goal ring ${r}` });
     }
-    t.plan = { tasks, i: 0, found: [], avoided: 0, from: p, flat, minFeet: Math.floor(s.y) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
+    t.plan = { tasks, i: 0, found: [], avoided: 0, from: p, flat, minFeet: Math.min(Math.floor(s.y), Math.floor(p.y)) - MAX_BELOW_GOAL, windowY: SAMPLE_WINDOW_Y * (1 + t.widen), startedAt: Date.now(), workMs: 0, ticks: 0 };
     if (flat > WHOLE_WAY_DIRECT || inZone()) askWholeWay(p);
     if (wide) log("TRAVEL", `rescan #${t.widen} from ${fmt(p)}, wider: ${tasks.length} columns`);
   }

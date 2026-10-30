@@ -41,6 +41,8 @@ global.player = {
   sendCommand: (c) => { commands.push(c); if (STORAGES[c]) opening = { c, at: now + 300 }; },
 };
 global.inventory = {
+  freeSlots: () => inv.filter((x) => !x).length,
+  items: () => inv.map((it, slot) => (it ? { slot, ...it } : null)).filter(Boolean),
   isOpen: () => !!open,
   name: () => (open ? STORAGES[open].title : ""),
   openItems: () => {

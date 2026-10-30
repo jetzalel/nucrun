@@ -1,6 +1,6 @@
-// dry run of governor/deposit.js (putting listed items into /ec and /bp) and governor/deposit_editor.js with a fake
-// inventory, fake storage menus and fake panel clicks.
-// usage: node deposit_dry.js <governor dir> <spread|full|again|fakefree|lonefossil|unread|none|rows|editor>
+// dry run of governor/deposit.js (putting listed items into /ec and /bp through polinex's helper.deposit) and
+// governor/deposit_editor.js with a fake inventory, a fake deposit helper and fake panel clicks.
+// usage: node deposit_dry.js <governor dir> <spread|full|unread|busy|none|rows|editor>
 const fs = require("fs");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);
@@ -10,30 +10,14 @@ let now = 1_000_000;
 Date.now = () => now;
 
 const stack = (name, id, count) => ({ name: `§9${name}`, id, count, lore: [] });
-const JUNK = () => stack("Cobblestone", "COBBLESTONE", 64);
 
-// title, size, contents by slot; `listsEmpty` = openItems reports the empty slots too (else the title gives the size)
-const STORAGES = {
-  "ec 2": { title: "Ender Chest (2/9)", size: 54, listsEmpty: true, items: {} },
-  "ec 3": { title: "Ender Chest (3/9)", size: 54, listsEmpty: false, items: {} },
-  "bp 6": { title: "Large Backpack (Slot #6)", size: 36, listsEmpty: false, items: {} },
-};
-// bp 6 has one free slot and a part stack of mixture to top up
-// storage starts at slot 9, under hypixel's navigation row
-for (let s = 9; s < 36; s++) STORAGES["bp 6"].items[s] = JUNK();
-STORAGES["bp 6"].items[13] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 50);
-delete STORAGES["bp 6"].items[16];
-if (which === "full" || which === "again") for (let s = 9; s < 54; s++) STORAGES["ec 2"].items[s] = JUNK();
-// fakefree: /ec 2 full but slot 53, which reads empty and takes nothing; lonefossil: /ec 2 completely full, one of its
-// stacks a helix fossil
-if (which === "fakefree" || which === "lonefossil") {
-  for (let s = 9; s < (which === "fakefree" ? 53 : 54); s++) STORAGES["ec 2"].items[s] = JUNK();
-  STORAGES["ec 2"].items[10] = stack("Helix Fossil", "HELIX", 1);
-  if (which === "fakefree") STORAGES["ec 2"].dead = (slot) => slot === 53;
-}
+// free stack slots per storage; bp 6 takes one stack. a page missing here never opens
+const ROOM = { "ec 2": 20, "ec 3": 20, "bp 6": 1 };
+if (which === "full") ROOM["ec 2"] = 0;
 
 const inv = new Array(36).fill(null);
 inv[0] = stack("Aspect of the Void", "ASPECT_OF_THE_VOID", 1);
+inv[5] = stack("Helix Fossil", "HELIX", 1);
 inv[12] = stack("Helix Fossil", "HELIX", 1);
 inv[13] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 64);
 inv[20] = stack("Gemstone Mixture", "GEMSTONE_MIXTURE", 30);
@@ -49,62 +33,52 @@ let rows = [
   { item: "Jaderald", where: "bp", n: 21 },
   { item: "Flawless Amber Gemstone", where: "ec", n: 3 },
 ];
-if (which === "unread") rows = [{ item: "Helix Fossil", where: "bp", n: 7 }, { item: "Jaderald", where: "ec", n: 3 }];
+if (which === "unread" || which === "busy") rows = [{ item: "Helix Fossil", where: "bp", n: 7 }, { item: "Jaderald", where: "ec", n: 3 }];
 if (which === "none") rows = [{ item: "Divan's Alloy", where: "ec", n: 2 }];
 
-let open = null, opening = null;
 const logs = [];
-const commands = [];
+const calls = [];
+let guiOpen = true;
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.math = { randomInt: (a) => a };
-global.player = {
-  itemInfo: (s) => inv[s],
-  sendCommand: (c) => { commands.push(c); if (STORAGES[c]) opening = { c, at: now + 300 }; },
-};
 const clean = (it) => util.stripColor(it.name);
 global.inventory = {
-  isOpen: () => !!open,
-  name: () => (open ? STORAGES[open].title : ""),
-  openItems: () => {
-    const st = STORAGES[open];
-    const out = [];
-    for (let s = 0; s < st.size; s++) {
-      // the navigation row: buttons with gaps at 2-4, like a real /ec page (full ones read "free 2-4", 21:06)
-      if (s < 9) { if (s < 2 || s > 4) out.push({ slot: s, name: "Next Page", id: "minecraft:arrow", count: 1, lore: [] }); else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] }); continue; }
-      const it = st.items[s];
-      if (it) out.push({ slot: s, ...it });
-      else if (st.listsEmpty) out.push({ slot: s, name: "", id: "", count: 0, lore: [] });
-    }
-    return out;
-  },
-  // shift-click from the player's part of the menu: top up matching stacks, then the first free slot
-  clickSlot: (slot, button, action) => {
-    const st = STORAGES[open];
-    const rel = slot - st.size;
-    const invSlot = rel < 27 ? rel + 9 : rel - 27;
-    const it = inv[invSlot];
-    if (action !== "QUICK_MOVE" || slot < st.size || !it) return;
-    const before = it.count;
-    for (let s = 9; s < st.size && it.count > 0; s++) {
-      const there = st.items[s];
-      // fossils don't stack
-      const max = /fossil/i.test(clean(it)) ? 1 : 64;
-      if (there && clean(there) === clean(it) && there.count < max) {
-        const n = Math.min(max - there.count, it.count);
-        there.count += n;
-        it.count -= n;
+  items: () => inv.map((it, slot) => (it ? { slot, ...it } : null)).filter(Boolean),
+  isOpen: () => guiOpen,
+  close: () => { guiOpen = false; },
+};
+// each call runs 1s, then moves matching stacks (hotbar only with hotbar: true) into its pages in order
+let busyOnce = which === "busy";
+global.helper = {
+  deposit(cfg) {
+    calls.push(`${cfg.items.join("+")} -> ${cfg.pages.join(", ")}${cfg.hotbar ? " (hotbar too)" : ""}${guiOpen ? " (gui open)" : ""}`);
+    if (busyOnce) { busyOnce = false; throw new Error("another helper is running"); }
+    const doneAt = now + 1000;
+    let n = 0, err = null;
+    const run = () => {
+      const missing = cfg.pages.filter((pg) => !(pg in ROOM));
+      if (missing.length) err = `couldn't open /${missing.join(", /")}`;
+      for (let slot = cfg.hotbar ? 0 : 9; slot < 36; slot++) {
+        const it = inv[slot];
+        if (!it || !cfg.items.includes(it.id)) continue;
+        const pg = cfg.pages.find((x) => ROOM[x] > 0);
+        if (!pg) { err = err || "storage full"; continue; }
+        ROOM[pg]--;
+        n += it.count;
+        logs.push(`FAKE ${clean(it)} x${it.count} -> /${pg}`);
+        inv[slot] = null;
       }
-    }
-    for (let s = 9; s < st.size && it.count > 0; s++) {
-      if (!st.items[s] && !(st.dead && st.dead(s))) {
-        st.items[s] = { ...it };
-        it.count = 0;
-      }
-    }
-    logs.push(`CLICK ${open} menu ${slot} (inv ${invSlot}) ${clean(it)} ${before} -> ${it.count}`);
-    if (it.count === 0) inv[invSlot] = null;
+    };
+    let ran = false;
+    const settle = () => { if (!ran && now >= doneAt) { ran = true; run(); } };
+    return {
+      running: () => (settle(), !ran),
+      deposited: () => n,
+      successful: () => ran && !err,
+      error: () => err,
+      stop() { ran = true; },
+    };
   },
-  close: () => { open = null; },
 };
 
 const files = {};
@@ -193,42 +167,16 @@ if (which === "editor") {
 }
 
 const deposit = createDeposit({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows });
-function pass() {
-  const began = deposit.begin();
-  const t0 = now;
-  let out = null;
-  for (let i = 0; i < 4000 && !out; i++) {
-    now += 50;
-    if (opening && now >= opening.at) { open = opening.c; opening = null; }
-    out = deposit.tick();
-  }
-  deposit.stop();
-  logs.push(`pass took ${((now - t0) / 1000).toFixed(1)}s`);
-  return { began, out };
+const began = deposit.begin();
+let res = null;
+for (let i = 0; i < 4000 && !res; i++) {
+  now += 50;
+  res = deposit.tick();
 }
-let { began: started, out: res } = pass();
-// again: more loot comes in; the chest found full last pass isn't opened, until the macro starts over
-if (which === "again" || which === "fakefree" || which === "lonefossil") {
-  inv[12] = stack("Helix Fossil", "HELIX", 1);
-  logs.push("-- second pass");
-  commands.length = 0;
-  res = pass().out;
-  logs.push(`second pass commands: ${commands.join(" | ")}`);
-  deposit.forget();
-  inv[12] = stack("Helix Fossil", "HELIX", 1);
-  logs.push("-- after the macro restarts");
-  commands.length = 0;
-  res = pass().out;
-  logs.push(`third pass commands: ${commands.join(" | ")}`);
-}
+deposit.stop();
 for (const l of logs) console.log(l);
-console.log(`began: ${started}`);
-console.log(`commands: ${commands.join(" | ")}`);
+console.log(`began: ${began}`);
+console.log(`deposits: ${calls.join(" | ")}`);
 const held = inv.map((it, s) => (it ? `${s}:${clean(it)} x${it.count}` : null)).filter(Boolean);
 console.log(`inventory: ${held.join(", ")}`);
-for (const [k, st] of Object.entries(STORAGES)) {
-  const mine = Object.values(st.items).filter((it) => !/cobblestone/i.test(it.name)).map((it) => `${clean(it)} x${it.count}`);
-  console.log(`in ${k}: ${mine.join(", ")}`);
-}
-console.log(`gui open at end: ${!!open}`);
 console.log(`==> ${which}: ${JSON.stringify(res)}`);

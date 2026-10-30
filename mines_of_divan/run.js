@@ -53,6 +53,7 @@ const KEEPER_SEARCH = 96;
 const KEEPER_REACH = 2.8;
 const KEEPER_WALK_TIMEOUT_MS = 25000;
 const KEEPER_FLOOR_SLACK = 0.5;
+const KEEPER_ABOVE_SLACK = 1.5;
 const KEEPER_CLIMB_RANGE = 1.2;
 const KEEPER_CLIMB_WALK_MS = 4000;
 const GIVE_TRIES = 3;
@@ -585,29 +586,37 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return best;
   }
 
-  // walk up onto the keeper's floor, then etherwarp onto a block beside him if the walk ends still below it
+  // the roof behind emerald and gold is ~7 up and within flat reach (10-22 16:59, 19:03, 19:20; 10-21 05:55)
+  const offKeeperFloor = (below) => below > KEEPER_FLOOR_SLACK || -below > KEEPER_ABOVE_SLACK;
+  const offFloorWhere = (below) => `${Math.abs(below).toFixed(1)} ${below > 0 ? "below" : "above"}`;
+
+  // walk up onto the keeper's floor (or down off the roof above him), then etherwarp onto a block beside him if the
+  // walk ends still off it
   function climbToKeeper(type, spot, below) {
     const c = run.climb;
-    if (below <= KEEPER_FLOOR_SLACK && player.onGround()) {
+    if (!offKeeperFloor(below) && player.onGround()) {
       tracer.log("KEEPER", `back on the Keeper of ${type}'s floor at ${fmt(player.pos())} (${c.mode})`);
       nav.stop();
       etherwarp.stop();
       run.climb = null;
       return;
     }
-    if (elapsed() > KEEPER_WALK_TIMEOUT_MS || c.mode === "stuck" || c.mode === "warped") return finish(false, `stuck ${below.toFixed(1)} below the Keeper of ${type}'s floor`);
+    if (elapsed() > KEEPER_WALK_TIMEOUT_MS || c.mode === "stuck" || c.mode === "warped") return finish(false, `stuck ${offFloorWhere(below)} the Keeper of ${type}'s floor`);
     if (c.mode === "walk") {
       if (!c.at) {
         c.at = Date.now();
-        const started = walk({ x: spot.x, y: spot.y, z: spot.z }, { arrivalRange: KEEPER_CLIMB_RANGE, endLook: { x: spot.x, y: spot.y + 1.5, z: spot.z } });
-        tracer.log("KEEPER", `walking up to the Keeper of ${type}'s floor at ${fmt(spot)}, started=${started}`);
+        // his own column ends on the roof again when you're above it, so the way down aims beside him
+        const stand = below < 0 && keeperFloorStand(spot);
+        const target = stand ? { x: stand.x + 0.5, y: stand.y + 1, z: stand.z + 0.5 } : { x: spot.x, y: spot.y, z: spot.z };
+        const started = walk(target, { arrivalRange: KEEPER_CLIMB_RANGE, endLook: { x: spot.x, y: spot.y + 1.5, z: spot.z } });
+        tracer.log("KEEPER", `walking ${below > 0 ? "up to" : "down off the roof to"} the Keeper of ${type}'s floor at ${fmt(target)}, started=${started}`);
         if (started) return;
       } else if (!walkFailed() && !walkDone() && Date.now() - c.at < KEEPER_CLIMB_WALK_MS) {
         return;
       }
       nav.stop();
       const stand = keeperFloorStand(spot);
-      if (!stand || player.etherwarpSlot() < 0) return finish(false, `stuck ${below.toFixed(1)} below the Keeper of ${type}'s floor, ${stand ? "no etherwarp item" : "no block beside him to warp onto"}`);
+      if (!stand || player.etherwarpSlot() < 0) return finish(false, `stuck ${offFloorWhere(below)} the Keeper of ${type}'s floor, ${stand ? "no etherwarp item" : "no block beside him to warp onto"}`);
       c.mode = "warp";
       run.warpTarget = stand;
       // a via leg through another keeper's floor is a 70 block detour for a 2 block climb
@@ -615,7 +624,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     const res = warpLeg(() => false);
     if (res === false) return;
-    // landed still below, or the planner gave up: the next tick ends it unless he's on the floor by then
+    // landed still off the floor, or the planner gave up: the next tick ends it unless he's on the floor by then
     c.mode = res ? "warped" : "stuck";
   }
 
@@ -632,6 +641,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
     }
     return best && { x: best.x, y: best.y, z: best.z };
+  }
+
+  // 10-25 20:22: no block under the crosshair with the chest in plain sight; the ray may have stopped on an entity
+  function entityUnderCrosshair() {
+    const e = entity.mouseOver();
+    if (!e) return " (no entity either)";
+    return ` (entity ${e.type} "${util.stripColor(e.name || "")}"${e.player ? " player" : ""} at ${e.x.toFixed(2)} ${e.y.toFixed(2)} ${e.z.toFixed(2)})`;
   }
 
   function crosshairOnKeeper(k) {
@@ -786,8 +802,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const below = spot.y - player.pos().y;
       if (run.climb) return climbToKeeper(type, spot, below);
       if (k && d <= KEEPER_REACH && player.onGround()) {
-        if (below > KEEPER_FLOOR_SLACK) {
-          tracer.log("KEEPER", `in reach of the Keeper of ${type} but ${below.toFixed(1)} below his floor at ${fmt(player.pos())}, climbing back up`);
+        if (offKeeperFloor(below)) {
+          tracer.log("KEEPER", `in reach of the Keeper of ${type} but ${offFloorWhere(below)} his floor at ${fmt(player.pos())}, ${below > 0 ? "climbing back up" : "walking off the roof"}`);
           nav.stop();
           etherwarp.stop();
           run.climb = { mode: "walk", at: 0 };
@@ -799,9 +815,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         run.keeperEntity = k;
         return enter("give");
       }
-      if (run.keeperMode === null) run.keeperMode = planWarp(spot, d) ? "warp" : "walk";
+      // his own floor block lands you on the roof behind him now and then; a block beside him on your side doesn't
+      if (run.keeperMode === null) run.keeperMode = planWarp(spot, d, keeperFloorStand(spot)) ? "warp" : "walk";
       if (run.keeperMode === "warp") {
-        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && below <= KEEPER_FLOOR_SLACK && player.onGround()) === false) return;
+        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && !offKeeperFloor(below) && player.onGround()) === false) return;
         run.keeperMode = "walk";
         run.walkPending = true;
         run.stepAt = Date.now();
@@ -1114,8 +1131,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const p = player.pos();
       // a side step must actually leave the chest's column: the loose arrival let it count from on top
       const offChest = !h.minFlat || flatDist(p, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }) >= h.minFlat - STAND_ARRIVAL - 0.1;
+      // and leave the block it stepped off: the crosshair missed from 2 flat while sight said clear, so the shortcut
+      // re-dug from the same spot six times (10-25 20:22)
+      const sb = supportBlock();
+      const moved = !h.minFlat || !h.sideTried || !h.sideTried.has(`${sb.x},${sb.y},${sb.z}`);
       // on top of the chest it's always "in reach", so this shortcut re-dug before the side step took a single step
-      if (h.kind === "treasure" && offChest && openableChest(h.goal, h.reach)) {
+      if (h.kind === "treasure" && offChest && moved && openableChest(h.goal, h.reach)) {
         releaseControls();
         etherwarp.stop();
         return startDig(h, "chest in reach and sight on the way");
@@ -1284,7 +1305,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         if (!onChest && settled) {
           h.offAims = (h.offAims || 0) + 1;
           h.chestAimedAt = 0;
-          const why = `crosshair on ${mo ? `${fmtB(mo)} ${world.blockAt(mo.x, mo.y, mo.z)}` : "nothing"} after aiming at the chest at ${fmtB(chest)} (look ${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}, eye ${chest.dist.toFixed(2)} away, ${eyeFlat.toFixed(2)} flat)`;
+          const why = `crosshair on ${mo ? `${fmtB(mo)} ${world.blockAt(mo.x, mo.y, mo.z)}` : `nothing${entityUnderCrosshair()}`} after aiming at the chest at ${fmtB(chest)} (look ${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}, eye ${chest.dist.toFixed(2)} away, ${eyeFlat.toFixed(2)} flat)`;
           if (h.offAims >= Math.max(CHEST_OFF_AIMS, chest.aims.length)) return sideStep(h, chest, why);
           tracer.log("WARN", `${why}, aiming again (#${h.offAims})`);
           return;
@@ -1460,9 +1481,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   }
 
   // start a warp leg if all four items are carried, there's an etherwarp item and it's far enough to be worth it
-  function planWarp(point, dist) {
+  function planWarp(point, dist, preferred) {
     if (!run.allCarried || player.etherwarpSlot() < 0 || dist < WARP_MIN_DIST) return false;
-    const support = pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
+    const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
     run.warp = { started: 0 };

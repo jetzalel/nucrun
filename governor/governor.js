@@ -43,6 +43,8 @@ const OUT_OF_HOLLOWS_MS = 3000;
 // polinex polls a helper's trigger about once a second; one that hasn't started by then isn't coming
 const SELL_START_MS = 5000;
 const LOOT_NEAR = 40;
+// the bundle drops a handful of stacks that no sack takes (flawless gems, fossils, books)
+const LOOT_FREE_SLOTS = 4;
 
 // where each crystal is: scanner name, and the quadrant to fall back on when the scanner has nothing yet
 const AREAS = {
@@ -61,7 +63,8 @@ const JUNGLE_ZONE = 40;
 const fmt = (p) => `(${p.x.toFixed(0)}, ${p.y.toFixed(0)}, ${p.z.toFixed(0)})`;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
-// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, betweenEvery, sell, deposit }
+// env: { log, say, pos, onGround, inHollows, structures, tablist, sendCommand, store, modules, balTimer, betweenEvery, sell, deposit, freeSlots }
+// freeSlots (optional) = () => empty inventory slots, checked after each loot pickup
 // betweenEvery (optional) = () => n: after every nth run the items get stored, then sold (0 = never)
 // sell (optional) = { on(), request(), cancel(), busy() (polinex's auto sell helper running) }
 // deposit (optional) = { on(), begin() (false: nothing to put away), tick() (null, then a result), stop() }
@@ -423,8 +426,8 @@ module.exports = function createGovernor(env) {
       if (!res) return;
       env.deposit.stop();
       log("STORE", `done after ${(elapsed() / 1000).toFixed(1)}s`);
-      if (res.full.length && res.left.length) env.say(`§e${res.full.join(", ")} full, kept ${res.left.join(", ")} in your inventory`);
-      if (res.unread.length) env.say(`§ecouldn't open ${res.unread.join(", ")} to store items`);
+      if (res.left.length) env.say(`§eno room left in storage, kept ${res.left.join(", ")} in your inventory`);
+      for (const e of res.errors) env.say(`§estoring: ${e}`);
       afterStore();
     },
 
@@ -557,6 +560,19 @@ module.exports = function createGovernor(env) {
     const every = env.betweenEvery ? Math.round(env.betweenEvery()) : 0;
     const store = !!env.deposit && env.deposit.on();
     const sell = !!env.sell && env.sell.on();
+    const free = env.freeSlots ? env.freeSlots() : Infinity;
+    const low = free < LOOT_FREE_SLOTS;
+    if (low && !store && !g.lowWarned) {
+      g.lowWarned = true;
+      env.say(`§eonly ${free} free inventory slot${free === 1 ? "" : "s"} and Store Items is off: the next loot may not fit`);
+    }
+    // storing jumps the timer when the next loot wouldn't fit; the sell keeps its own count
+    if (low && store && (every <= 0 || g.sinceBetween + 1 < every)) {
+      if (every > 0) g.sinceBetween++;
+      log("BETWEEN", `only ${free} free inventory slots, storing items now`);
+      g.sellDue = false;
+      return enter("store");
+    }
     if (every <= 0 || (!store && !sell)) return enter("plan");
     const what = [store && "store items", sell && "auto sell"].filter(Boolean).join(" + ");
     if (++g.sinceBetween < every) {
@@ -570,6 +586,8 @@ module.exports = function createGovernor(env) {
   }
 
   function afterStore() {
+    const free = env.freeSlots ? env.freeSlots() : Infinity;
+    if (free < LOOT_FREE_SLOTS) env.say(`§eonly ${free} free inventory slot${free === 1 ? "" : "s"} after storing: the next loot may not fit`);
     enter(g.sellDue ? "sell" : "plan");
   }
 

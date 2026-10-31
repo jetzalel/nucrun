@@ -10,6 +10,8 @@
 // only a click from off its column opens it
 // HUNT=walled (divan): the chest sits on the floor behind a gold block at feet height, the run pressed against the
 // block (10-21 19:21); the line to the chest's middle hits the gold, only its top shows over it
+// NATIVE=1|stopped|none (divan): Polinex Detector on with a fake "Metal Detector Macro" takeover that adds one
+// Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none)
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fs = require("fs");
@@ -109,7 +111,7 @@ global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructu
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 const fetchOn = !!process.env.DIVAN_STORAGE;
 const loadoutOn = !!process.env.DIVAN_LOADOUT;
-global.BooleanSetting = (n, d, v) => ({ n, value: (fetchOn && n === "Tools From Storage") || (!!process.env.EWHUNT && n === "Etherwarp Hunt") || (loadoutOn && n === "Divan Loadout Swap") ? true : v });
+global.BooleanSetting = (n, d, v) => ({ n, value: n === "Polinex Detector" ? !!process.env.NATIVE : (fetchOn && n === "Tools From Storage") || (!!process.env.EWHUNT && n === "Etherwarp Hunt") || (loadoutOn && n === "Divan Loadout Swap") ? true : v });
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: loadoutOn && n === "Divan Loadout" ? 4 : v, dependsOn() { return this; } });
 global.StringSetting = (n, d, v) => ({ n, value: fetchOn && n === "Tool Storages" ? "ec 6" : v, dependsOn() { return this; } });
 const ec6 = {};
@@ -124,6 +126,30 @@ global.helper = { loadout(n) {
     error: () => stopped ? "Loadout stopped" : null, stop() { stopped = true; } };
 } };
 global.math = { randomInt: (a) => a };
+let native = null;
+if (process.env.NATIVE) {
+  const names = process.env.NATIVE === "none" ? ["Gemstone Macro", "Commission Macro"] : ["Gemstone Macro", "Metal Detector Macro"];
+  global.macro = {
+    list: () => names,
+    get: (n) => (names.find((x) => x.toLowerCase() === n.toLowerCase()) ? { name: () => n } : null),
+    takeover(name, cfg) {
+      logs.push(`FAKE takeover ${name}`);
+      native = { name, cfg, at: now, added: 0, result: "", running: true };
+      return { running: () => native.running, result: () => native.result, previous: () => "", stop() { native.running = false; native.result = "done"; } };
+    },
+  };
+}
+// the fake detector macro: one Scavenged item every 2s into the inventory until handed back
+function nativeTick() {
+  if (!native || !native.running) return;
+  if (native.cfg.until && native.cfg.until()) { native.running = false; native.result = "done"; logs.push("FAKE takeover handed back"); return; }
+  const tools = ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"];
+  if (now - native.at >= 2000 * (native.added + 1) && native.added < 4) {
+    inv[20 + native.added] = { name: `Scavenged ${tools[native.added]}`, id: "", count: 1, lore: [] };
+    native.added++;
+    if (process.env.NATIVE === "stopped") { native.running = false; native.result = "interrupted"; logs.push("FAKE detector macro stopped by hand"); }
+  }
+}
 global.inventory = {
   moveToHotbar(from, slot, onDone) {
     logs.push(`FAKE move inventory ${from} -> hotbar ${slot} (gui: ${ecOpen || guiOpen})`);
@@ -217,6 +243,7 @@ function load(file, cache = {}) {
 function tick(n) {
   for (let i = 0; i < n; i++) {
     now += 50;
+    nativeTick();
     P.px = P.x; P.pz = P.z;
     if (navT && !(hunt && hunt.stuck)) {
       const d = Math.hypot(navT.x - P.x, navT.z - P.z);

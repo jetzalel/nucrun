@@ -1,5 +1,17 @@
 # Changelog
 
+## 2026-10-31: Divan hands the treasure hunt to Polinex's metal detector macro
+
+### Changed
+- **Polinex Detector** (Mines of Divan section, on by default): after travel, the detector setup and the hunt loadout,
+  the run starts Polinex's own metal detector macro with `macro.takeover` and waits until every owed Scavenged item is
+  carried, then hands back and runs the keeper hand-ins and the Jade claim as before. **Detector Macro** names the
+  macro; blank picks the first listed one with "metal detector" (or "divan") in its name. Tools From Storage is
+  unchanged and still runs first. Off, or no such macro: our own detector hunt.
+- Nuc Run survives the takeover stopping and restarting its macro (`HANDOFF` in the log). The detector macro stopped
+  by hand or a failsafe without handing back ends the run.
+- Dry cases: `NATIVE=1|stopped|none` in `locate_dry.js`.
+
 ## 2026-10-30: Polinex helpers for storing and arrows, fixes from in-game runs
 
 ### Added

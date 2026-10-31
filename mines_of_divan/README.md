@@ -29,6 +29,13 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
   Detector from the main inventory into the hotbar when needed, or fetches one from the Keeper of Lapis if you
   have none. An etherwarp item lets the planner warp; otherwise it walks.
 
+- **Polinex Detector** (on by default) and **Detector Macro** (blank = the first macro whose name has "metal
+  detector", else "divan"): once in the mines with a detector in the hotbar (and the hunt loadout on), the treasure hunt
+  is handed to Polinex's own metal detector macro with `macro.takeover`. Every tick the run counts the owed Scavenged
+  items carried; once all are, `until()` hands back and the keepers and Jade claim run as before. Inside Nuc Run the
+  takeover stops the Nuc Run macro and starts it again on hand-back; the governor keeps its run through that
+  (`HANDOFF` lines). Not handed back after 6 min ends the run; the macro stopped by hand or a failsafe ends the run
+  (and Nuc Run). No such macro listed, or no `macro.takeover`: a `WARN` and our own hunt below. Off: our own hunt.
 - **Tools From Storage** (off by default) and **Tool Storages** (e.g. `ec 5, ec 6, bp 1`): see step 0 below.
 - **Etherwarp Hunt** (off by default): a treasure more than 10 blocks away or 3+ blocks above/below is reached by a
   direct etherwarp onto a full-block stand spot beside it in sight (inside the area, `HUNT treasure ... warp to ...

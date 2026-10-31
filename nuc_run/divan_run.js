@@ -84,6 +84,10 @@ const DIG_WAIT_MS = 2500;
 const DIG_CLICK_GAP_MS = [250, 350];
 const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
+// Polinex Detector: its own metal detector macro digs the Scavenged items; given back this long without all of them
+const NATIVE_TIMEOUT_MS = 360000;
+// the macro picked when Detector Macro is blank, first match wins
+const NATIVE_MACRO_MATCH = [/metal\s*detector/i, /divan/i];
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
 const MISSES_KEPT = 2;
@@ -270,6 +274,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function finish(ok, reason) {
     if (!run) return;
     if (!ok && recover(reason)) return;
+    // handing back mid-hunt (death, world change, toggled off) starts nuc run again, which drops or retries us
+    if (run.native && run.native.t && run.native.t.running()) {
+      tracer.log("NATIVE", `handing back from ${run.native.name}: ${reason}`);
+      run.native.t.stop();
+    }
     if (run.fetch) run.fetch.stop();
     if (run.ld) {
       loadout.reset();
@@ -476,6 +485,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return { stand: top[0], how: "planner", note: `none walkable or in etherwarp sight of ${top.length}` };
   }
 
+  // the macro Polinex Detector hands the hunt to: Detector Macro if set, else the first listed one that looks right
+  function nativeMacro() {
+    if (typeof macro === "undefined" || !macro.takeover) return { why: "this Polinex build has no macro.takeover" };
+    const names = Array.from(macro.list() || []);
+    const wanted = String((options.detectorMacro && options.detectorMacro()) || "").trim();
+    if (wanted) {
+      const ref = macro.get(wanted);
+      return ref ? { name: ref.name() } : { why: `no macro called "${wanted}" (macros: ${names.join(", ") || "none"})` };
+    }
+    for (const re of NATIVE_MACRO_MATCH) {
+      const name = names.find((n) => re.test(n));
+      if (name) return { name };
+    }
+    return { why: `no metal detector macro found (macros: ${names.join(", ") || "none"}), set Detector Macro` };
+  }
+
   function yawTo(t) {
     const p = player.pos();
     return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
@@ -523,7 +548,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     run.detectorSlot = det.hotbar;
     if (!run.loadoutTried && options.loadoutSwap && options.loadoutSwap()) return enter("huntLoadout");
-    return enter("hunt");
+    return enter(options.nativeDetector && options.nativeDetector() && !run.nativeOff ? "detector" : "hunt");
   }
 
   function loadoutStep(target, onDone) {
@@ -706,6 +731,62 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.detectorMove = null;
       if (run.detectorMoveNext === "setOff") setOff();
       else decide();
+    },
+
+    // Polinex's own metal detector macro digs the Scavenged items; once every owed one is carried it hands back and
+    // the keepers go as before. a takeover stops whatever macro runs (nuc run) and starts it again afterwards
+    detector() {
+      const owed = TYPES.filter((t) => !run.done[t]);
+      const have = carried();
+      if (!run.native) {
+        const m = nativeMacro();
+        if (!m.name) {
+          tracer.log("WARN", `Polinex Detector: ${m.why}; hunting with our own detector instead`);
+          say(`§ePolinex Detector: ${m.why}; hunting with our own detector`);
+          run.nativeOff = true;
+          return enter("hunt");
+        }
+        releaseControls();
+        nav.stop();
+        player.setKey("attack", false);
+        const n = { name: m.name, t: null, startedAt: Date.now(), handBack: false, why: "", have: have.length };
+        run.native = n;
+        tracer.log("NATIVE", `handing the hunt to ${m.name}: ${have.length}/${owed.length} owed items carried (${have.join(",") || "none"})`);
+        if (options.handoff) options.handoff(true);
+        try {
+          n.t = macro.takeover(m.name, { until: () => n.handBack });
+        } catch (e) {
+          n.t = null;
+          tracer.log("WARN", `${m.name} didn't take over: ${e}`);
+        }
+        if (options.handoff) options.handoff(n.t);
+        if (!n.t) {
+          run.native = null;
+          run.nativeOff = true;
+          return enter("hunt");
+        }
+        return;
+      }
+      const n = run.native;
+      if (have.length !== n.have) {
+        tracer.log("NATIVE", `${have.length}/${owed.length} owed items carried (${have.join(",") || "none"}) after ${((Date.now() - n.startedAt) / 1000).toFixed(1)}s`);
+        n.have = have.length;
+      }
+      if (!n.handBack && have.length && have.length === owed.length) {
+        n.handBack = true;
+        n.why = "all owed items carried";
+      }
+      if (!n.handBack && Date.now() - n.startedAt > NATIVE_TIMEOUT_MS) {
+        n.handBack = true;
+        n.why = `not done after ${NATIVE_TIMEOUT_MS / 1000}s`;
+      }
+      if (n.t.running()) return;
+      const result = n.t.result();
+      run.native = null;
+      releaseControls();
+      tracer.log("NATIVE", `${n.name} ended: ${result || "?"}${n.why ? ` (${n.why})` : ""}, ${have.length}/${owed.length} owed items carried`);
+      if (have.length && have.length === owed.length) return decide();
+      return finish(false, n.why && n.handBack ? `${n.name} ${n.why} (${have.length}/${owed.length} items)` : `${n.name} stopped (${result || "?"}) with ${have.length}/${owed.length} items`);
     },
 
     huntLoadout() {

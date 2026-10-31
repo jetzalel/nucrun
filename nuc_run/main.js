@@ -58,6 +58,13 @@ function parked(m) {
 // a fresh start, not a resume, is when modules forget what they learned for the macro run (divan's empty storages)
 let macroStartedAt = 0;
 
+// divan's Polinex Detector hands the hunt to polinex's metal detector macro with macro.takeover: that stops Nuc Run
+// and starts it again once divan hands back. true while the takeover starts, then its handle until it has ended
+let handoff = null;
+function handingOff() {
+  return handoff === true || (!!handoff && handoff.running());
+}
+
 // each module gets its own store keys (they all used "origin", "structureOffset", ... in their own scripts)
 function storeFor(ns) {
   const k = (key) => `${ns}.${key}`;
@@ -80,6 +87,7 @@ function storeFor(ns) {
     clearTimer: (id) => script.clearTimer(id),
     detailedTrace: () => detailedTrace.value,
     macroStartedAt: () => macroStartedAt,
+    handoff: (h) => { handoff = h || null; },
   };
 }
 
@@ -297,11 +305,20 @@ governor = createGovernor({
 mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
   mac.setState("NUC_RUN");
+  // started again by the detector macro's takeover handing back: the run carries on where it was
+  if (handoff && governor.running()) {
+    log("HANDOFF", "Nuc Run back from the detector macro");
+    return;
+  }
   macroStartedAt = Date.now();
   governor.start();
 });
 mac.onDisable(() => {
   sellWanted = false;
+  if (handingOff() && governor.running()) {
+    log("HANDOFF", "Nuc Run set aside while Polinex's detector macro digs the Scavenged items");
+    return;
+  }
   if (governor.running()) governor.stop("macro stopped");
 });
 mac.onResume(() => governor.resume());
@@ -391,6 +408,12 @@ on("tick", () => {
     }
   }
   const ref = macro.get("Nuc Run");
+  // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too
+  if (handoff && handoff !== true && !handoff.running()) {
+    const result = handoff.result();
+    handoff = null;
+    if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+  }
   if (sellWanted && helperRunning()) sellWanted = false;
   // the auto sell helper is a pause the governor asked for, not a failsafe dropping the run
   const paused = !!ref && ref.isPaused() && !helperRunning();

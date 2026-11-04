@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-04: Other Polinex helpers pause the run (brought in from the installed copy)
+
+- Any Polinex helper other than the auto sell the governor asked for (Auto Soulflow buying soulflow) pauses the run
+  like a failsafe: the module is dropped so it stops driving menus and movement, and the task starts again once the
+  helper ends. This lived only in the installed nuc_run/main.js (since before 11-03) and never reached the repo; the
+  alpha copy now has it too.
+
 ## 2026-11-04: Bal probe, contested lobbies, no-hits check, TPS log
 
 - **Probe:** every damage event on Bal's cube (CLIENTBOUND_DAMAGE_EVENT) and his tag's lines are logged while

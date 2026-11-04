@@ -214,10 +214,13 @@ keybind.create("Toggle Nuc Run", 0, () => {
 
 // raised by the governor after every nth run's loot pickup, dropped once the helper takes over (it'd fire again otherwise)
 let sellWanted = false;
+// set when the helper that took over is the sell the governor asked for; any other helper pauses the run
+let sellHelper = false;
 const helperRunning = () => /helper/i.test(mac.currentState() || "");
 mac.addHelper("autoSell", () => sellWanted, true);
 mac.onHelperEnd(() => {
   sellWanted = false;
+  sellHelper = false;
   mac.setState("NUC_RUN");
 });
 
@@ -315,6 +318,7 @@ mac.onEnable(() => {
 });
 mac.onDisable(() => {
   sellWanted = false;
+  sellHelper = false;
   if (handingOff() && governor.running()) {
     log("HANDOFF", "Nuc Run set aside while Polinex's detector macro digs the Scavenged items");
     return;
@@ -433,10 +437,15 @@ on("tick", () => {
     handoff = null;
     if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
   }
-  if (sellWanted && helperRunning()) sellWanted = false;
-  // the auto sell helper is a pause the governor asked for, not a failsafe dropping the run
-  const paused = !!ref && ref.isPaused() && !helperRunning();
-  if (paused && !wasPaused) governor.interrupt("macro paused (failsafe or break)");
+  const helper = helperRunning();
+  if (sellWanted && helper) {
+    sellWanted = false;
+    sellHelper = true;
+  }
+  // the auto sell helper is a pause the governor asked for; others (auto soulflow) need the run off the menus they drive
+  const otherHelper = helper && !sellHelper;
+  const paused = otherHelper || (!!ref && ref.isPaused() && !helper);
+  if (paused && !wasPaused) governor.interrupt(otherHelper ? `polinex helper running (${mac.currentState()})` : "macro paused (failsafe or break)");
   if (!paused && wasPaused) governor.resume();
   wasPaused = paused;
   // back on our feet after a death: run the dropped task again

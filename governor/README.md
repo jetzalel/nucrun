@@ -38,6 +38,9 @@ the first lobby re-learns them like the first run did.
    Sell helper: the macro sits in its HELPER state until it finishes (set up what it sells in Polinex's own Auto Sell
    settings; a helper that hasn't started 5 s after the request is given up on). Runs in between, or with both off, go
    straight to the next module.
+   Any other Polinex helper (Auto Soulflow buying soulflow) pauses the run like a failsafe: the current module is
+   dropped so it stops driving menus and movement, and the same task starts again once the helper ends. Before
+   2026-11-01 the run kept going under it, closed the bazaar mid-buy, and Polinex disabled the macro.
    The storage menu (`deposit_editor.js`) opens from the **Storage Items** button or `/nucstorage`. It holds a
    Junk Storages and a Save Storages list (`/ec` pages and `/bp` slots, filled in order: the next one takes over once
    one is full), then every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper, ruby

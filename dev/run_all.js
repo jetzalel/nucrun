@@ -14,6 +14,7 @@ const mod = (d) => path.join(repo, d);
 
 // [label, harness, args, env, checks (regexes that must match), forbidden (regexes that must not)]
 const CASES = [
+  ["baltimer: two kills by other players make the lobby contested: arrive by his shake, dormant dated early", "baltimer_dry.js", [mod("governor/baltimer.js")], {}, [/after a kill line: fightable in 85s, contested=false/, /died before we shot: fightable in 60s, contested=true/, /contested lobby, aiming to be at his ledge by the shake/, /dormant on arrival: fightable in [0-9]s/, /after a lobby reset: contested=false/]],
   ["routemem: a kept route that walked past a spot and warped back onto it walks only that far", "routemem_dry.js", [mod("jungle_temple/routemem.js")], {}, [/routemem: all OK/], [/^BAD /m]],
   ["walker: walks and planner warps planned off the game thread keep nav's and etherwarp's contract", "walker_dry.js", [mod("jungle_temple")], {}, [/walker: all OK/], [/^BAD /m]],
   ["travel: a goal in planner range is warped to with one checked route", "travel_dry.js", [mod("jungle_temple"), "ether"], {}, [/etherwarp route to the goal .* found/, /==> ether: arrived/, /most at once 1,/], [/nav.walkTo/]],
@@ -130,6 +131,8 @@ const CASES = [
   ["bal: flat 200 hp (not size^2), roaming off his spawn starts the fight", "bal_dry.js", [mod("bal_starter")], { FLAT: "roam" }, [/isn't a size\^2/, /up: hp 200 \(flat\), roaming/, /SUMMARY Bal: ok/], [/under size 25/]],
   ["bal: flat 200 hp on his spawn, a boss taunt starts the fight", "bal_dry.js", [mod("bal_starter")], { FLAT: "taunt" }, [/up: hp 200 \(flat\), taunting in chat/, /SUMMARY Bal: ok/], [/under size 25/]],
   ["bal: the lock moving to a new flat-200 cube on his spawn isn't his death; his taunt then starts the fight", "bal_dry.js", [mod("bal_starter")], { FLAT: "swap" }, [/STEP fight/, /SHOOT holding right click/], [/snapped onto his spawn block/]],
+  ["bal: firing with no damage events on him: aims at a visible point, then out of sight moves along the ledge", "bal_dry.js", [mod("bal_starter")], { HITS: "blocked", KILLSHOTS: "900" }, [/FIGHT no damage on cube \d+ in 8s of firing: aiming at a visible point/, /FIGHT still no damage on him and he's out of sight from here: moving along/, /SUMMARY Bal: ok/]],
+  ["bal: damage events landing all fight change nothing", "bal_dry.js", [mod("bal_starter")], { HITS: "always", KILLSHOTS: "400" }, [/PROBE fight: \d+ damage event\(s\) on cube/, /SUMMARY Bal: ok/], [/FIGHT (no damage|still no damage)/]],
   ["bal: flat 200 hp on his spawn, no taunt: holds fire", "bal_dry.js", [mod("bal_starter")], { FLAT: "idle" }, [/isn't a size\^2/, /useDown=false/], [/STEP fight/, /under size 25/]],
   ["bal: no tag, found by size", "bal_dry.js", [mod("bal_starter")], { NOTAG: "1" }, [/by size near spawn/, /SUMMARY Bal: ok/], [/locked cube 179792/]],
   ["bal: lag eats the first claim click, the second lands", "bal_dry.js", [mod("bal_starter")], { LAG: "1" }, [/left click #1/, /left click #2/, /crystal claimed .*after 2 click/]],

@@ -387,9 +387,28 @@ function lobbyChanged() {
   return null;
 }
 
+// tps probe (user, 11-04): the server is said to slow while bal is fought. a sample every second, a line every 5s
+// while a run is going, with bal's timer state and what we're doing, to check it against his phases from afar
+const TPS_LOG_MS = 5000;
+const tpsNow = () => (typeof client !== "undefined" && client.tps ? client.tps() : null);
+let tpsSamples = [];
+let tpsLogAt = 0;
+function tpsProbe() {
+  const t = tpsNow();
+  if (t === null || t === undefined) return;
+  tpsSamples.push(t);
+  if (Date.now() - tpsLogAt < TPS_LOG_MS) return;
+  tpsLogAt = Date.now();
+  const s = tpsSamples;
+  tpsSamples = [];
+  const avg = s.reduce((a, b) => a + b, 0) / s.length;
+  log("TPS", `${avg.toFixed(1)} avg, ${Math.min(...s).toFixed(1)} min over ${s.length}s; ${balTimer.describe()} (${balTimer.state()}${balTimer.contested() ? ", contested" : ""}); ${governor.hud()}`);
+}
+
 let tickNo = 0;
 let wasPaused = false;
 on("tick", () => {
+  if (tickNo % 20 === 0 && governor.running()) tpsProbe();
   while (chat.length) {
     const line = chat.shift();
     balTimer.onChat(line);

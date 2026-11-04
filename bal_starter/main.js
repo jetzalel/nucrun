@@ -23,6 +23,12 @@ const EDGES = [
 const SHIFT_MARGIN = 3;
 const SHIFT_HOLD_MS = 1500;
 const SHIFT_COOLDOWN_MS = 5000;
+// probe (11-04): every damage event on his cube (anyone's hit), and his tag's lines, logged while we're at him
+const PROBE_LOG_MS = 5000;
+// firing this long with no damage event on his cube (once they're known to arrive for it): aim at a raytraced
+// visible point; the same again with him out of sight moves along the ledge (01:13: 74s of firing, never credited)
+const NO_HIT_MS = 8000;
+const NO_HIT_STEP = 4;
 // claim clicks the roof block 2 in from the stand block's edge and up to 2 toward the middle along it
 const CLAIM_BACK = 2;
 const CLAIM_IN = 2;
@@ -178,6 +184,10 @@ let cage = null;
 let lastCageMiss = null;
 let balSpawn = null;
 let balCubeId = -1;
+// damage events: on his cube (network thread pushes, the tick reads), and when one on him was ever seen
+const balHits = [];
+let balHitSeenAt = 0;
+let anyHitSeenAt = 0;
 let stepMs = SIZE_STEP_MS;
 let fullSize = FULL_SIZE_GUESS;
 let tickNo = 0;
@@ -260,6 +270,40 @@ function checkRestoredCage(b) {
   }
   log("CAGE", `restored cage ${cage.x} ${cage.y} ${cage.z} checks out (${d.toFixed(0)} blocks from Bal)`);
   setCage({ x: cage.x, y: cage.y, z: cage.z });
+}
+
+// network thread: only queue it. the packet.CLIENTBOUND_DAMAGE_EVENT reference is what opts the script into it
+on("packetReceive", (ev) => {
+  if (ev.name !== packet.CLIENTBOUND_DAMAGE_EVENT) return;
+  const d = ev.data() || {};
+  anyHitSeenAt = Date.now();
+  if (balCubeId < 0 || d.id !== balCubeId) return;
+  balHitSeenAt = Date.now();
+  balHits.push({ at: balHitSeenAt, src: String(d.sourceType || "?") });
+  if (balHits.length > 300) balHits.shift();
+});
+
+const hitsSince = (at) => balHits.filter((h) => h.at >= at);
+
+// probe: damage on his cube over the last PROBE_LOG_MS, and his tag's lines when they change
+function probe(cube, tag) {
+  if (!run) return;
+  const now = Date.now();
+  if (tag) {
+    const lines = JSON.stringify({ name: strip(tag.customName || tag.name || ""), lines: (tag.nametagLines || []).map(strip) });
+    if (lines !== run.probeTag) {
+      run.probeTag = lines;
+      log("PROBE", `tag ${tag.id}: ${lines}`);
+    }
+  }
+  if (now - (run.probeAt || 0) < PROBE_LOG_MS) return;
+  const from = run.probeAt || now - PROBE_LOG_MS;
+  run.probeAt = now;
+  const hits = hitsSince(from);
+  const kinds = {};
+  hits.forEach((h) => (kinds[h.src] = (kinds[h.src] || 0) + 1));
+  const seen = (t) => (t ? `${((now - t) / 1000).toFixed(0)}s ago` : "never");
+  log("PROBE", `${run.step}: ${hits.length} damage event(s) on cube ${balCubeId} in ${((now - from) / 1000).toFixed(1)}s${hits.length ? ` (${Object.entries(kinds).map(([k, n]) => `${k} x${n}`).join(", ")})` : ""}, holding=${!!run.holding}, hp ${cube ? cube.health : "?"}, any damage event ${seen(anyHitSeenAt)}, on him ${seen(balHitSeenAt)}, tps ${typeof client !== "undefined" && client.tps ? Number(client.tps()).toFixed(1) : "?"}`);
 }
 
 // network thread: only queue it
@@ -542,6 +586,41 @@ function shiftCheck(cube) {
   Object.assign(run, edgeSpot(best, randomOff()), { shiftedAt: now, shiftSince: 0 });
   log("SHIFT", `Bal at ${fmt(cube)} is off the ${best.name} edge, moving there from ${from}: stand ${fmt(run.stand)}, claim ${run.claim.x} ${run.claim.y} ${run.claim.z}`);
   // back into the fight, not the wait: a death during the walk still reads as a drop from his fight hp
+  toTravel("fight");
+  return true;
+}
+
+// firing with no hits landing on him: aim at a visible point, then if he's out of sight move along the ledge. only
+// once damage events on his cube are known to arrive, so a server that doesn't send them changes nothing
+function noHitCheck(cube) {
+  const now = Date.now();
+  if (!run.holding) {
+    run.holdSince = 0;
+    return false;
+  }
+  if (!run.holdSince) run.holdSince = now;
+  if (!balHitSeenAt) return false;
+  const lastHit = balHits.length ? balHits[balHits.length - 1].at : 0;
+  if (run.visibleAim && lastHit > run.noHitAt) {
+    log("FIGHT", "hits landing on him again");
+    Object.assign(run, { visibleAim: false, noHitAt: 0 });
+  }
+  // quiet: since the last hit, firing the whole time (and since the last step taken about it)
+  const quietSince = Math.max(lastHit, run.holdSince, run.noHitAt || 0);
+  if (now - quietSince < NO_HIT_MS) return false;
+  if (!run.visibleAim) {
+    Object.assign(run, { visibleAim: true, noHitAt: now });
+    log("FIGHT", `no damage on cube ${cube.id} in ${(NO_HIT_MS / 1000).toFixed(0)}s of firing: aiming at a visible point on him${entity.canSee(cube.id) ? "" : " (out of sight)"}`);
+    return false;
+  }
+  if (run.noHitMoved || entity.canSee(cube.id)) {
+    run.noHitAt = now;
+    return false;
+  }
+  run.noHitMoved = true;
+  const off = run.off + (run.off >= 0 ? -NO_HIT_STEP : NO_HIT_STEP);
+  Object.assign(run, edgeSpot(run.edge, Math.max(-STAND_HALF_WIDTH, Math.min(STAND_HALF_WIDTH, off))), { visibleAim: false, noHitAt: 0, holdSince: 0 });
+  log("FIGHT", `still no damage on him and he's out of sight from here: moving along the ${run.edge.name} edge to ${fmt(run.stand)}`);
   toTravel("fight");
   return true;
 }
@@ -962,7 +1041,9 @@ function fightTick() {
     return;
   }
   if (run.stepTicks % 5 === 0 && shiftCheck(cube)) return false;
-  const p = aimPoint(cube);
+  probe(cube, tag);
+  if (noHitCheck(cube)) return false;
+  const p = run.visibleAim ? entity.visiblePointOn(cube.id) || aimPoint(cube) : aimPoint(cube);
   aimAt(p);
   const err = lookError(p);
   if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} holds, ${run.holding ? "holding" : "not holding"}, aim error ${err.toFixed(1)}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
@@ -1005,6 +1086,7 @@ function trackBal() {
     log("BOSS", `locked cube ${cube.id} ${cube.type} at ${fmt(cube)} hp ${cube.health} (${how}) during ${run.step}`);
   }
   if (tag && tag.y > cube.y) run.tagRise = tag.y - cube.y;
+  probe(cube, tag);
   snapped(cube);
   if (cube.health !== run.hp) {
     log("WAIT", `cube hp ${run.hp} -> ${cube.health} (max ${cube.maxHealth}), rise ${run.tagRise.toFixed(1)}`);

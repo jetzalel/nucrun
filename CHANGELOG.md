@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-04: Bal probe, contested lobbies, no-hits check, TPS log
+
+- **Probe:** every damage event on Bal's cube (CLIENTBOUND_DAMAGE_EVENT) and his tag's lines are logged while
+  we're at him, a PROBE line every 5s with hits, holding, hp and tps.
+- **Contested lobbies:** 2 kills by other players in 20 min (seen shrinking, dormant on arrival, died before we
+  shot, "haven't earned") make the timer aim for being on his ledge by his shake (kill + 60s) instead of when he's
+  grown (+86s); others finish a grown Bal in a median 38s. Dormant on arrival there dates the kill near the earliest
+  it can have been. Resets with the lobby.
+- **No hits landing:** once damage events on his cube are known to arrive, 8s of firing with none aims at a
+  raytraced visible point on him; 8s more with him out of sight (entity.canSee) moves 4 along the ledge.
+- **TPS:** the governor logs tps every 5s during a run (avg and min, Bal's timer state, what we're doing), and the
+  timer's kill and up lines carry it, to check whether the server slows while Bal is fought.
+
 ## 2026-11-04: Lobby memory for built-in keepers and a covered orange
 
 - **Divan: spots no planner left from are kept for the lobby.** All four keepers in one lobby were built in by a

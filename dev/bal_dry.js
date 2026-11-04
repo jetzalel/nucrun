@@ -61,7 +61,13 @@ const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, 
 // NOBAL=1: nothing of bal ever loads (dead in another lobby); TOPAZ=done: the tab list says the topaz is found
 if (process.env.TOPAZ === "done") global.skyblock.tablist = () => ["Crystals:", " Topaz: ✔ Found"];
 const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 4, 5].map((i) => ({ id: 900 + i, type: "minecraft:creeper", x: P.x + 1, y: P.y, z: P.z, health: 20, maxHealth: 20, name: "" })) : []);
-global.entity = { near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
+// HITS=blocked (11-04 probe): damage events land on his cube for the first 1s of firing, then none, and he's out of
+// sight (entity.canSee false): the run aims at a visible point, then moves along the ledge. HITS=always: they keep coming
+global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT" });
+let firstFireAt = 0;
+// blocked: out of sight only from the first stand; the stand moved to sees him (and the hits land again)
+let stubMoves = 0;
+global.entity = { canSee: () => !(process.env.HITS === "blocked" && stubMoves < 1), visiblePointOn: (i) => { const e = [yog, bal, tag].find((x) => x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} }; global.etherwarp = { stop() {} };
 // LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=silent: native swap fails
@@ -82,7 +88,7 @@ let mods = [];
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 const cache = {};
 // ROAM set: travel lands straight on the stand spot it was given (only the roof shuffle is under test)
-if (process.env.ROAM) cache["travel.js"] = { exports: (opts) => ({ begin() { Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
+if (process.env.ROAM || process.env.HITS) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
@@ -143,10 +149,14 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (process.env.FLAT === "taunt") emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); else if (process.env.FLAT) {} else if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
   }
   if (bal.shrinkAt && now >= bal.shrinkAt) { bal.shrinkAt = 0; shrink(); }
+  if (process.env.HITS && useDown && !bal.killed) {
+    if (!firstFireAt) firstFireAt = now;
+    if (process.env.HITS === "always" || now - firstFireAt < 1000 || stubMoves >= 1) emit("packetReceive", { name: "CLIENTBOUND_DAMAGE_EVENT", data: () => ({ id: bal.id, sourceType: "arrow" }) });
+  }
   later.splice(0).forEach((f) => f());
   emit("tick");
   if (useDown) { shots++; heldTicks++; }
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub|FIGHT (no|still|hits)|PROBE/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

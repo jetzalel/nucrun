@@ -21,12 +21,23 @@ const PLACED_LINE = /you placed/i;
 const PLAYER_CHAT = /^(\[[^\]]{1,24}\]\s*)*[a-z0-9_]{3,16}:\s/i;
 const CHANNEL_CHAT = /^(guild|party|officer|co-op)\s*>/i;
 const DM_CHAT = /^(from|to)\b/i;
+// a lobby where other players keep killing him: they finish a grown bal in a median 38s (18s at the quick quarter,
+// 11-04 logs), so arriving when he's grown finds him freshly dead. there, aim to be on the ledge by his shake
+// (kill + respawn) and wait out the growth. this many kills not ours within the window turn it on
+const CONTEST_KILLS = 2;
+const CONTEST_WINDOW_MS = 20 * 60 * 1000;
+// dormant on arrival in a contested lobby: date the kill this much after the earliest it can have been, so the next
+// visit comes early (waiting at the ledge) rather than late (him dead again)
+const CONTEST_DORMANT_SLACK_MS = 5000;
 
 function isPlayerChat(line) {
   const s = line.trim();
   if (/^\[npc\]/i.test(s)) return false;
   return CHANNEL_CHAT.test(s) || DM_CHAT.test(s) || PLAYER_CHAT.test(s);
 }
+
+// the server's tps on his kill and up lines (user's theory: it dips while he's fought)
+const tpsNote = () => (typeof client !== "undefined" && client.tps ? `, tps ${Number(client.tps()).toFixed(1)}` : "");
 
 module.exports = function createBalTimer(log, opts = {}) {
   let state = "unknown";
@@ -41,6 +52,24 @@ module.exports = function createBalTimer(log, opts = {}) {
   let killExact = false;
   // the dud shake that put him back to dead, 0 otherwise
   let dudAt = 0;
+  // when kills by someone else were seen (shrinking or dormant on arrival, died before we shot, kill not credited)
+  let others = [];
+  let contestedLogged = false;
+
+  function contested() {
+    others = others.filter((t) => Date.now() - t < CONTEST_WINDOW_MS);
+    const on = others.length >= CONTEST_KILLS;
+    if (on !== contestedLogged) {
+      contestedLogged = on;
+      log("BAL", on ? `${others.length} kills by other players in ${CONTEST_WINDOW_MS / 60000} min: contested lobby, aiming to be at his ledge by the shake` : "no recent kills by other players: aiming for when he's grown again");
+    }
+    return on;
+  }
+
+  function otherKill() {
+    others.push(Date.now());
+    contested();
+  }
 
   function kill(how, at = Date.now(), exact = true) {
     if (state === "dead" && Math.abs(at - killAt) < DEBOUNCE_MS) return;
@@ -50,7 +79,7 @@ module.exports = function createBalTimer(log, opts = {}) {
     shakeAt = 0;
     fullAt = 0;
     dudAt = 0;
-    log("BAL", `kill (${how}), respawn due in ${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s`);
+    log("BAL", `kill (${how}), respawn due in ${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s${tpsNote()}`);
   }
 
   function up(how, full = 0) {
@@ -58,7 +87,7 @@ module.exports = function createBalTimer(log, opts = {}) {
     if (state === "up") return;
     state = "up";
     upAt = Date.now();
-    log("BAL", `up (${how})`);
+    log("BAL", `up (${how})${tpsNote()}`);
   }
 
   return {
@@ -82,7 +111,12 @@ module.exports = function createBalTimer(log, opts = {}) {
       if (step === "fight") up("bal run is fighting");
       // the run lets go of right click (disengage) as soon as he dies, before any loadout swap or the claim
       else if (step === "disengage") kill("our bal run saw him die");
-      else if (step === "wait" && prev === "fight") kill("he died before we shot");
+      else if (step === "wait" && prev === "fight") {
+        otherKill();
+        kill("he died before we shot");
+      }
+      // the claim said someone else did the damage ("haven't earned this crystal") and the run went back to wait
+      else if (step === "fightLoadout" && prev === "claim") otherKill();
     },
 
     // the bal run's reading of his hp on the spawn block (bal_starter readPhase)
@@ -99,7 +133,10 @@ module.exports = function createBalTimer(log, opts = {}) {
         if (!fullAt && sig.fullAt - sig.startAt >= 3000) growMs = growMs * 0.7 + (sig.fullAt - sig.startAt) * 0.3;
         return up(`growing, full in ${Math.max(0, (sig.fullAt - Date.now()) / 1000).toFixed(0)}s`, sig.fullAt);
       }
-      if (sig.bal === "dead") return kill("seen shrinking", sig.killAt);
+      if (sig.bal === "dead") {
+        otherKill();
+        return kill("seen shrinking", sig.killAt);
+      }
       // he never came out of that shake: back to waiting for the next one, timed like a respawn due then
       if (sig.bal === "dud") {
         state = "dead";
@@ -116,6 +153,8 @@ module.exports = function createBalTimer(log, opts = {}) {
       if (sig.bal === "dormant") {
         const earliest = Date.now() - respawnMs;
         if (state === "dead" && killAt <= sig.killBy + DEBOUNCE_MS && killAt > earliest) return;
+        otherKill();
+        if (contested()) return kill("dormant on arrival, near the earliest he can have died (contested lobby)", Math.min(sig.killBy, earliest + CONTEST_DORMANT_SLACK_MS), false);
         kill("dormant on arrival, middle of when he can have died", (earliest + sig.killBy) / 2, false);
       }
     },
@@ -141,11 +180,14 @@ module.exports = function createBalTimer(log, opts = {}) {
     due: (leadMs) => state === "up" || (state === "dead" && Date.now() >= killAt + respawnMs - leadMs),
 
     // when the bal run could start fighting: when he's grown while up, now when unknown, else kill + respawn + growth
+    // contested: when to be there is his shake, the growth is spent on the ledge (others kill him soon after it)
     fightableAt() {
       if (state === "up") return Math.max(Date.now(), fullAt);
       if (state !== "dead") return Date.now();
-      return killAt + respawnMs + growMs;
+      return killAt + respawnMs + (contested() ? 0 : growMs);
     },
+
+    contested,
 
     upForS: () => (state === "up" ? (Date.now() - upAt) / 1000 : 0),
     respawnLeftS: () => (state === "dead" ? (killAt + respawnMs - Date.now()) / 1000 : 0),
@@ -165,6 +207,8 @@ module.exports = function createBalTimer(log, opts = {}) {
       fullAt = 0;
       killExact = false;
       dudAt = 0;
+      others = [];
+      contestedLogged = false;
     },
   };
 };

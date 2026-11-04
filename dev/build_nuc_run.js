@@ -16,7 +16,7 @@ const MODULES = [
   { prefix: "bal", dir: "bal_starter" },
   { prefix: "placer", dir: "crystal_placer" },
 ];
-const SHARED = ["travel", "locate", "runstat", "storage", "loadout", "crystal"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 // governor/main.js maps require("./x") to shared_x only for names in its own list, so the two lists must agree
@@ -52,4 +52,8 @@ for (const [name, s] of Object.entries(shared)) fs.writeFileSync(path.join(out, 
 for (const file of fs.readdirSync(path.join(root, "governor"))) {
   fs.copyFileSync(path.join(root, "governor", file), path.join(out, file));
 }
-console.log(`nuc_run/: ${fs.readdirSync(out).length} files`);
+// polinex takes at most 40 files in an uploaded script folder
+const MAX_FILES = 40;
+const count = fs.readdirSync(out).length;
+if (count > MAX_FILES) throw new Error(`nuc_run/ has ${count} files, polinex uploads take at most ${MAX_FILES}: share or merge some`);
+console.log(`nuc_run/: ${count} files`);

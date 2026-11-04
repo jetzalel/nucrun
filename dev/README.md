@@ -12,6 +12,8 @@ Needs [Node.js](https://nodejs.org) (any recent version). From the repo root:
 node dev/run_all.js
 ```
 
+`node dev/run_all.js travel` runs only the scenarios whose label contains `travel`.
+
 It runs every scenario and prints `PASS` / `FAIL` per line, with what was expected when something fails. Run it
 before testing a change in game, and add a scenario when a bug gets fixed so it stays fixed.
 
@@ -19,7 +21,8 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 
 | File | What it fakes |
 | --- | --- |
-| `travel_dry.js` | `travel.js` alone: nothing walkable, a dead end, warps refused with "You cannot use this item here!", walk only switched on mid-planner |
+| `travel_dry.js` | The shared travel (`travel.js` + `zones`, `pathq`, `routemem`, `terrain`) on a flat floor loaded within 96: warps in range, legs part way from the recorded terrain, no etherwarp item, the queen's den on the line, a goal in the fitted temple box or the scanner's bomb zone, refused teleports, a replayed route, walk only mid-trip, a dead end, Polinex's own planner as the last resort, nothing loaded ahead |
+| `fake_travel.js` | Not a harness: adds the planner calls shared travel makes (`findPathAsync`, `followPath`, `etherwarpTo`) on top of a harness's own `nav` / `etherwarp` fakes |
 | `temple_dry.js` | `jungle_temple/temple.js`: in on the entry line or a refused warp (that trip only), out on the tablist speed rising or a lobby change |
 | `warp_dry.js` | Jungle run: key hand-in, the 4-block step out, then the green warp refused until you've walked N blocks toward it |
 | `door_dry.js` | Jungle run: the guardian accepts the key, or says the door is already open |

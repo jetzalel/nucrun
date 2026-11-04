@@ -99,8 +99,14 @@ const CLAIM_CLICKS = 3;
 const CLAIM_RETRY_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
+// someone else did most of the damage: no claim this spawn (11-03 15:17, 9 more clicks and a trip back after it)
+const NOT_EARNED = /haven't earned this crystal/i;
 const BAL_KILLED = /looks weak and tired|retreats into the lava/i;
 const PLAYER_LINE = /^(\[[^\]]{1,24}\]\s*)*[a-z0-9_]{3,16}:\s|^(guild|party|officer|co-op)\s*>/i;
+// since 2026-11-02 18:10 his cube reads a flat 200/200 (not size^2), so hp can't tell up from dormant; his taunts
+// ("[BOSS] Bal: Grrrr!...") only come while he's up and fighting, so a recent one plus roaming is the signal then
+const BAL_TAUNT = /^\[BOSS\] Bal:/i;
+const TAUNT_UP_MS = 20000;
 // wither cloak (user's friend): its creeper veil gets around bal's hit cooldown, so with the option on it's kept up
 // from the ledge until he dies. how the item works (wiki): a right click with the sword IN HAND toggles the veil; it
 // lasts 10s at most, switching it on costs nothing and has a 10s cooldown from switching it on, swapping away keeps it
@@ -832,8 +838,11 @@ function readPhase(prevHp, hp, prevAt) {
 function snapped(cube) {
   const now = Date.now();
   const prev = run.lastCube;
-  run.lastCube = { x: cube.x, z: cube.z, at: now };
+  run.lastCube = { id: cube.id, x: cube.x, z: cube.z, at: now };
   if (!prev || !balSpawn || Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) > SNAP_SPAWN_RADIUS) return false;
+  // the lock moved to another cube: no jump of his (11-04 01:30: 676 hp roaming, then a new flat-200 cube on the
+  // spawn read as his death; he was up and taunting, we waited 15s and left him)
+  if (prev.id !== undefined && prev.id !== cube.id) return false;
   const jump = Math.hypot(cube.x - prev.x, cube.z - prev.z);
   const secs = Math.max(0.05, (now - prev.at) / 1000);
   if (jump < SNAP_DIST || jump / secs < SNAP_SPEED) return false;
@@ -844,6 +853,23 @@ function snapped(cube) {
   run.snapAt = now;
   log("BOSS", `snapped onto his spawn block from ${jump.toFixed(1)} away in ${secs.toFixed(2)}s (hp ${cube.health}): killed`);
   return true;
+}
+
+// false when his hp isn't his size^2 (the flat 200 since 2026-11-02): no phase or size reading off it then
+function hpIsSize(cube) {
+  const max = cube.maxHealth || 0;
+  return max <= DORMANT_HP ? isSizeSquare(cube.health || 0) : isSizeSquare(max);
+}
+
+// "You cannot best me!" comes with his death as well as his fights; anything else after the snap means he's still up
+const DEATH_TAUNT = /cannot best me/i;
+function tauntSince(at) {
+  return chat.some((c) => c.at > at && BAL_TAUNT.test(c.text) && !BAL_KILLED.test(c.text) && !DEATH_TAUNT.test(c.text));
+}
+
+function recentTaunt() {
+  const since = Date.now() - TAUNT_UP_MS;
+  return chat.some((c) => c.at >= since && BAL_TAUNT.test(c.text) && !BAL_KILLED.test(c.text));
 }
 
 function isSizeSquare(hp) {
@@ -905,7 +931,7 @@ function fightTick() {
       run.drop = null;
     } else if (cube.health < d.hp && Date.now() - d.at >= DEATH_STEP_MIN_MS) d.confirmed = `shrank again to ${cube.health}`;
     else if (Date.now() - d.at >= DEATH_HOLD_MS) d.confirmed = `held at ${cube.health} for ${(DEATH_HOLD_MS / 1000).toFixed(1)}s`;
-  } else if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health)) {
+  } else if (cube && cube.health !== null && cube.health < run.fightHp && isSizeSquare(cube.health) && hpIsSize(cube)) {
     run.drop = { hp: cube.health, from: run.fightHp, at: Date.now() };
     log("BOSS", `hp ${run.fightHp} -> ${cube.health}, a whole size down: checking it's a death before leaving him`);
   }
@@ -1049,7 +1075,27 @@ const STEPS = {
       // at his full size on the spawn block (grown, or already full when we got here): no need to wait out steady
       const full = sizeOf(cube.health) >= fullSize;
       const bigEnough = sizeOf(cube.health) >= Math.min(START_SIZE, fullSize);
-      const dying = run.snapAt && Date.now() - run.snapAt < SNAP_HOLD_MS;
+      let dying = run.snapAt && Date.now() - run.snapAt < SNAP_HOLD_MS;
+      if (!hpIsSize(cube)) {
+        if (dying && tauntSince(run.snapAt)) {
+          log("BOSS", `taunting after the snap onto his spawn: still up, not a death`);
+          run.snapAt = 0;
+          dying = false;
+        }
+        if (!run.flatHpLogged) {
+          run.flatHpLogged = true;
+          log("BOSS", `cube ${cube.id} hp ${cube.health}/${cube.maxHealth} isn't a size^2: going by roaming and his taunts instead of hp`);
+        }
+        const taunt = recentTaunt();
+        if (!dying && (roaming || taunt)) {
+          run.fightHp = cube.health;
+          log("BOSS", `up: hp ${cube.health} (flat), ${roaming ? `roaming at ${fmt(cube)}` : "taunting in chat"}`);
+          run.fightAt = Date.now();
+          return enter("fight");
+        }
+        if (run.stepTicks % 100 === 1) log("WAIT", `Bal on his spawn at flat hp ${cube.health}${dying ? ", snapped onto his spawn (killed)" : ""}, no taunt in ${TAUNT_UP_MS / 1000}s: waiting for him to move`);
+        return;
+      }
       if (cube.health > DORMANT_HP && bigEnough && !dying && (roaming || steady || full)) {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
@@ -1110,6 +1156,16 @@ const STEPS = {
     if (run.firstClickAt) {
       const got = chatSince(run.firstClickAt, CRYSTAL_CLAIMED) || chatSince(run.firstClickAt, CRYSTAL_ALREADY);
       if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
+      const denied = chatSince(run.firstClickAt, NOT_EARNED);
+      if (denied) {
+        const reason = "kill not credited to us (\"haven't earned this Crystal\")";
+        if (run.noRetry || !stats.canRecover(reason)) return finish(false, reason);
+        log("CLAIM", `"${denied.text}": someone else did the damage, back to the fight loadout to wait for his next spawn`);
+        stats.recover("claim", "fightLoadout", reason);
+        say(`§e${reason}; waiting for Bal's next spawn (${stats.recoveries()}/${stats.max})`);
+        Object.assign(run, RECOVER.claim.reset(), RECOVER.fight.reset());
+        return enter("fightLoadout");
+      }
       if (run.claimClicks >= CLAIM_CLICKS) {
         if (Date.now() - run.clickedAt <= CLAIM_WAIT_MS) return;
         // the tab list settles it: clicks with no reply aren't a claim (19:51, three clicks that missed, marked done)

@@ -11,7 +11,8 @@
 // HUNT=walled (divan): the chest sits on the floor behind a gold block at feet height, the run pressed against the
 // block (10-21 19:21); the line to the chest's middle hits the gold, only its top shows over it
 // NATIVE=1|stopped|none (divan): Polinex Detector on with a fake "Metal Detector Macro" takeover that adds one
-// Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none)
+// Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none); lag = as 1, but
+// the sidebar says Divan's Gateway until 2s into the detector step; startfail = the takeover ends at once, "start failed"
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fs = require("fs");
@@ -76,6 +77,12 @@ const blockAt = (x, y, z) => {
   }
   if (process.env.HUNT && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 60) return y < lobby.center.y - 21 ? "minecraft:stone" : "minecraft:air";
   if (pit && x === pit.x && z === pit.z && y >= pit.y && y < lobby.center.y) return "minecraft:air";
+  // KEEPLEG=walled: every keeper stands in a 1x1 pit, the floor 2 out round him built up 2 high (11-04 emerald, a player's build)
+  if (process.env.KEEPLEG === "walled" && lobby && lobby.ents && (y === lobby.center.y || y === lobby.center.y + 1)
+    && lobby.ents.some((e) => /keeper/i.test(e.name || "") && (d => d >= 1 && d <= 2)(Math.max(Math.abs(x - Math.floor(e.x)), Math.abs(z - Math.floor(e.z)))))) return "minecraft:cobblestone";
+  // KEEPLEG=boxed: the leg's start spot is a pit walled in 2 high on every side (11-04 emerald keeper)
+  if (process.env.KEEPLEG === "boxed" && legStart && lobby && lobby.center && (y === lobby.center.y || y === lobby.center.y + 1)
+    && Math.abs(x - lobby.center.x) + Math.abs(z - lobby.center.z) === 1) return "minecraft:cobblestone";
   // the keepers' floor, so their legs can be warped
   if (process.env.KEEPLEG && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 40) return y < lobby.center.y ? "minecraft:smooth_stone" : "minecraft:air";
   // only chunks within 96 blocks are loaded
@@ -107,7 +114,7 @@ global.script = {
 let macroStartedAt = 1;
 if (process.env.BUNDLE) global.script.macroStartedAt = () => macroStartedAt;
 global.util = { stripColor: (s) => String(s).replace(/§./g, ""), setClipboard() {} };
-global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => ["Mines of Divan"], scoreboardContains: () => true, pet: () => null };
+global.skyblock = { location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [{ ...lobby.s, pos: { ...lobby.s }, bounds: null }], tablist: () => [], tablistFooter: () => "", scoreboard: () => (process.env.NATIVE === "lag" && !(detectorAt && now - detectorAt >= 2000) ? ["⏣ Divan's Gateway"] : ["Mines of Divan"]), scoreboardContains: () => true, pet: () => null };
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
 const fetchOn = !!process.env.DIVAN_STORAGE;
 const loadoutOn = !!process.env.DIVAN_LOADOUT;
@@ -126,7 +133,7 @@ global.helper = { loadout(n) {
     error: () => stopped ? "Loadout stopped" : null, stop() { stopped = true; } };
 } };
 global.math = { randomInt: (a) => a };
-let native = null;
+let native = null, detectorAt = 0;
 if (process.env.NATIVE) {
   const names = process.env.NATIVE === "none" ? ["Gemstone Macro", "Commission Macro"] : ["Gemstone Macro", "Metal Detector Macro"];
   global.macro = {
@@ -134,13 +141,15 @@ if (process.env.NATIVE) {
     get: (n) => (names.find((x) => x.toLowerCase() === n.toLowerCase()) ? { name: () => n } : null),
     takeover(name, cfg) {
       logs.push(`FAKE takeover ${name}`);
-      native = { name, cfg, at: now, added: 0, result: "", running: true };
+      native = { name, cfg, at: now, added: 0, result: "", running: process.env.NATIVE !== "startfail" };
+      if (!native.running) { native.result = "start failed"; logs.push("FAKE takeover start failed"); }
       return { running: () => native.running, result: () => native.result, previous: () => "", stop() { native.running = false; native.result = "done"; } };
     },
   };
 }
 // the fake detector macro: one Scavenged item every 2s into the inventory until handed back
 function nativeTick() {
+  if (!detectorAt && logs.some((l) => /RUN step detector/.test(l))) detectorAt = now;
   if (!native || !native.running) return;
   if (native.cfg.until && native.cfg.until()) { native.running = false; native.result = "done"; logs.push("FAKE takeover handed back"); return; }
   const tools = ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"];
@@ -178,7 +187,7 @@ global.player = {
   pos: () => ({ x: P.x, y: P.y, z: P.z }), blockPos: () => ({ x: Math.floor(P.x), y: Math.floor(P.y), z: Math.floor(P.z) }),
   x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
   yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, vehicle: () => null, fishingHook: () => null, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
-  heldItemName: () => "", itemInfo: (s) => inv[s], isGuiOpen: () => ecOpen || guiOpen, etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); }, isKeyDown: () => false,
+  heldItemName: () => "", itemInfo: (s) => inv[s], isGuiOpen: () => ecOpen || guiOpen, etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); if (k === "forward" && on && /^(stuck|enclosed)$/.test(process.env.KEEPLEG || "")) P.z += 0.1; }, isKeyDown: () => false,
   rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => { const c = overChest(); if (c && walled() && (!aimedAt || aimedAt.y < c.y + 0.6)) return { x: c.x, y: c.y, z: c.z + 1 }; return c; },
   sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; },
 };
@@ -186,7 +195,7 @@ const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, 
 global.entity = {
   near: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
   byId: (id) => loadedEnts().find((e) => e.id === id) || null,
-  mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: () => true,
+  mouseOver: () => null, visiblePointOn: (id) => { const k = /^(rim|walled)$/.test(process.env.KEEPLEG || "") && (lobby.ents || []).find((e) => e.id === id); return k ? { x: k.x, y: k.y + 1.7, z: k.z } : null; }, standingPosOf: () => null, interact: () => true,
 };
 global.world = {
   blockAt, blockState: (p) => (/void_air/.test(blockAt(p.x, p.y, p.z)) ? null : { id: blockAt(p.x, p.y, p.z), properties: {} }),
@@ -200,7 +209,7 @@ global.nav = {
     if (hunt && process.env.HUNT === "idle" && !hunt.idled && Math.hypot(t.x - hunt.b.x - 0.5, t.z - hunt.b.z - 0.5) < 4) { hunt.idled = true; hunt.stuck = true; navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; return true; }
     navT = { x: t.x, y: t.y, z: t.z }; navRange = (o && o.arrivalRange) || 1; return true; },
   retarget(t) { navT = { x: t.x, y: t.y, z: t.z }; return true; },
-  finished: () => !navT, failed: () => false, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
+  finished: () => !navT, failed: () => stuckHere() && !!navT, awaitingPath: () => false, remainingNodes: () => (navT ? 5 : 0), stop() { navT = null; },
   distances: (from, ts) => ts.map((t) => Math.hypot(t.x - from.x, t.z - from.z) * 1.3),
   findPathAsync: (from, to) => ({ status: () => "found", result: () => [{ x: to.x, y: to.y, z: to.z, type: "WALK" }], error: () => null, cancel() {} }),
   followPath(nodes) { const n = nodes[nodes.length - 1]; navT = { x: n.x, y: n.y, z: n.z }; navRange = 1; return true; },
@@ -208,12 +217,24 @@ global.nav = {
 let warp = null;
 // KEEPLEG: the first keeper leg (started from the mines centre) has a planner that gives up on its first tick: retry = once, via = twice, walk = always
 let legTarget = null, legFails = 0, warpFail = false, legStart = false;
-const LEG_FAILS = { retry: 1, via: 2, walk: Infinity }[process.env.KEEPLEG] || 0;
+const LEG_FAILS = { retry: 1, via: 2, walk: Infinity, stuck: Infinity, boxed: Infinity, enclosed: Infinity }[process.env.KEEPLEG] || 0;
+// KEEPLEG=stuck (11-04 emerald keeper): warp planner and walk both fail while we're on the leg's start spot; a step
+// forward off it and both work
+// KEEPLEG=enclosed (11-04 lapis): the same, but anywhere within 3 of the start, so a step-off doesn't get out
+const stuckHere = () => /^(stuck|boxed|enclosed)$/.test(process.env.KEEPLEG || "") && legStart && lobby && Math.hypot(P.x - lobby.center.x - 0.5, P.z - lobby.center.z - 0.5) < (process.env.KEEPLEG === "enclosed" ? 3 : 1);
 global.etherwarp = {
   pathfindTo(x, y, z) {
     if (LEG_FAILS && !legTarget && logs.some((l) => /step toKeeper/.test(l))) legTarget = `${x},${y},${z}`;
-    if (legTarget === `${x},${y},${z}` && legFails < LEG_FAILS) { if (!warpFail) legFails++; warpFail = true; return false; }
+    if (stuckHere()) { warpFail = true; return false; }
+    if (legTarget === `${x},${y},${z}` && legFails < LEG_FAILS && (process.env.KEEPLEG !== "stuck" || stuckHere())) { if (!warpFail) legFails++; warpFail = true; return false; }
     if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 10) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5;
+    // KEEPLEG=rim: the first keeper leg lands on a player-built rim 2 above his floor, 1 flat from him (11-04 emerald)
+    if (process.env.KEEPLEG === "rim" && !pit && logs.some((l) => /step toKeeper/.test(l))) {
+      const k = lobby.ents.reduce((a, e) => (Math.hypot(e.x - P.x, e.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? e : a));
+      pit = { rim: true };
+      P.x = k.x; P.y = k.y + 2; P.z = k.z + 1;
+      logs.push(`FAKE warp landed on the rim at ${P.x} ${P.y} ${P.z}, ${k.name} at ${k.x} ${k.y} ${k.z}`);
+    }
     if (/^pit/.test(process.env.KEEPLEG || "") && !pit && logs.some((l) => /step toKeeper/.test(l))) {
       const k = lobby.ents.reduce((a, e) => (Math.hypot(e.x - P.x, e.z - P.z) < Math.hypot(a.x - P.x, a.z - P.z) ? e : a));
       pit = { x: Math.floor(k.x) + 2, y: k.y - 2, z: Math.floor(k.z) + 1 };
@@ -226,6 +247,7 @@ global.etherwarp = {
   stop() { warp = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
+require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; }, now: () => now });
 let aimedAt = null;
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x, y, z }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };
 
@@ -245,7 +267,7 @@ function tick(n) {
     now += 50;
     nativeTick();
     P.px = P.x; P.pz = P.z;
-    if (navT && !(hunt && hunt.stuck)) {
+    if (navT && !(hunt && hunt.stuck) && !stuckHere()) {
       const d = Math.hypot(navT.x - P.x, navT.z - P.z);
       if (d <= navRange) { if (pitClimb()) P.y = navT.y; navT = null; }
       else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; }
@@ -294,16 +316,16 @@ function runLobby(label, sx, sz) {
     tick(1);
     if (process.env.KEEPLEG && !legStart && logs.some((l) => /step toKeeper/.test(l))) { legStart = true; navT = null; P.x = lobby.center.x + 0.5; P.y = lobby.center.y; P.z = lobby.center.z + 0.5; }
     const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
-    if (st && (process.env.KEEPLEG ? /step give/ : /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)/).test(st)) { lastStep = st; break; }
+    if (st && (process.env.KEEPLEG ? /step give/ : /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)\b/).test(st)) { lastStep = st; break; }
   }
   if (process.env.KEEPLEG) {
     console.log(logs.filter((l) => /WARP|WARN|KEEPER|FAKE|step |stopped/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
     console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "did NOT reach a give"}, leg planner fails ${legFails}, feet y ${P.y} (keeper floor ${lobby.center.y})`);
     process.exit(0);
   }
-  if (process.env.HUNT && /step hunt/.test(lastStep)) { huntReplay(runMod); process.exit(0); }
+  if (process.env.HUNT && /step hunt/.test(lastStep)) { if (process.env.SHOWSTEPS) console.log(logs.filter((l) => /step |TRAVEL|ROUTE|LOCATE/.test(l)).slice(0, 60).join("\n")); huntReplay(runMod); process.exit(0); }
   console.log(`===== ${which} ${label}: structure at (${sx}, ${FLOOR + 10}, ${sz}), player at ${P.x.toFixed(1)},${P.z.toFixed(1)}`);
-  console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped|STORAGE|FAKE/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
+  console.log(logs.filter((l) => /CHAT>|LOCATE|ANCHOR|step |SETUP|stopped|STORAGE|FAKE|NATIVE (waiting|sidebar)|wouldn't start/.test(l)).slice(0, 30).map((l) => l.slice(0, 220)).join("\n"));
   console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "DID NOT reach the run's next step"}; saved store keys: ${Object.keys(store).filter((k) => /ffset/.test(k)).map((k) => `${k}=${store[k]}`).join(" ")}`);
   if (process.env.DETECTOR_MOVE && which === "divan") console.log(`-> detector hotbar=${inv.findIndex((it, i) => i < 9 && it && it.id === "DWARVEN_METAL_DETECTOR")}, source=${inv[12]?.id || "empty"}, etherwarp=${inv[0]?.id || "empty"}, rod=${inv[2]?.id || "empty"}`);
   runMod.toggle(false);

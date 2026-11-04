@@ -91,7 +91,7 @@ function storeFor(ns) {
   };
 }
 
-const SHARED = ["travel", "locate", "runstat", "storage", "loadout", "crystal"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
 const handles = {};
 // every module's settings go on the macro's page instead of their own cards, one section shown at a time
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };

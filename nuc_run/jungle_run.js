@@ -3,6 +3,8 @@ module.exports = function (script, require, module, exports) {
 // full jungle phase: from anywhere in the temple, hand the Jungle Key to the door guardian the waypoints were
 // placed from, etherwarp to green then orange, then hand over to the skip (which ends with the crystal)
 const createTravel = require("./travel");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
@@ -35,11 +37,22 @@ const WARP_STEPS = 2;
 const WARP_STEP_MS = 3000;
 const WARP_BUDGET_MS = 400;
 const WALK_TIMEOUT_MS = 30000;
+// a waypoint every warp missed and the walk reached is walked to at once for the rest of the lobby (11-04: orange
+// built over, 3 failed warps ~4s each run before the same 27 block walk down)
+const WALKED_KEEP_MS = 60 * 60 * 1000;
+// green/orange not landable (not open, or the planner can't get onto it): a block nearby instead. z is never nearer
+// the keeper than green (orange may be 1 nearer, user); x and y are free within the spread
+const LANDING_SPREAD = 3;
+const LANDING_Z_SLACK = { green: 0, orange: 1 };
+// the skip refuses a start more than 5 from orange
+const LANDING_MAX_DIST = 4.5;
+const LANDING_TRIES = 3;
 // the server won't teleport anyone into the temple. its flat box from the guardian origin, fitted to every entry line
 // and refused warp logged over 10 lobbies (temples all face the same way); the trip there walks the last NO_WARP_RANGE
 // blocks outside it too, plain walk only, and warps no further than that
 const TEMPLE_BOX = { x0: -8, x1: 74, z0: -48, z1: 62 };
 const NO_WARP_RANGE = 6;
+const REFUSED_HOP_RADIUS = 2;
 const WARP_GAP_MS = [150, 300];
 
 const templeRange = (o) => ({
@@ -59,6 +72,9 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
   temple.attach(tracer.log);
   let run = null;
+  const walkedTo = new Map();
+  // flat only: a retry after a failed skip read orange a block higher (575, 82, 440 for 81) and warped 3 times again
+  const walkKey = (name, b) => `${name}@${b.x},${b.z}`;
   // started before the guardians were logged: travelling to the structure scanner's temple until they are
   let locating = null;
   // the item grabber at the nucleus, before the run (or its locating trip) starts
@@ -70,26 +86,26 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     tracer.log("RUN", msg);
   }
 
-  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
   // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
   // counts once the walk has settled, and the same walk is asked for again once before the run gives up
   function walk(target, options) {
     run.walk = { target, options, at: Date.now(), retries: 0 };
-    return nav.walkTo(target, options);
+    return walker.walkTo(target, options);
   }
 
   const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // nav.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+  // walker.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
 
   function walkFailed() {
     const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
     if (w.retries >= WALK_RETRIES) return true;
     w.retries++;
     w.at = Date.now();
-    nav.stop();
-    const ok = nav.walkTo(w.target, w.options);
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
     tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
     return !ok;
   }
@@ -112,8 +128,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
     if (run.trip) run.trip.stop();
     run.trip = null;
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -126,8 +142,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     if (!run) return;
     if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     player.resetWASD();
     say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
@@ -151,6 +167,27 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   // the waypoint may be the block to land on or the air above it, same as the skip's red check
   function landingBlock(wp) {
     return world.isSolid(wp) ? wp : { x: wp.x, y: wp.y - 1, z: wp.z };
+  }
+
+  const landable = (b) => world.isSolid(b) && !world.isSolid({ x: b.x, y: b.y + 1, z: b.z }) && !world.isSolid({ x: b.x, y: b.y + 2, z: b.z });
+
+  // open blocks around a waypoint's landing, closest first, none nearer the keeper in z than the slack allows
+  function landingSpots(block, name, tried) {
+    const away = Math.sign(block.z - run.origin.z) || 1;
+    const slack = LANDING_Z_SLACK[name] || 0;
+    const spots = [];
+    for (let dx = -LANDING_SPREAD; dx <= LANDING_SPREAD; dx++) {
+      for (let dy = -LANDING_SPREAD; dy <= LANDING_SPREAD; dy++) {
+        for (let dz = -slack; dz <= LANDING_SPREAD; dz++) {
+          const d = Math.hypot(dx, dy, dz);
+          if (!d || d > LANDING_MAX_DIST) continue;
+          const b = { x: block.x + dx, y: block.y + dy, z: block.z + dz * away };
+          if (tried.some((t) => t.x === b.x && t.y === b.y && t.z === b.z) || !landable(b)) continue;
+          spots.push({ b, d });
+        }
+      }
+    }
+    return spots.sort((a, c) => a.d - c.d).map((s) => s.b);
   }
 
   // the mob itself, not its nametag stand: lowest match near the guardian the waypoints were measured from
@@ -198,7 +235,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         if (g) {
           if (run.trip) run.trip.stop();
           run.trip = null;
-          nav.stop();
+          walker.stop();
           run.guardian = g;
           tracer.log("GUARDIAN", `spotted ${g.id} at ${fmt(g)} from ${fmt(player.pos())}`);
           return enter("toGuardian");
@@ -239,7 +276,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         return;
       }
       if (d <= GUARDIAN_REACH && (walkDone() || run.stepTicks > 2)) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         return enter("giveKey");
       }
@@ -317,9 +354,50 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     // aimed a little past the step so nav's arrival range doesn't stop it short
     const k = Math.min(WARP_STEP + 0.5, d) / d;
     const target = { x: p.x + (block.x + 0.5 - p.x) * k, y: p.y, z: p.z + (block.z + 0.5 - p.z) * k };
-    const started = nav.walkTo(target, { arrivalRange: 0.5 });
+    const started = walker.walkTo(target, { arrivalRange: 0.5 });
     tracer.log("WARP", `${w.name}: ${why}, walking ${WARP_STEP} blocks toward it to ${fmt(target)} started=${started}`);
-    Object.assign(w, { phase: "step", at: Date.now(), ticks: 0, from: { x: p.x, z: p.z } });
+    Object.assign(w, { phase: "step", at: Date.now(), ticks: 0, from: { x: p.x, z: p.z }, switchesHere: 0 });
+  }
+
+  // false when nothing nearby is left; the current landing stays then
+  function nextLanding(w, block, name, why) {
+    w.tried.push(w.landing);
+    const spot = landingSpots(block, name, w.tried)[0];
+    if (!spot) {
+      tracer.log("WARP", `${name}: ${why}, no other open block within ${LANDING_MAX_DIST} of it`);
+      return false;
+    }
+    w.landing = spot;
+    tracer.log("WARP", `${name}: ${why}, landing on ${fmt(spot)} ${world.blockAt(spot.x, spot.y, spot.z)} instead (offset ${spot.x - block.x}, ${spot.y - block.y}, ${spot.z - block.z})`);
+    return true;
+  }
+
+  // a hop into the temple box is refused ("You cannot use this item here!"); 11-03 friend's lobby: orange sat out of
+  // green's sight and 3 of 13 planned chains from green hopped into the box first
+  function noLand(w, b) {
+    const o = run.origin;
+    if (o && b.x >= o.x + TEMPLE_BOX.x0 && b.x <= o.x + TEMPLE_BOX.x1 && b.z >= o.z + TEMPLE_BOX.z0 && b.z <= o.z + TEMPLE_BOX.z1) return "inside the temple";
+    if ((w.refused || []).some((r) => Math.hypot(r.x - b.x, r.y - b.y, r.z - b.z) <= REFUSED_HOP_RADIUS)) return "refused before";
+    return null;
+  }
+
+  // the whole way on foot (every warp failed, or none landed there earlier this lobby)
+  function startWalk(w, block, name) {
+    const goal = landable(block) ? block : w.landing;
+    const stand = { x: goal.x + 0.5, y: goal.y + 1, z: goal.z + 0.5 };
+    walker.ether.stop();
+    walker.stop();
+    run.trip = createTravel({
+      log: tracer.log,
+      walk: stand,
+      walkRange: 1,
+      landing: () => goal,
+      distance: () => flatDist(player.pos(), stand),
+      arrived: () => player.onGround() && flatDist(player.pos(), stand) < WARP_ARRIVAL && Math.abs(player.y() - stand.y) < 1.2,
+      noEtherwarp: true,
+    });
+    run.trip.begin();
+    Object.assign(w, { phase: "walk", at: Date.now(), ticks: 0 });
   }
 
   // stepFirst: walk WARP_STEP blocks toward the waypoint before the first warp, not only after a failed one (user)
@@ -327,14 +405,30 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     const w = run.warp && run.warp.name === name ? run.warp : (run.warp = { name, tries: 0, phase: stepFirst ? "first" : "warp", at: Date.now(), ticks: 0 });
     w.ticks++;
     const p = player.pos();
+    if (!w.landing) {
+      w.tried = [];
+      w.landing = block;
+      if (!landable(block)) nextLanding(w, block, name, `${fmt(block)} ${world.blockAt(block.x, block.y, block.z)} isn't open to land on`);
+    }
+    if (w.phase !== "walk" && !w.walkFirstChecked) {
+      w.walkFirstChecked = true;
+      const at = walkedTo.get(walkKey(name, block));
+      if (at && Date.now() - at < WALKED_KEEP_MS) {
+        tracer.log("WARP", `${name}: no warp landed on it earlier this lobby and the walk did, walking straight there`);
+        return startWalk(w, block, name);
+      }
+    }
     if (w.phase === "first") return stepToward(w, p, block, `stepping out first (from ${fmt(p)}, ${flatDist(p, block).toFixed(1)} out)`);
-    const onTarget = flatDist(p, { x: block.x + 0.5, z: block.z + 0.5 }) < WARP_ARRIVAL && Math.abs(p.y - (block.y + 1)) < 1.2;
+    const on = (b) => flatDist(p, { x: b.x + 0.5, z: b.z + 0.5 }) < WARP_ARRIVAL && Math.abs(p.y - (b.y + 1)) < 1.2;
+    const onTarget = on(block) || on(w.landing);
     const arrive = (how) => {
-      etherwarp.stop();
-      nav.stop();
+      walker.ether.stop();
+      walker.stop();
       if (run.trip) run.trip.stop();
       run.trip = null;
-      tracer.log("WARP", `${name}: arrived at ${fmt(player.pos())} (${how}) after ${(elapsed() / 1000).toFixed(2)}s`);
+      if (w.phase === "walk" && w.allMissed && !w.refusedAny) walkedTo.set(walkKey(name, block), Date.now());
+      const alt = w.landing !== block ? `, on ${fmt(w.landing)} instead of ${fmt(block)}` : "";
+      tracer.log("WARP", `${name}: arrived at ${fmt(player.pos())} (${how}${alt}) after ${(elapsed() / 1000).toFixed(2)}s`);
       run.skipAt = Date.now() + rand(WARP_GAP_MS[0], WARP_GAP_MS[1]);
       run.warp = null;
       return enter(next);
@@ -342,44 +436,53 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     if (onTarget && player.onGround()) return arrive(w.phase);
 
     if (w.phase === "warp") {
+      const l = w.landing;
       if (w.ticks === 1) {
-        tracer.log("WARP", `${name}: try ${w.tries + 1}, etherwarp.pathfindTo landing block ${fmt(block)} from ${fmt(p)}, ${flatDist(p, block).toFixed(1)} out, reach ${etherwarp.range()}`);
+        w.tryFrom = { x: p.x, z: p.z };
+        tracer.log("WARP", `${name}: try ${w.tries + 1}, etherwarp.pathfindTo landing block ${fmt(l)}${l === block ? "" : ` (${name} is ${fmt(block)})`} from ${fmt(p)}, ${flatDist(p, l).toFixed(1)} out, reach ${etherwarp.range()}`);
       }
-      if (etherwarp.pathfindTo(block.x, block.y, block.z, { budgetMs: WARP_BUDGET_MS })) return arrive("pathfindTo");
+      if (walker.ether.pathfindTo(l.x, l.y, l.z, { budgetMs: WARP_BUDGET_MS, noLand: (b) => noLand(w, b) })) return arrive("pathfindTo");
       // read before stop(), which clears both flags
-      const failed = etherwarp.failed(), pathfindFailed = etherwarp.pathfindFailed();
+      const failed = walker.ether.failed(), pathfindFailed = walker.ether.pathfindFailed();
       const blocked = tracer.chatSince(w.at, NO_WARP);
+      const hop = blocked && walker.ether.lastHop();
+      if (hop) {
+        (w.refused = w.refused || []).push(hop);
+        tracer.log("WARP", `${name}: the server refused the hop onto ${fmt(hop)}, no hop lands within ${REFUSED_HOP_RADIUS} of it again`);
+      }
+      // a refusal is the temple's zone, not the waypoint: those don't make it a walk-only waypoint for the lobby
+      if (blocked) w.refusedAny = true;
       const why = blocked ? "server: You cannot use this item here!" : failed || pathfindFailed ? `failed=${failed}, pathfindFailed=${pathfindFailed}` : Date.now() - w.at > WARP_TRY_MS ? `no arrival in ${WARP_TRY_MS / 1000}s` : null;
       if (!why) return;
-      etherwarp.stop();
+      walker.ether.stop();
       rotation.pathFindStopRotation();
       player.resetWASD();
+      // a refusal is about where we stand, so only a planner miss or a stall moves the landing, and only once per spot:
+      // a try that warped us part way and then missed is about where we cast from too (11-03 15:21: orange, three
+      // landings tried ~4s each from a mid-route landing beside two players, the step 4 closer landed first time)
+      const movedOff = w.tryFrom && flatDist(player.pos(), w.tryFrom) > 2;
+      if (!blocked && !movedOff && !(w.switchesHere >= 1) && w.tried.length < LANDING_TRIES && nextLanding(w, block, name, `planner couldn't land on ${fmt(l)} (${why})`)) {
+        w.switchesHere = (w.switchesHere || 0) + 1;
+        Object.assign(w, { at: Date.now(), ticks: 0 });
+        return;
+      }
       w.tries++;
-      if (w.tries <= WARP_STEPS) return stepToward(w, p, block, `warp ${w.tries} failed at ${fmt(p)} (${why})`);
+      // where the try left us (it may have warped us part way), not where this tick started
+      const here = player.pos();
+      if (w.tries <= WARP_STEPS) return stepToward(w, here, block, `warp ${w.tries} failed at ${fmt(here)} (${why})`);
       tracer.log("WARP", `${name}: warp ${w.tries} failed at ${fmt(p)} (${why}), walking the rest of the way`);
-      const stand = { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5 };
-      run.trip = createTravel({
-        log: tracer.log,
-        walk: stand,
-        walkRange: 1,
-        landing: () => block,
-        distance: () => flatDist(player.pos(), stand),
-        arrived: () => player.onGround() && flatDist(player.pos(), stand) < WARP_ARRIVAL && Math.abs(player.y() - stand.y) < 1.2,
-        noEtherwarp: true,
-      });
-      run.trip.begin();
-      Object.assign(w, { phase: "walk", at: Date.now(), ticks: 0 });
-      return;
+      w.allMissed = true;
+      return startWalk(w, block, name);
     }
 
     if (w.phase === "step") {
       const moved = flatDist(p, w.from);
       // failed() can still hold the previous walk's result for a tick or two after a new walkTo
       const settled = w.ticks > 3;
-      const done = moved >= WARP_STEP - 0.2 || (settled && (nav.finished() || nav.failed())) || Date.now() - w.at > WARP_STEP_MS;
+      const done = moved >= WARP_STEP - 0.2 || (settled && (walker.finished() || walker.failed())) || Date.now() - w.at > WARP_STEP_MS;
       if (!done) return;
-      tracer.log("WARP", `${name}: walked ${moved.toFixed(1)} blocks to ${fmt(p)}${settled && nav.failed() ? " (nav failed, warping from here anyway)" : ""}`);
-      nav.stop();
+      tracer.log("WARP", `${name}: walked ${moved.toFixed(1)} blocks to ${fmt(p)}${settled && walker.failed() ? " (nav failed, warping from here anyway)" : ""}`);
+      walker.stop();
       player.resetWASD();
       Object.assign(w, { phase: "warp", at: Date.now(), ticks: 0 });
       return;

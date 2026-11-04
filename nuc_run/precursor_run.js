@@ -2,6 +2,8 @@
 module.exports = function (script, require, module, exports) {
 // robot -> hand in the Precursor Apparatus -> walk into reach of the crystal's barrier box -> aim at a barrier -> claim
 const createTravel = require("./travel");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
 const crystal = require("./crystal");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
@@ -101,26 +103,26 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     tracer.log("RUN", msg);
   }
 
-  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
   // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
   // counts once the walk has settled, and the same walk is asked for again once before the run gives up
   function walk(target, options) {
     run.walk = { target, options, at: Date.now(), retries: 0 };
-    return nav.walkTo(target, options);
+    return walker.walkTo(target, options);
   }
 
   const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // nav.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+  // walker.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
 
   function walkFailed() {
     const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
     if (w.retries >= WALK_RETRIES) return true;
     w.retries++;
     w.at = Date.now();
-    nav.stop();
-    const ok = nav.walkTo(w.target, w.options);
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
     tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
     return !ok;
   }
@@ -144,8 +146,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
     if (run.trip) run.trip.stop();
     run.trip = null;
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -158,8 +160,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     if (!run) return;
     if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     player.resetWASD();
     player.setKey("sprint", false);
@@ -192,7 +194,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
 
   // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
   function releaseControls() {
-    nav.stop();
+    walker.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -263,7 +265,11 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   function planClaim() {
     const res = getCrystal();
     if (!res.box || res.box.from !== "barriers") return { why: res.why };
-    const plan = crystal.planSpots(res.box, { from: player.pos() });
+    // walk prices off the game thread (sync ones waited behind background searches, 11-02)
+    if (!run.claimPlan) run.claimPlan = crystal.planSpotsLater(res.box, { from: player.pos() }, { owner: run, log: tracer.log });
+    if (!run.claimPlan.done) return { why: "pricing the claim spots", pricing: true };
+    const plan = run.claimPlan.plan;
+    run.claimPlan = null;
     const best = plan.spots[0];
     if (!best) return { why: `no floor in reach of the ${crystal.describeBox(res.box)}` };
     tracer.log("CRYSTAL", `${crystal.describeBox(res.box)} (${res.why}), crystal ${crystal.shown(res.box) ? "showing" : "hidden"}, ${plan.spots.length} spots in ${plan.ms}ms, best ${crystal.describeSpot(best)}`);
@@ -310,7 +316,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
     if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
     tracer.log("WALK", `releasing early at ${fmt(p)} speed=${speed.toFixed(3)}, coasting to (${stop.x.toFixed(3)}, ${stop.z.toFixed(3)})`);
-    nav.stop();
+    walker.stop();
     player.resetWASD();
     player.setKey("sprint", false);
     return true;
@@ -363,7 +369,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       if (run.stepTicks % 5 === 1) spotRobot();
       const d = distToRobot();
       if (d <= ROBOT_REACH && run.robot) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         return enter("give");
       }
@@ -450,7 +456,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       const target = run.stand;
       const d = flatDist(player.pos(), target);
       if (run.crystalMode !== "settle" && inReachHere()) {
-        nav.stop();
+        walker.stop();
         tracer.log("CRYSTAL", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
         run.crystalMode = "settle";
         startClaimLook("in reach");
@@ -493,14 +499,14 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         const close = d <= CRYSTAL_NAV_PARKED && player.onGround();
         const stood = trackStall() >= CRYSTAL_STALL_TICKS;
         // nav can sit "awaiting a path" beside the slab until its own ~15s timeout (4 of 136 runs by 2026-10-22)
-        if (nav.awaitingPath() && !(close && stood)) return;
+        if (walker.awaitingPath() && !(close && stood)) return;
         const released = coastRelease(target);
         const parked = close && (stood || Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED);
-        if (!released && !nav.finished() && !parked && d > CRYSTAL_ARRIVAL) return;
-        if (parked && !released && !nav.finished()) {
-          tracer.log("CRYSTAL", `nav parked ${d.toFixed(2)} out without finishing after ${Date.now() - run.crystalNavAt}ms (awaitingPath=${nav.awaitingPath()} nodes=${nav.remainingNodes()} stillTicks=${run.stall}), taking it`);
+        if (!released && !walker.finished() && !parked && d > CRYSTAL_ARRIVAL) return;
+        if (parked && !released && !walker.finished()) {
+          tracer.log("CRYSTAL", `nav parked ${d.toFixed(2)} out without finishing after ${Date.now() - run.crystalNavAt}ms (awaitingPath=${walker.awaitingPath()} nodes=${walker.remainingNodes()} stillTicks=${run.stall}), taking it`);
         }
-        if (!released) nav.stop();
+        if (!released) walker.stop();
         run.crystalMode = "settle";
         startClaimLook(released ? "coasting" : "arrived");
       }

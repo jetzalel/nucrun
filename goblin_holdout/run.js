@@ -1,7 +1,10 @@
 // king yolkar -> goblin egg until he covers you in his foul stench -> planner to a spot in reach of the crystal's
 // barrier box (its roof when you can etherwarp) -> aim at a barrier -> claim
 const createTravel = require("./travel");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
 const crystal = require("./crystal");
+const pathq = require("./pathq");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
@@ -51,6 +54,8 @@ const CLAIM_CLICKS = 5;
 const ROOF_PREFERENCE = 20;
 // a spot planned on an unloaded box is an estimate, planned again once it loads
 const REPLAN_MS = 1000;
+// the den route from the king took up to 9s to say no_path (11-01)
+const DEN_QUERY_MS = 10000;
 // a claim with nothing in reach plans a new spot and goes again this many times
 const CLAIM_RETARGETS = 2;
 const CLAIM_PATIENCE_MS = 4000;
@@ -105,6 +110,10 @@ const PLAN_WAIT_MS = 1500;
 // the planned den route is walked only this far in; from here the shared travel takes over and etherwarps onto the
 // claim spot, like the other scripts' endings (user)
 const DEN_ETHER_RANGE = 60;
+// shared travel's pace king -> den with the mana waits (11-03 logs: 140 blocks in 13.5-19.3s); the planned walk winds
+// (~630 blocks, 14-35s to get within DEN_ETHER_RANGE), so it's only followed when that still comes out ahead
+const DEN_TRAVEL_BPS = 8;
+const TRAVEL_MARGIN_S = 2;
 const FOLLOW_SETTLE_MS = 400;
 // a claim spot planned again mid-route this close to the old one keeps the route
 const FOLLOW_KEEP = 12;
@@ -143,26 +152,26 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     tracer.log("RUN", msg);
   }
 
-  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
   // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
   // counts once the walk has settled, and the same walk is asked for again once before the run gives up
   function walk(target, options) {
     run.walk = { target, options, at: Date.now(), retries: 0 };
-    return nav.walkTo(target, options);
+    return walker.walkTo(target, options);
   }
 
   const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // nav.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+  // walker.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
 
   function walkFailed() {
     const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
     if (w.retries >= WALK_RETRIES) return true;
     w.retries++;
     w.at = Date.now();
-    nav.stop();
-    const ok = nav.walkTo(w.target, w.options);
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
     tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
     return !ok;
   }
@@ -191,8 +200,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
     if (run.trip) run.trip.stop();
     run.trip = null;
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -206,8 +215,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     if (!ok && recover(reason)) return;
     cancelPlans();
     if (run.trip) run.trip.stop();
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     player.resetWASD();
     player.setKey("sprint", false);
@@ -241,7 +250,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
   function releaseControls() {
-    nav.stop();
+    walker.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -267,12 +276,43 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   }
 
   // the crystal's box and the cheapest spot in reach of it from here; the roof when you can etherwarp onto it
+  // the walk prices come later off the game thread (the sync ones froze it up to 1.2s as the den loaded, 11-02): the
+  // straight line's best spot until then, swapped for the priced one through denMoved if it differs
   function boxSpot() {
     const res = opts.box ? opts.box() : { box: null, why: "no crystal box finder" };
     if (!res.box) return { why: res.why };
-    const plan = crystal.planSpots(res.box, { from: player.pos(), roof: player.etherwarpSlot() >= 0, preferRoof: ROOF_PREFERENCE });
+    const plan = crystal.planSpots(res.box, { from: player.pos(), roof: player.etherwarpSlot() >= 0, preferRoof: ROOF_PREFERENCE, walkPrice: "async" });
     if (!plan.spots.length) return { why: `nowhere to stand in reach of the ${crystal.describeBox(res.box)}` };
+    if (run && !plan.estimate && plan.ground && plan.ground.length) priceLater(plan, res.box);
     return { box: res.box, spot: plan.spots[0], why: res.why, count: plan.spots.length, ms: plan.ms };
+  }
+
+  function priceLater(plan, box) {
+    pathq.cancel(run, "spot-price");
+    const pr = { plan, box, done: false };
+    run.pricing = pr;
+    crystal.priceAsync(plan, { owner: run, log: tracer.log, onDone: (_, status) => Object.assign(pr, { done: true, status }) });
+  }
+
+  const sameSpot = (a, b) => a && b && a.support.x === b.support.x && a.support.y === b.support.y && a.support.z === b.support.z;
+
+  // a priced plan for the box we're still heading to: its best spot replaces the straight line's when they differ
+  function checkPricing() {
+    const pr = run.pricing;
+    if (!pr || !pr.done) return;
+    run.pricing = null;
+    const best = pr.plan.spots[0];
+    if (!best || !run.claimSpot || !sameBox(pr.box, run.box) || sameSpot(best, run.claimSpot)) return;
+    tracer.log("DEN", `claim spot priced by walking (${pr.plan.priced} priced, ${pr.status}): now ${crystal.describeSpot(best)}, was ${fmt(run.claim)}`);
+    takeSpot({ box: pr.box, spot: best });
+    run.repriced = true;
+  }
+
+  // a den route query through the shared queue, so polinex's planner only ever runs one search for the whole script
+  function queued(kind, start) {
+    const h = { status: "pending", nodes: null };
+    pathq.submit({ owner: run, kind, log: tracer.log, maxMs: DEN_QUERY_MS, priority: 1, start, onDone: (status, q) => Object.assign(h, { status, nodes: status === "found" && q ? Array.from(q.result() || []) : null }) });
+    return { status: () => h.status, result: () => h.nodes, cancel: () => pathq.cancel(run, kind) };
   }
 
   function takeSpot(t) {
@@ -286,6 +326,10 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   // a spot planned on an estimate (unloaded box) is planned again once the box loads, or when the box itself moved
   function denMoved() {
+    if (run.repriced) {
+      run.repriced = false;
+      return true;
+    }
     if (Date.now() < (run.denCheckAt || 0)) return false;
     run.denCheckAt = Date.now() + REPLAN_MS;
     if (run.claimSpot && !run.claimSpot.estimate && run.box.from === "barriers") {
@@ -409,7 +453,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
     if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
     tracer.log("WALK", `releasing early at ${fmt(p)} speed=${speed.toFixed(3)}, coasting to (${stop.x.toFixed(3)}, ${stop.z.toFixed(3)})`);
-    nav.stop();
+    walker.stop();
     player.resetWASD();
     player.setKey("sprint", false);
     return true;
@@ -438,6 +482,17 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return t;
   }
 
+  // walking the planned route until the warp hand-off, then travel the rest
+  function followSeconds(nodes) {
+    let t = 0;
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i];
+      if (flatDist(a, run.claim) <= DEN_ETHER_RANGE) return t + flatDist(a, run.claim) / DEN_TRAVEL_BPS;
+      t += b.type === "ETHERWARP" ? ETHER_S : Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z) / walkBps;
+    }
+    return t;
+  }
+
   function describe(nodes) {
     const warps = nodes.filter((n) => n.type === "ETHERWARP").length;
     return `${nodes.length} nodes, ${warps} warp${warps === 1 ? "" : "s"}, ~${routeSeconds(nodes).toFixed(1)}s`;
@@ -457,6 +512,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   // starts the plans once the den is known; polls them; logs each when it lands. runs every tick of the run
   function planTick() {
+    pathq.pump();
+    checkPricing();
     const p = run.plan;
     if (!p.started) {
       if (!run.claimSpot) {
@@ -466,10 +523,13 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         if (!t.spot) return;
         takeSpot(t);
       }
+      // the den route heads for the priced spot
+      if (run.pricing) return;
       p.target = { ...run.denTarget };
       const ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
-      p.king = nav.findPathAsync(supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), p.target, ether);
-      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = nav.findPathAsync(NUCLEUS_SUPPORT, p.target, ether);
+      const kingFrom = supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), target = p.target;
+      p.king = queued("den-king", () => nav.findPathAsync(kingFrom, target, ether));
+      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = queued("den-nuc", () => nav.findPathAsync(NUCLEUS_SUPPORT, target, ether));
       p.started = Date.now();
       tracer.log("ROUTE", `planning the den route (${p.target.x}, ${p.target.y}, ${p.target.z}) from the king${p.nuc ? " and from the nucleus" : ""} in the background`);
     }
@@ -488,13 +548,15 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function planFromHere() {
     const p = run.plan;
     if (!p.started || p.here) return;
-    p.here = nav.findPathAsync(null, p.target, { allowEtherwarp: player.etherwarpSlot() >= 0 });
+    const target = p.target, ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
+    p.here = queued("den-here", () => nav.findPathAsync(null, target, ether));
   }
 
   function cancelPlans() {
     const p = run && run.plan;
     if (!p) return;
     for (const k of ["king", "here", "nuc"]) if (p[k] && !p[k + "Done"]) p[k].cancel();
+    pathq.cancel(run, "spot-price");
   }
 
   // starts following `nodes` with polinex's executor; false if it wouldn't take them
@@ -502,6 +564,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     let ok = false;
     try {
       releaseControls();
+      walker.release();
       ok = nav.followPath(nodes);
     } catch (e) {
       tracer.log("WARN", `nav.followPath threw (${e}), using shared travel instead`);
@@ -557,7 +620,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (run.stepTicks % 5 === 1) spotKing();
       const d = distToKing();
       if (inReach() && run.king) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         return enter("give");
       }
@@ -671,7 +734,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         run.route = "nucleus";
         return enter("warpNucleus");
       }
-      if (directNodes && follow(directNodes, `the planned route from ${direct ? "here" : "the king"}`)) {
+      const travelS = player.etherwarpSlot() >= 0 ? flatDist(player.pos(), run.claim) / DEN_TRAVEL_BPS : Infinity;
+      const followS = directNodes ? followSeconds(directNodes) : Infinity;
+      if (directNodes && travelS + TRAVEL_MARGIN_S < followS) {
+        tracer.log("ROUTE", `warping there (~${travelS.toFixed(1)}s) beats walking the planned route to ${DEN_ETHER_RANGE} out first (~${followS.toFixed(1)}s)`);
+      } else if (directNodes && follow(directNodes, `the planned route from ${direct ? "here" : "the king"}`)) {
         run.route = "direct";
         return enter("followDen");
       }
@@ -707,12 +774,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const was = run.claim;
       // the route was planned to the estimate; a real spot near it is still on the way, the warp at the end gets there
       if (denMoved() && (!was || flatDist(was, run.claim) > FOLLOW_KEEP)) {
-        nav.stop();
+        walker.stop();
         return enter("toDen");
       }
       const near = (flatDist(player.pos(), run.claim) < DEN_ARRIVAL && Math.abs(player.y() - run.claim.y) < 1.2) || inReachHere();
       if (near && player.onGround()) {
-        nav.stop();
+        walker.stop();
         tracer.log("DEN", `arrived along the planned route at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
         run.spotMode = null;
         return enter("toSpot");
@@ -721,12 +788,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const left = flatDist(player.pos(), run.claim);
       if (player.etherwarpSlot() >= 0 && left <= DEN_ETHER_RANGE && left > DEN_ARRIVAL) {
         tracer.log("DEN", `${left.toFixed(1)} from the claim spot on the planned route, etherwarping the rest`);
-        nav.stop();
+        walker.stop();
         return enter("toDen");
       }
-      if (nav.failed() || nav.finished() || elapsed() > DEN_TRAVEL_TIMEOUT_MS) {
-        tracer.log("WARN", `planned route ${nav.failed() ? "failed" : nav.finished() ? "ended" : "timed out"} ${flatDist(player.pos(), run.claim).toFixed(1)} from the claim spot at ${fmt(player.pos())}, shared travel from here`);
-        nav.stop();
+      if (walker.failed() || walker.finished() || elapsed() > DEN_TRAVEL_TIMEOUT_MS) {
+        tracer.log("WARN", `planned route ${walker.failed() ? "failed" : walker.finished() ? "ended" : "timed out"} ${flatDist(player.pos(), run.claim).toFixed(1)} from the claim spot at ${fmt(player.pos())}, shared travel from here`);
+        walker.stop();
         return enter("toDen");
       }
     },
@@ -771,7 +838,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     // straight W onto the exact spot like the jungle crystal walk; nav takes over on a stall, a timeout or a long walk
     toSpot() {
       if (denMoved()) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         run.spotMode = null;
       }
@@ -782,7 +849,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         startClaimLook("already there");
       }
       if (run.spotMode !== "settle" && run.stepTicks % 2 === 0 && inReachHere()) {
-        nav.stop();
+        walker.stop();
         tracer.log("SPOT", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
         run.spotMode = "settle";
         startClaimLook("in reach");
@@ -830,22 +897,22 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
       if (run.spotMode === "nav") {
         if (walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
-        if (nav.awaitingPath() || !walkSettled()) return;
+        if (walker.awaitingPath() || !walkSettled()) return;
         // nav "finished" far from the spot (it settled 169 blocks out and clicked at nothing): travel there instead
         if (walkDone() && d > DEN_ARRIVAL) {
           if (run.retravels >= RETRAVELS || player.etherwarpSlot() < 0) return finish(false, `nav stopped ${d.toFixed(1)} blocks from the claim spot`);
           run.retravels++;
           tracer.log("SPOT", `nav stopped ${d.toFixed(1)} from the claim spot, travelling there (#${run.retravels})`);
-          nav.stop();
+          walker.stop();
           run.spotMode = null;
           return enter("toDen");
         }
         const released = coastRelease(target);
-        if (!released && !nav.finished() && d > SPOT_ARRIVAL) {
+        if (!released && !walker.finished() && d > SPOT_ARRIVAL) {
           if (Date.now() - run.spotNavAt > SPOT_NAV_TIMEOUT_MS) finish(false, `never reached the claim spot (dist ${d.toFixed(2)})`);
           return;
         }
-        if (!released) nav.stop();
+        if (!released) walker.stop();
         run.spotMode = "settle";
         startClaimLook(released ? "coasting" : "arrived");
       }

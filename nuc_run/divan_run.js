@@ -3,6 +3,9 @@ module.exports = function (script, require, module, exports) {
 // travel to the mines -> metal detector until a scavenged item drops -> hand it to its keeper -> repeat for all four
 // -> into reach of the Jade crystal's barrier box (its roof by etherwarp when the planner can) -> claim
 const solver = require("./solver");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
+const pathq = require("./pathq");
 const crystal = require("./crystal");
 const createTravel = require("./travel");
 const createRunStats = require("./runstat");
@@ -53,6 +56,12 @@ const MAX_LANDINGS = 8;
 
 const KEEPER_SEARCH = 96;
 const KEEPER_REACH = 2.8;
+// any part of him counts for the hand-in, his head too: off his floor but this close to his body (eye to the nearest
+// point of his 0.6 x 1.95 box) with some of him in sight, hand in from here (11-04: a player walled the emerald keeper
+// into a pit with only his head showing; the warp landed on the rim 2 above, we walked down into the pit and got stuck)
+const BODY_REACH = 3;
+const BODY_HALF = 0.3;
+const BODY_HEIGHT = 1.95;
 const KEEPER_WALK_TIMEOUT_MS = 25000;
 const KEEPER_FLOOR_SLACK = 0.5;
 const KEEPER_ABOVE_SLACK = 1.5;
@@ -81,6 +90,9 @@ const CLIMB_WIDEN = 4;
 // with several candidates left, walking toward one prunes the rest; re-read after this many blocks
 const PROBE_STEP = 8;
 const DIG_WAIT_MS = 2500;
+// polinex's metal detector macro won't start until the sidebar says Mines of Divan (11-03 14:49: handed over 0.1s
+// after the trip arrived on the area's edge, "start failed" twice and divan was skipped): wait this long for it
+const SIDEBAR_WAIT_MS = 5000;
 const DIG_CLICK_GAP_MS = [250, 350];
 const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
@@ -121,8 +133,8 @@ const PROBE_REACH = 3;
 const REACH_DY = 4;
 const REACH_CANDIDATES = 48;
 const REACH_COST_CAP = 1500;
+const REACH_PRICE_MS = 3000;
 const REACH_COST_WEIGHT = 0.05;
-const CAN_REACH_CHECKS = 8;
 const STAND_ARRIVAL = 0.7;
 const GO_TIMEOUT_MS = 15000;
 const GO_STALL_TICKS = 30;
@@ -203,6 +215,26 @@ const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 // see walk() / walkFailed()
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
+// keepers handed their item stay handed in until the crystal is claimed: a retried run that forgot them sent the
+// detector macro after three items that no longer exist (11-04 01:59, 360s, then divan skipped)
+const HANDED_KEEP_MS = 15 * 60 * 1000;
+const HANDED_SAME_CENTRE = 6;
+// a keeper's spot the planners can't start from (11-04: emerald's at (755.5, 91, 423.5), warp and walk both failed in
+// under 0.3s, three times): step this long toward the mines' middle, then plan again
+const STEP_OFF_MS = 700;
+// a keeper walled into a 1x1 pit with only his head showing (a player's build, 11-04 emerald): his floor is a hole we
+// can't walk out of, so one direct cast onto a rim block gets us out (the cast aims at the block, not its top)
+const BOX_OUT_RADIUS = 3;
+const BOX_OUT_MS = 2500;
+// still no way on after the step-off (11-04 lapis, a wider player build round the keepers): cast straight at the
+// next keeper's landing, then at the nearest higher floors around, one try each
+const ESCAPE_RADIUS = 6;
+const ESCAPE_TRIES = 4;
+const ESCAPE_CAST_MS = 1500;
+// spots neither planner left from are kept for the lobby: a leg from there casts straight out at once (11-04: all
+// four keepers built in by a player, each leg ~3s of failed planning and a step-off before the cast)
+const TRAP_RANGE = 2.5;
+const TRAP_KEEP_MS = 60 * 60 * 1000;
 
 module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
@@ -212,32 +244,54 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   // standalone there's no macro, so they're kept while the script is loaded
   const emptyStorages = new Set();
   let emptySince = null;
+  let handedIn = { centre: null, types: new Set(), at: 0 };
+  let traps = { centre: null, spots: [] };
+
+  function lobbyTraps() {
+    if (!traps.centre || flatDist(traps.centre, run.center) > HANDED_SAME_CENTRE) traps = { centre: run.center, spots: [] };
+    traps.spots = traps.spots.filter((t) => Date.now() - t.at < TRAP_KEEP_MS);
+    return traps.spots;
+  }
+
+  const trappedHere = (p) => lobbyTraps().some((t) => Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z) <= TRAP_RANGE);
+
+  function markDone(type) {
+    run.done[type] = true;
+    if (!handedIn.centre || flatDist(handedIn.centre, run.center) > HANDED_SAME_CENTRE) handedIn = { centre: run.center, types: new Set(), at: 0 };
+    handedIn.types.add(type);
+    handedIn.at = Date.now();
+  }
+
+  function crystalClaimed() {
+    run.crystalDone = true;
+    handedIn = { centre: null, types: new Set(), at: 0 };
+  }
 
   function say(msg) {
     script.chat(`§aMines Run: §f${msg}`);
     tracer.log("RUN", msg);
   }
 
-  // nav.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
   // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
   // counts once the walk has settled, and the same walk is asked for again once before the run gives up
   function walk(target, options) {
     run.walk = { target, options, at: Date.now(), retries: 0 };
-    return nav.walkTo(target, options);
+    return walker.walkTo(target, options);
   }
 
   const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // nav.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+  // walker.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
 
   function walkFailed() {
     const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !nav.failed()) return false;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
     if (w.retries >= WALK_RETRIES) return true;
     w.retries++;
     w.at = Date.now();
-    nav.stop();
-    const ok = nav.walkTo(w.target, w.options);
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
     tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
     return !ok;
   }
@@ -261,8 +315,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     say(`§e${reason}; retrying from ${r.to} (${stats.recoveries()}/${stats.max})`);
     if (run.travel) run.travel.stop();
     run.travel = null;
-    nav.stop();
-    etherwarp.stop();
+    walker.stop();
+    walker.ether.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -286,7 +340,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     if (run.travel) run.travel.stop();
     releaseControls();
-    etherwarp.stop();
+    walker.ether.stop();
     player.setKey("sprint", false);
     player.setKey("sneak", false);
     player.setKey("jump", false);
@@ -340,7 +394,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
   function releaseControls() {
-    nav.stop();
+    walker.stop();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -369,6 +423,96 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   }
 
   // a floor block near `point` with room to stand, closest to you; null if none is loaded
+  // (nearly) every side at feet height is solid: a pit no walk leaves
+  function boxedIn(p) {
+    const x = Math.floor(p.x), y = Math.floor(p.y + 0.01), z = Math.floor(p.z);
+    // 3 of 4: one side of the 11-04 emerald pit didn't read solid and the 4-side check never fired
+    return [[1, 0], [-1, 0], [0, 1], [0, -1]].filter(([dx, dz]) => world.isSolid({ x: x + dx, y, z: z + dz })).length >= 3;
+  }
+
+  // the nearest floor above the pit's floor to cast out onto, toward the mines' middle on a tie
+  function rimOut(p) {
+    const fx = Math.floor(p.x), fy = Math.floor(p.y + 0.01), fz = Math.floor(p.z);
+    let best = null;
+    for (let dx = -BOX_OUT_RADIUS; dx <= BOX_OUT_RADIUS; dx++) {
+      for (let dz = -BOX_OUT_RADIUS; dz <= BOX_OUT_RADIUS; dz++) {
+        if (!dx && !dz) continue;
+        for (let dy = 0; dy <= 3; dy++) {
+          const x = fx + dx, y = fy + dy, z = fz + dz;
+          if (!standable(x, y, z) || boxedIn({ x: x + 0.5, y: y + 1, z: z + 0.5 })) continue;
+          const cost = Math.hypot(dx, dz) + Math.hypot(x + 0.5 - run.center.x, z + 0.5 - run.center.z) * 0.01;
+          if (!best || cost < best.cost) best = { x, y, z, cost };
+          break;
+        }
+      }
+    }
+    return best && { x: best.x, y: best.y, z: best.z };
+  }
+
+  // one tick of a step-off (keys forward toward the middle) or of casts out (run.stepOff.rim / .casts): true while
+  // under way, false once done (keys and etherwarp let go)
+  function stepOffTick() {
+    const casts = run.stepOff.casts;
+    if (casts) {
+      const c = casts[run.stepOff.i];
+      if (c && Date.now() < run.stepOff.until && !etherwarp.etherwarpTo(c.x, c.y, c.z)) return true;
+      etherwarp.stop();
+      const from = run.stepOff.from;
+      if (c && Math.hypot(player.x() - from.x, player.y() - from.y, player.z() - from.z) < 1.5 && run.stepOff.i + 1 < casts.length) {
+        run.stepOff.i++;
+        run.stepOff.until = Date.now() + ESCAPE_CAST_MS;
+        tracer.log("KEEPER", `cast onto ${fmtB(c)} didn't move us, trying ${fmtB(casts[run.stepOff.i])}`);
+        return true;
+      }
+    }
+    const out = run.stepOff.rim;
+    if (out && Date.now() < run.stepOff.until && !etherwarp.etherwarpTo(out.x, out.y, out.z)) return true;
+    if (out) etherwarp.stop();
+    if (!out && !casts && Date.now() < run.stepOff.until) {
+      player.setKey("forward", true);
+      return true;
+    }
+    player.resetWASD();
+    run.stepOff = null;
+    return false;
+  }
+
+  // casts straight out toward `target` (a support block) if none tried for `key` yet: true when started
+  function castOut(key, target, why) {
+    if (run.escaped === key || player.etherwarpSlot() < 0) return false;
+    const casts = escapeCasts(target);
+    if (!casts.length) return false;
+    run.escaped = key;
+    walker.stop();
+    walker.ether.stop();
+    releaseControls();
+    run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: player.pos() };
+    tracer.log("KEEPER", `${why}: casting straight out, onto ${casts.map(fmtB).join(", then ")}`);
+    return true;
+  }
+
+  // straight casts to get out of somewhere neither planner starts from: the leg's own landing first (it may be in
+  // sight), then floors up to 4 above us within ESCAPE_RADIUS, nearest first
+  function escapeCasts(target) {
+    const p = player.pos(), fx = Math.floor(p.x), fy = Math.floor(p.y + 0.01), fz = Math.floor(p.z);
+    const out = [];
+    if (target && Math.hypot(target.x + 0.5 - p.x, target.y + 1 - p.y, target.z + 0.5 - p.z) <= 55) out.push({ x: target.x, y: target.y, z: target.z, d: -1 });
+    for (let dx = -ESCAPE_RADIUS; dx <= ESCAPE_RADIUS; dx++) {
+      for (let dz = -ESCAPE_RADIUS; dz <= ESCAPE_RADIUS; dz++) {
+        if (Math.abs(dx) + Math.abs(dz) < 2) continue;
+        for (let dy = 4; dy >= 0; dy--) {
+          const x = fx + dx, y = fy + dy, z = fz + dz;
+          if (!standable(x, y, z) || NOT_FULL_BLOCK.test(world.blockAt(x, y, z))) continue;
+          out.push({ x, y, z, d: Math.hypot(dx, dz) - dy * 0.3 });
+          break;
+        }
+      }
+    }
+    // down a pit the far landing is out of sight (03:25: each far cast failed 1.5s, the rim one worked): rim first
+    const pit = boxedIn(p);
+    return out.sort((a, b) => (pit ? (a.d < 0) - (b.d < 0) : 0) || a.d - b.d).slice(0, ESCAPE_TRIES);
+  }
+
   function pickStand(point, radius) {
     const p = player.pos();
     let best = null;
@@ -448,8 +592,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // closest stand spot to `b` that you can get to: walkable first, then direct etherwarp sight, then the full planner
   // with `wantSight`, spots whose eye can reach `b` over a clear line rank first (the treasure chest gets clicked from there)
-  function planReach(b, radius, wantSight, noWalk, preferWarp, minFlat, avoid) {
-    const cands = [], t0 = Date.now();
+  // the candidates are cheap block checks; their walk prices come off the game thread (see moveTo / HUNT.price)
+  function reachCands(b, radius, wantSight, minFlat, avoid) {
+    const cands = [];
     for (let dx = -radius; dx <= radius; dx++) for (let dz = -radius; dz <= radius; dz++) for (let dy = -REACH_DY; dy <= REACH_DY; dy++) {
       const x = b.x + dx, y = b.y + dy, z = b.z + dz;
       if (y + 1 < minFeetY() || !standable(x, y, z) || Math.hypot(dx, dz) < (minFlat || 0) || (avoid && avoid.has(`${x},${y},${z}`))) continue;
@@ -463,26 +608,34 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     if (!cands.length) return null;
     cands.sort((a, c) => a.score - c.score);
-    const top = cands.slice(0, REACH_CANDIDATES);
-    if (preferWarp && player.etherwarpSlot() >= 0) {
-      const warp = top.find((c) => warpable(c.x, c.y, c.z) && etherwarp.canReach(c.x, c.y, c.z));
-      if (warp) return { stand: warp, how: "warp", note: `etherwarp hunt, ${warp.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms` };
-    }
-    const costs = nav.distances(supportBlock(), top, REACH_COST_CAP);
+    return cands.slice(0, REACH_CANDIDATES);
+  }
+
+  // a direct etherwarp onto a warpable spot in sight, when warps are preferred; null otherwise
+  function warpReach(top, t0) {
+    if (player.etherwarpSlot() < 0) return null;
+    const warp = top.find((c) => warpable(c.x, c.y, c.z) && etherwarp.canReach(c.x, c.y, c.z));
+    return warp ? { stand: warp, how: "warp", note: `etherwarp hunt, ${warp.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms` } : null;
+  }
+
+  // the stand spot from the walk prices (null: unpriced, nothing counts as walkable)
+  function pickReach(top, costs, noWalk, t0) {
     let best = null;
-    top.forEach((c, i) => {
-      let cost = costs ? costs[i] : -1;
-      // distances() is null when unavailable; fall back to a few one-off reach checks on the closest spots
-      if (!costs && i < CAN_REACH_CHECKS && nav.canReach({ x: c.x + 0.5, y: c.y + 1, z: c.z + 0.5 })) cost = 0;
+    if (costs) top.forEach((c, i) => {
+      const cost = costs[i];
       if (cost < 0) return;
       const total = c.score * 4 + cost * REACH_COST_WEIGHT;
       if (!best || total < best.total) best = { ...c, total, cost };
     });
-    if (best && !noWalk) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms${costs ? "" : " (no distances, used canReach)"}` };
-    if (player.etherwarpSlot() < 0) return null;
+    if (best && !noWalk) return { stand: best, how: "walk", note: `walk cost ${best.cost}, ${best.score.toFixed(1)} from the goal, ${top.length} spots checked in ${Date.now() - t0}ms` };
+    if (player.etherwarpSlot() < 0) {
+      // no prices and no warps: the closest one is walked to and nav finds out
+      if (!costs && !noWalk) return { stand: top[0], how: "walk", note: `walk prices unavailable, closest of ${top.length}` };
+      return null;
+    }
     const warp = top.find((c) => etherwarp.canReach(c.x, c.y, c.z));
-    if (warp) return { stand: warp, how: "warp", note: `none walkable of ${top.length}, ${warp.score.toFixed(1)} from the goal in etherwarp sight` };
-    return { stand: top[0], how: "planner", note: `none walkable or in etherwarp sight of ${top.length}` };
+    if (warp) return { stand: warp, how: "warp", note: `${costs ? `none walkable of ${top.length}` : "walk prices unavailable"}, ${warp.score.toFixed(1)} from the goal in etherwarp sight` };
+    return { stand: top[0], how: "planner", note: `${costs ? "none walkable" : "walk prices unavailable"} or in etherwarp sight of ${top.length}` };
   }
 
   // the macro Polinex Detector hands the hunt to: Detector Macro if set, else the first listed one that looks right
@@ -521,6 +674,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (run.crystalDone) return finish(true, `Jade crystal done in ${((Date.now() - run.startedAt) / 1000).toFixed(1)}s (${run.treasures} treasure(s) dug)`);
     if (run.allDone || TYPES.every((t) => run.done[t])) {
       run.allDone = true;
+      // the hunt is over (a retry after the last hand-in carries nothing): the claim leg may warp
+      run.allCarried = true;
       return enter("toClaim");
     }
     const have = carried();
@@ -623,8 +778,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const c = run.climb;
     if (!offKeeperFloor(below) && player.onGround()) {
       tracer.log("KEEPER", `back on the Keeper of ${type}'s floor at ${fmt(player.pos())} (${c.mode})`);
-      nav.stop();
-      etherwarp.stop();
+      walker.stop();
+      walker.ether.stop();
       run.climb = null;
       return;
     }
@@ -641,7 +796,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       } else if (!walkFailed() && !walkDone() && Date.now() - c.at < KEEPER_CLIMB_WALK_MS) {
         return;
       }
-      nav.stop();
+      walker.stop();
       const stand = keeperFloorStand(spot);
       if (!stand || player.etherwarpSlot() < 0) return finish(false, `stuck ${offFloorWhere(below)} the Keeper of ${type}'s floor, ${stand ? "no etherwarp item" : "no block beside him to warp onto"}`);
       c.mode = "warp";
@@ -670,11 +825,45 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return best && { x: best.x, y: best.y, z: best.z };
   }
 
+  // a block above his floor within 2 flat of him (not his own column) whose stand puts the eye in reach of his body
+  function keeperRimStand(spot) {
+    const p = player.pos(), fx = Math.floor(spot.x), fy = Math.floor(spot.y) - 1, fz = Math.floor(spot.z);
+    const body = { x: fx + 0.5, y: fy + 1, z: fz + 0.5 };
+    let best = null;
+    for (let dx = -2; dx <= 2; dx++) {
+      for (let dz = -2; dz <= 2; dz++) {
+        if (!dx && !dz) continue;
+        for (let dy = 1; dy <= 3; dy++) {
+          const x = fx + dx, y = fy + dy, z = fz + dz;
+          if (!standable(x, y, z) || NOT_FULL_BLOCK.test(world.blockAt(x, y, z))) continue;
+          const eye = { x: x + 0.5, y: y + 1 + 1.62, z: z + 0.5 };
+          const c = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+          const n = { x: c(eye.x, body.x - BODY_HALF, body.x + BODY_HALF), y: c(eye.y, body.y, body.y + BODY_HEIGHT), z: c(eye.z, body.z - BODY_HALF, body.z + BODY_HALF) };
+          if (Math.hypot(n.x - eye.x, n.y - eye.y, n.z - eye.z) > BODY_REACH - 0.3) continue;
+          const cost = Math.hypot(dx, dz) + dy * 0.5 + Math.hypot(x + 0.5 - p.x, z + 0.5 - p.z) * 0.01;
+          if (!best || cost < best.cost) best = { x, y, z, cost };
+        }
+      }
+    }
+    return best && { x: best.x, y: best.y, z: best.z };
+  }
+
   // 10-25 20:22: no block under the crosshair with the chest in plain sight; the ray may have stopped on an entity
   function entityUnderCrosshair() {
     const e = entity.mouseOver();
     if (!e) return " (no entity either)";
     return ` (entity ${e.type} "${util.stripColor(e.name || "")}"${e.player ? " player" : ""} at ${e.x.toFixed(2)} ${e.y.toFixed(2)} ${e.z.toFixed(2)})`;
+  }
+
+  function nearestOnBody(k) {
+    const e = world.eyePos();
+    const c = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    return { x: c(e.x, k.x - BODY_HALF, k.x + BODY_HALF), y: c(e.y, k.y, k.y + BODY_HEIGHT), z: c(e.z, k.z - BODY_HALF, k.z + BODY_HALF) };
+  }
+
+  function bodyGap(k) {
+    const e = world.eyePos(), n = nearestOnBody(k);
+    return Math.hypot(n.x - e.x, n.y - e.y, n.z - e.z);
   }
 
   function crosshairOnKeeper(k) {
@@ -739,6 +928,19 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const owed = TYPES.filter((t) => !run.done[t]);
       const have = carried();
       if (!run.native) {
+        if (!inDivanArea()) {
+          if (!run.sidebarWaitAt) {
+            run.sidebarWaitAt = Date.now();
+            tracer.log("NATIVE", `waiting for the sidebar to say Mines of Divan before the handoff (it says "${areaLine() || "nothing"}")`);
+          }
+          if (Date.now() - run.sidebarWaitAt < SIDEBAR_WAIT_MS) return;
+          tracer.log("WARN", `the sidebar still says "${areaLine() || "nothing"}" after ${SIDEBAR_WAIT_MS / 1000}s, Polinex's macro won't start outside Mines of Divan: hunting with our own detector`);
+          run.sidebarWaitAt = 0;
+          run.nativeOff = true;
+          return enter("hunt");
+        }
+        if (run.sidebarWaitAt) tracer.log("NATIVE", `sidebar says Mines of Divan after ${((Date.now() - run.sidebarWaitAt) / 1000).toFixed(1)}s`);
+        run.sidebarWaitAt = 0;
         const m = nativeMacro();
         if (!m.name) {
           tracer.log("WARN", `Polinex Detector: ${m.why}; hunting with our own detector instead`);
@@ -747,7 +949,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           return enter("hunt");
         }
         releaseControls();
-        nav.stop();
+        walker.stop();
         player.setKey("attack", false);
         const n = { name: m.name, t: null, startedAt: Date.now(), handBack: false, why: "", have: have.length };
         run.native = n;
@@ -786,6 +988,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       releaseControls();
       tracer.log("NATIVE", `${n.name} ended: ${result || "?"}${n.why ? ` (${n.why})` : ""}, ${have.length}/${owed.length} owed items carried`);
       if (have.length && have.length === owed.length) return decide();
+      // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
+      if (result === "start failed") {
+        tracer.log("WARN", `${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}"): hunting with our own detector`);
+        run.nativeOff = true;
+        return enter("hunt");
+      }
       return finish(false, n.why && n.handBack ? `${n.name} ${n.why} (${have.length}/${owed.length} items)` : `${n.name} stopped (${result || "?"}) with ${have.length}/${owed.length} items`);
     },
 
@@ -817,7 +1025,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           return setOff();
         }
         releaseControls();
-        run.fetch = createStorageGrab({ log: tracer.log, storages, items: TYPES.map((t) => ({ label: ITEMS[t].label, match: ITEMS[t] })) });
+        run.fetch = createStorageGrab({ log: tracer.log, storages, items: TYPES.filter((t) => !run.done[t]).map((t) => ({ label: ITEMS[t].label, match: ITEMS[t] })) });
         run.fetch.begin();
       }
       const res = run.fetch.tick();
@@ -884,24 +1092,57 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       // gold's ledge has a pit beside it (10-22 18:44): from 2 below, a wall ate every click and interact
       const below = spot.y - player.pos().y;
       if (run.climb) return climbToKeeper(type, spot, below);
+      // stepping off or casting out of somewhere no planner leaves from, before anything plans the leg
+      if (run.stepOff) {
+        if (stepOffTick()) return;
+        run.keeperMode = null;
+        run.warp = null;
+        run.walk = null;
+        // a walk from here has to be asked for again: the one that failed still counts as under way otherwise
+        run.walkPending = true;
+        run.walkingToEntity = false;
+        tracer.log("KEEPER", `stepped off to ${fmt(player.pos())}, planning the leg to the Keeper of ${type} again`);
+        return;
+      }
       if (k && d <= KEEPER_REACH && player.onGround()) {
-        if (offKeeperFloor(below)) {
+        // only from above: from the pit beside gold, 2 below, a wall ate every click (10-22 18:44)
+        const gap = offKeeperFloor(below) && below < 0 ? bodyGap(k) : Infinity;
+        if (gap <= BODY_REACH && entity.visiblePointOn(k.id)) {
+          tracer.log("KEEPER", `${offFloorWhere(below)} the Keeper of ${type}'s floor at ${fmt(player.pos())}, but his body is ${gap.toFixed(1)} away and in sight: handing in from here`);
+        } else if (offKeeperFloor(below)) {
           tracer.log("KEEPER", `in reach of the Keeper of ${type} but ${offFloorWhere(below)} his floor at ${fmt(player.pos())}, ${below > 0 ? "climbing back up" : "walking off the roof"}`);
-          nav.stop();
-          etherwarp.stop();
+          walker.stop();
+          walker.ether.stop();
           run.climb = { mode: "walk", at: 0 };
           return climbToKeeper(type, spot, below);
         }
-        nav.stop();
-        etherwarp.stop();
+        walker.stop();
+        walker.ether.stop();
         player.resetWASD();
         run.keeperEntity = k;
         return enter("give");
       }
       // his own floor block lands you on the roof behind him now and then; a block beside him on your side doesn't
-      if (run.keeperMode === null) run.keeperMode = planWarp(spot, d, keeperFloorStand(spot)) ? "warp" : "walk";
+      if (run.keeperMode === null && !run.stepOff && run.escaped !== type && player.etherwarpSlot() >= 0 && trappedHere(player.pos())) {
+        const casts = escapeCasts(keeperFloorStand(spot) || keeperRimStand(spot));
+        if (casts.length) {
+          run.escaped = type;
+          run.steppedOff = type;
+          releaseControls();
+          run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: player.pos() };
+          tracer.log("KEEPER", `no planner left from here earlier this lobby: casting straight out toward the Keeper of ${type}, onto ${casts.map(fmtB).join(", then ")}`);
+          return;
+        }
+      }
+      if (run.keeperMode === null) {
+        // walled in on his floor (11-04 emerald pit): no block beside him there, so the rim above him, in reach of his head
+        const floor = keeperFloorStand(spot);
+        const rim = !floor && keeperRimStand(spot);
+        if (rim) tracer.log("KEEPER", `no open block beside the Keeper of ${type} on his floor: warping onto the rim at ${fmtB(rim)}, in reach of him`);
+        run.keeperMode = planWarp(spot, d, floor || rim) ? "warp" : "walk";
+      }
       if (run.keeperMode === "warp") {
-        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && !offKeeperFloor(below) && player.onGround()) === false) return;
+        if (warpLeg(() => d <= KEEPER_REACH + 1.5 && (!offKeeperFloor(below) || (below < 0 && k && bodyGap(k) <= BODY_REACH)) && player.onGround()) === false) return;
         run.keeperMode = "walk";
         run.walkPending = true;
         run.stepAt = Date.now();
@@ -915,7 +1156,37 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         if (!started) return finish(false, `no path to the Keeper of ${type}`);
         return;
       }
-      if (walkFailed()) return finish(false, `path to the Keeper of ${type} failed ${d.toFixed(1)} blocks away`);
+      if (walkFailed()) {
+        if (run.steppedOff !== type) {
+          run.steppedOff = type;
+          const here = player.pos();
+          if (!trappedHere(here)) lobbyTraps().push({ x: here.x, y: here.y, z: here.z, at: Date.now() });
+          walker.stop();
+          walker.ether.stop();
+          const rim = boxedIn(player.pos()) && player.etherwarpSlot() >= 0 ? rimOut(player.pos()) : null;
+          if (rim) {
+            releaseControls();
+            run.stepOff = { until: Date.now() + BOX_OUT_MS, rim };
+            tracer.log("KEEPER", `no way to the Keeper of ${type} from ${fmt(player.pos())}, walled in on every side: warping out onto ${fmtB(rim)} first`);
+            return;
+          }
+          rotation.generalRotateToYawPitch(yawTo(run.center), 0);
+          run.stepOff = { until: Date.now() + STEP_OFF_MS };
+          tracer.log("KEEPER", `no way to the Keeper of ${type} from ${fmt(player.pos())}: stepping toward the middle first`);
+          return;
+        }
+        const casts = run.escaped !== type && player.etherwarpSlot() >= 0 ? escapeCasts(run.warpTarget || keeperFloorStand(spot)) : [];
+        if (casts.length) {
+          run.escaped = type;
+          walker.stop();
+          walker.ether.stop();
+          releaseControls();
+          run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: player.pos() };
+          tracer.log("KEEPER", `still no way to the Keeper of ${type} from ${fmt(player.pos())}: casting straight out, onto ${casts.map(fmtB).join(", then ")}`);
+          return;
+        }
+        return finish(false, `path to the Keeper of ${type} failed ${d.toFixed(1)} blocks away`);
+      }
       if (walkDone() && d > KEEPER_REACH + 1) {
         if (!k) return finish(false, `at the Keeper of ${type}'s spot but he isn't there`);
         run.walkingToEntity = false;
@@ -937,23 +1208,25 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const returned = tracer.chatSince(since, RETURNED);
         if (returned) {
           const t = RETURNED_TYPE[RETURNED.exec(returned.text)[1].toLowerCase()];
-          run.done[t] = true;
+          markDone(t);
           tracer.log("GIVE", `${t} returned: "${returned.text}"`);
         }
         const all = tracer.chatSince(since, ALL_FOUND);
         if (all) {
           run.allDone = true;
+          // the last keeper says this instead of his "returned" line: a retry must know he has his item too
+          TYPES.forEach((t) => markDone(t));
           tracer.log("GIVE", `all four in: "${all.text}"`);
         }
         const already = tracer.chatSince(since, ALREADY_RESTORED);
         if (already) {
-          run.done[type] = true;
+          markDone(type);
           tracer.log("GIVE", `Keeper of ${type} already has his item: "${already.text}"`);
         }
         const placed = tracer.chatSince(since, CRYSTAL_PLACED_ALREADY) || tracer.chatSince(since, CRYSTAL_NOT_PLACED);
         if (placed) {
           // either it's placed in the nucleus already or it's in your inventory waiting to be; this area is done
-          run.crystalDone = true;
+          crystalClaimed();
           tracer.log("GIVE", `Jade crystal already claimed: "${placed.text}"`);
         }
         const gotDetector = run.purpose === "detector" && (tracer.chatSince(since, DETECTOR_GIVEN) || detector().anywhere > 0);
@@ -965,7 +1238,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         if (Date.now() - run.clickedAt < GIVE_CONFIRM_MS) return;
         if (run.purpose === "item" && findItem(ITEMS[type]).anywhere === 0) {
           tracer.log("GIVE", `${ITEMS[type].label} left the inventory with no keeper line, taking it as returned`);
-          run.done[type] = true;
+          markDone(type);
           return decide();
         }
       }
@@ -979,7 +1252,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       const k = entity.byId(run.keeperEntity.id) || run.keeperEntity;
       if (!run.aimedAt) {
-        const pt = entity.visiblePointOn(k.id) || { x: k.x, y: k.y + 1.4, z: k.z };
+        const pt = entity.visiblePointOn(k.id) || nearestOnBody(k);
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
         tracer.log("GIVE", `facing the Keeper of ${type} at ${fmt(pt)}`);
@@ -1011,7 +1284,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           run.keyTicks = 0;
           player.setKey("attack", false);
           tracer.log("HUNT", `treasure #${run.treasures}${h.lastMethod ? ` (answered ${h.lastMethod} after ${h.totalClicks} click(s))` : ""} after ${((Date.now() - h.startedAt) / 1000).toFixed(1)}s: "${found.text}"`);
-          nav.stop();
+          walker.stop();
           player.resetWASD();
           run.walkAt = Date.now() + rand(AFTER_FIND_MS[0], AFTER_FIND_MS[1]);
         }
@@ -1036,7 +1309,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         h.outSince = 0;
         const p = player.pos();
         if (walkingUnder) {
-          nav.stop();
+          walker.stop();
           h.noWalk = true;
           tracer.log("WARN", `the walk to ${fmtB(h.stand)} went under the mines floor at ${fmt(p)}, warping for the rest of this hunt`);
         }
@@ -1058,6 +1331,17 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     },
 
     toClaim() {
+      if (run.stepOff) {
+        if (stepOffTick()) return;
+        run.claimSpot = null;
+        run.claimPlan = null;
+        run.warp = null;
+        run.walk = null;
+        run.walkPending = false;
+        tracer.log("CLAIM", `out at ${fmt(player.pos())}, planning the claim spot again`);
+        return;
+      }
+      if (!run.claimSpot && trappedHere(player.pos()) && castOut("claim", null, `no planner left from here earlier this lobby, on the way to the crystal from ${fmt(player.pos())}`)) return;
       if (!run.claimSpot) {
         const res = crystal.findBox("Jade", { hint: { x: run.center.x, y: run.center.y + BOX_HINT_DY, z: run.center.z } });
         if (!res.box || res.box.from !== "barriers") {
@@ -1066,7 +1350,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         }
         // a roof warp the planner wouldn't do leaves the ground spots
         const roof = !run.roofFailed && run.allCarried && player.etherwarpSlot() >= 0;
-        const plan = crystal.planSpots(res.box, { from: player.pos(), roof, preferRoof: ROOF_PREFERENCE });
+        // walk prices off the game thread (sync ones waited behind background searches, 11-02)
+        if (!run.claimPlan) run.claimPlan = crystal.planSpotsLater(res.box, { from: player.pos(), roof, preferRoof: ROOF_PREFERENCE }, { owner: run, log: tracer.log });
+        if (!run.claimPlan.done) return;
+        const plan = run.claimPlan.plan;
+        run.claimPlan = null;
         const spot = plan.spots[0];
         if (!spot) return finish(false, `nowhere to stand in reach of the ${crystal.describeBox(res.box)}`);
         run.box = res.box;
@@ -1105,9 +1393,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       const d = flatDist(player.pos(), run.claim);
       const here = inReachHere();
-      if (!here && walkFailed()) return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+      if (!here && walkFailed()) {
+        const p = player.pos();
+        if (!trappedHere(p)) lobbyTraps().push({ x: p.x, y: p.y, z: p.z, at: Date.now() });
+        if (castOut("claim", run.claimSpot && run.claimSpot.support ? run.claimSpot.support : null, `no way to the claim spot from ${fmt(p)}`)) return;
+        return finish(false, `path to the claim spot failed at ${fmt(player.pos())}`);
+      }
       if ((walkDone() || d < CLAIM_ARRIVAL || here) && player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         if (!crystal.reachNow(run.box)) return finish(false, `walk to the claim spot ended ${d.toFixed(2)} away with no barrier of the box in reach`);
         tracer.log("CLAIM", `in reach of the box at ${fmt(player.pos())}, ${d.toFixed(2)} from the claim spot`);
@@ -1115,7 +1408,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return enter("claim");
       }
       if (here) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         return;
       }
@@ -1127,7 +1420,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const got = tracer.chatSince(run.claimedAt, CRYSTAL_CLAIMED) || tracer.chatSince(run.claimedAt, CRYSTAL_ALREADY);
         if (got) {
           tracer.log("CLAIM", `"${got.text}" after ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
-          run.crystalDone = true;
+          crystalClaimed();
           return decide();
         }
       }
@@ -1149,6 +1442,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // hunt phases ------------------------------------------------------------------------------------------------
   const HUNT = {
+    // waiting on moveTo's walk prices; the spot is picked and the move started once they're in
+    price(h) {
+      const pr = h.pricing;
+      if (!pr || !pr.done) return;
+      h.pricing = null;
+      if (!pr.costs) tracer.log("WARN", `walk prices for ${fmtB(pr.b)} unavailable (${pr.status})`);
+      startMove(h, pr.b, pr.kind, pr.radius, pickReach(pr.top, pr.costs, false, pr.t0));
+    },
+
     settle(h) {
       player.resetWASD();
       const still = player.onGround() && Math.hypot(player.motionX(), player.motionZ()) < SETTLED_SPEED;
@@ -1221,12 +1523,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       // on top of the chest it's always "in reach", so this shortcut re-dug before the side step took a single step
       if (h.kind === "treasure" && offChest && moved && openableChest(h.goal, h.reach)) {
         releaseControls();
-        etherwarp.stop();
+        walker.ether.stop();
         return startDig(h, "chest in reach and sight on the way");
       }
       // several candidates: stop partway and re-read, the next reading usually leaves one
       if (h.how === "walk" && h.kind === "probe" && flatDist(p, h.goalFrom) >= PROBE_STEP) {
-        nav.stop();
+        walker.stop();
         h.phase = "settle";
         return;
       }
@@ -1235,8 +1537,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (h.how === "walk") {
         // failed()/finished() can still hold the previous walk's result for a tick or two after a new walkTo
         const settled = Date.now() - h.goAt > 200;
-        if (settled && nav.failed()) failed = "nav failed";
-        else if (close || (settled && nav.finished())) arrived = close || null;
+        if (settled && walker.failed()) failed = "nav failed";
+        else if (close || (settled && walker.finished())) arrived = close || null;
         if (arrived === null) failed = `nav finished ${flatDist(p, feet).toFixed(1)} short`;
         // nav can stop short without finishing or failing (stood 8s 2.9 from a treasure once): near the goal, carry on from here
         h.goStill = player.onGround() && Math.hypot(p.x - h.goLastPos.x, p.y - h.goLastPos.y, p.z - h.goLastPos.z) < STALL_MOVE ? h.goStill + 1 : 0;
@@ -1248,9 +1550,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           else failed = "nav idle";
         }
       } else {
-        const ok = h.how === "warp" ? etherwarp.etherwarpTo(s.x, s.y, s.z) : etherwarp.pathfindTo(s.x, s.y, s.z);
+        const ok = h.how === "warp" ? etherwarp.etherwarpTo(s.x, s.y, s.z) : walker.ether.pathfindTo(s.x, s.y, s.z);
         // read before stop(), which clears both flags
-        const ef = etherwarp.failed(), pf = etherwarp.pathfindFailed();
+        const ef = walker.ether.failed(), pf = walker.ether.pathfindFailed();
         if (ok || (close && h.goneAt && Date.now() - h.goneAt > 300)) arrived = true;
         else if (ef || pf) failed = `${h.how} failed (failed=${ef}, pathfindFailed=${pf})`;
         if (!h.goneAt) h.goneAt = Date.now();
@@ -1258,7 +1560,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!arrived && !failed && Date.now() - h.goAt > GO_TIMEOUT_MS) failed = "timed out";
       if (failed) {
         releaseControls();
-        etherwarp.stop();
+        walker.ether.stop();
         tracer.log("WARN", `${h.kind} move to ${fmtB(s)} for ${fmtB(h.goal)} ${failed} at ${fmt(p)}`);
         // a long walk nav never set off on (75 out, three tries, 10-21 19:26): the planner's warps get there instead
         const k = solver.key(h.goal);
@@ -1271,7 +1573,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       if (!arrived) return;
       releaseControls();
-      etherwarp.stop();
+      walker.ether.stop();
       const at = player.pos();
       tracer.log("HUNT", `reached ${fmtB(s)} (${h.how}) at ${fmt(at)}, ${flatDist(at, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }).toFixed(2)} from ${fmtB(h.goal)}`);
       if (h.kind !== "treasure") {
@@ -1503,7 +1805,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const w = run.warp;
     const t = w.via || run.warpTarget;
     if (closeEnough()) {
-      etherwarp.stop();
+      walker.ether.stop();
       return true;
     }
     if (!w.started) {
@@ -1511,8 +1813,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       w.started = Date.now();
       tracer.log("WARP", `etherwarp planner to ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)}${w.via ? ` (via the Keeper of ${w.via.type}'s floor, on the way to ${fmtB(run.warpTarget)})` : ""} from ${fmt(player.pos())}`);
     }
-    if (etherwarp.pathfindTo(t.x, t.y, t.z)) {
-      etherwarp.stop();
+    if (walker.ether.pathfindTo(t.x, t.y, t.z)) {
+      walker.ether.stop();
       tracer.log("WARP", `arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
       if (!w.via) return true;
       w.via = null;
@@ -1520,9 +1822,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       return false;
     }
     // read before stop(), which clears both flags
-    const ef = etherwarp.failed(), pf = etherwarp.pathfindFailed();
+    const ef = walker.ether.failed(), pf = walker.ether.pathfindFailed();
     if (ef || pf || Date.now() - w.started > WARP_LEG_TIMEOUT_MS) {
-      etherwarp.stop();
+      walker.ether.stop();
       const took = Date.now() - w.started;
       const why = `(failed=${ef}, pathfindFailed=${pf}) after ${took}ms`;
       // "route keeps stalling" can end a fresh route on its first tick; gold -> diamond walked 47 blocks out of the mines that way
@@ -1620,17 +1922,35 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const p = player.pos();
     const far = flatDist(p, { x: b.x + 0.5, z: b.z + 0.5 }) > HUNT_WARP_MIN || Math.abs(p.y - (b.y + 1)) >= HUNT_WARP_DY;
     const preferWarp = kind === "treasure" && far && !!options.etherwarpHunt && options.etherwarpHunt();
-    const plan = planReach(b, radius, kind === "treasure", (h.noWalk && kind !== "climb") || h.walkless === solver.key(b), preferWarp, minFlat, h.minFlat ? h.sideTried : null);
-    if (!plan) {
-      tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
-      return dropGoal(h);
-    }
+    const noWalk = (h.noWalk && kind !== "climb") || h.walkless === solver.key(b);
+    const t0 = Date.now();
+    const top = reachCands(b, radius, kind === "treasure", minFlat, h.minFlat ? h.sideTried : null);
+    if (!top) return noStand(h, b, kind, radius);
+    const warp = preferWarp ? warpReach(top, t0) : null;
+    if (warp || noWalk) return startMove(h, b, kind, radius, warp || pickReach(top, null, true, t0));
+    // walk prices off the game thread: sync nav.distances waited behind background searches (11-02 freezes)
+    const pr = { top, t0, b, kind, radius, done: false, costs: null, status: null };
+    h.pricing = pr;
+    h.phase = "price";
+    pathq.cancel(h, "reach-price");
+    pathq.submit({ owner: h, kind: "reach-price", log: tracer.log, maxMs: REACH_PRICE_MS, priority: 1,
+      start: () => nav.distancesAsync(supportBlock(), top, REACH_COST_CAP),
+      onDone: (status, q) => Object.assign(pr, { done: true, status, costs: status === "found" && q ? Array.from(q.costs() || []) : null }) });
+  }
+
+  function noStand(h, b, kind, radius) {
+    tracer.log("WARN", `no stand spot within ${radius} of ${fmtB(b)} (${kind})`);
+    return dropGoal(h);
+  }
+
+  function startMove(h, b, kind, radius, plan) {
+    if (!plan) return noStand(h, b, kind, radius);
     const s = plan.stand;
     h.stand = s;
     h.how = plan.how;
     tracer.log("HUNT", `${kind} ${fmtB(b)}: ${plan.how} to ${fmtB(s)}, ${plan.note}, ${flatDist(player.pos(), { x: s.x + 0.5, z: s.z + 0.5 }).toFixed(1)} blocks away`);
     if (plan.how === "walk") {
-      const started = nav.walkTo({ x: s.x + 0.5, y: s.y + 1, z: s.z + 0.5 }, { arrivalRange: STAND_ARRIVAL });
+      const started = walker.walkTo({ x: s.x + 0.5, y: s.y + 1, z: s.z + 0.5 }, { arrivalRange: STAND_ARRIVAL });
       if (!started) {
         tracer.log("WARN", `nav.walkTo ${fmtB(s)} didn't start`);
         return dropGoal(h);
@@ -1752,6 +2072,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
+      if (handedIn.centre && flatDist(handedIn.centre, center) <= HANDED_SAME_CENTRE && Date.now() - handedIn.at < HANDED_KEEP_MS && handedIn.types.size) {
+        for (const t of handedIn.types) run.done[t] = true;
+        tracer.log("SETUP", `already handed in this lobby: ${[...handedIn.types].join(", ")}`);
+      }
       stats.begin();
       const since = script.macroStartedAt ? script.macroStartedAt() : null;
       if (since !== emptySince) {
@@ -1762,7 +2086,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         run.detectorMoveNext = "setOff";
         return enter("moveDetector");
       }
-      if (options && options.fromStorage() && items.length < TYPES.length) enter("fetch");
+      if (options && options.fromStorage() && TYPES.some((t) => !run.done[t] && !items.includes(t))) enter("fetch");
       else setOff();
     },
 

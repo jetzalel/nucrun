@@ -52,7 +52,9 @@ global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOve
 global.rotation = { generalRotateToVec: (x, y, z) => { lastAim = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
-  distances: (f, ts) => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3),
+  // sync pricing on the game thread waited on polinex's planner (11-02 freezes): goblin must use distancesAsync
+  distances: (f, ts) => { console.log("SYNC nav.distances CALLED"); return ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3); },
+  distancesAsync: (f, ts) => ({ status: () => "found", costs: () => ts.map((t) => Math.hypot(t.x - f.x, t.z - f.z) * 1.3), result: () => null, error: () => null, cancel() {} }),
   findPathAsync: (from, target, opts) => {
     if (!opts || !("allowEtherwarp" in opts)) return { status: () => "found", result: () => [1], error: () => null, cancel() {} };
     const start = from || { x: Math.floor(P.x), y: Math.floor(P.y) - 1, z: Math.floor(P.z) };
@@ -88,6 +90,7 @@ global.etherwarp = {
   failed: () => !!(w && w.fail), pathfindFailed: () => !!(w && w.fail), stop() { w = null; }, range: () => 61,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
+require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, z: t.z }; P.y = t.y; }, now: () => now });
 const tracer = { start() {}, stop(r) { logs.push("STOP " + r); }, log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), chatSince: (ms, re) => chat.find((c) => c.ms >= ms && c.ms <= now && re.test(c.text)) || null };
 function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js")); return m.exports; }
 const createRunner = load("run.js");

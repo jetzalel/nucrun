@@ -34,6 +34,7 @@ const JUMP_COST = 3;
 const PRICE_TOP = 16;
 const PRICE_CAP = 200;
 const WALK_COST_PER_BLOCK = 1.3;
+const PRICE_QUERY_MS = 3000;
 const LOOK_SETTLE_MS = 100;
 const LOOK_TIMEOUT_MS = 2500;
 const REAIM_MS = 400;
@@ -268,7 +269,7 @@ function planSpots(box, opts = {}) {
       jump = !!aim;
     }
     if (!aim) return;
-    spots.push({ feet, support: { x, y: y - 1, z }, jump, roof, aim, cost: price(feet, jump, aim, roof) });
+    spots.push({ feet, support: { x, y: y - 1, z }, jump, roof, aim, cost: price(feet, jump, aim, roof), extra: extra(jump, aim) });
   };
   memo = new Map();
   try {
@@ -289,25 +290,60 @@ function planSpots(box, opts = {}) {
   // the straight line picked a lower floor beside the precursor slab over the slab in front (2026-10-22): the
   // closest ground spots are priced by nav's real walk instead, the shortest walk into reach wins
   const ground = spots.filter((s) => !s.roof).slice(0, PRICE_TOP);
-  let priced = 0;
-  if (ground.length && opts.walkPrice !== false) {
+  const plan = { spots, ms: 0, estimate: false, priced: 0, ground, from };
+  // "async": priced later by priceAsync, off the game thread (sync nav.distances waits on polinex's planner while a
+  // background query holds it: goblin 11-02 froze up to 1.2s as the den loaded in)
+  if (ground.length && opts.walkPrice !== false && opts.walkPrice !== "async") {
     let costs = null;
     try {
-      costs = nav.distances({ x: Math.floor(from.x), y: Math.floor(from.y - 0.2), z: Math.floor(from.z) }, ground.map((s) => s.support), PRICE_CAP);
+      costs = nav.distances(supportOf(from), ground.map((s) => s.support), PRICE_CAP);
     } catch (e) { /* no pricing: keep the straight line */ }
-    if (costs) {
-      ground.forEach((s, i) => {
-        s.walk = costs[i];
-        s.cost = costs[i] >= 0 ? costs[i] / WALK_COST_PER_BLOCK + extra(s.jump, s.aim) : Infinity;
-      });
-      priced = ground.filter((s) => s.walk >= 0).length;
-      // unpriced ground spots go behind every priced one; unreachable ones are dropped
-      for (const s of spots) if (!s.roof && s.walk === undefined && priced) s.cost += PRICE_CAP;
-      spots.splice(0, spots.length, ...spots.filter((s) => s.cost !== Infinity));
-      spots.sort((a, b) => a.cost - b.cost);
-    }
+    if (costs) applyPrices(plan, costs);
   }
-  return { spots, ms: Date.now() - t0, estimate: false, priced };
+  plan.ms = Date.now() - t0;
+  return plan;
+}
+
+const supportOf = (p) => ({ x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) });
+
+function applyPrices(plan, costs) {
+  const spots = plan.spots;
+  plan.ground.forEach((s, i) => {
+    s.walk = costs[i];
+    s.cost = costs[i] >= 0 ? costs[i] / WALK_COST_PER_BLOCK + s.extra : Infinity;
+  });
+  plan.priced = plan.ground.filter((s) => s.walk >= 0).length;
+  // unpriced ground spots go behind every priced one; unreachable ones are dropped
+  for (const s of spots) if (!s.roof && s.walk === undefined && plan.priced) s.cost += PRICE_CAP;
+  spots.splice(0, spots.length, ...spots.filter((s) => s.cost !== Infinity));
+  spots.sort((a, b) => a.cost - b.cost);
+}
+
+// planSpots with its walk prices coming off the game thread: poll .done, then read .plan (spots best first)
+function planSpotsLater(box, opts, job) {
+  const plan = planSpots(box, { ...opts, walkPrice: "async" });
+  const out = { plan, done: false, status: null };
+  priceAsync(plan, { owner: job.owner, log: job.log, onDone: (_, status) => Object.assign(out, { done: true, status }) });
+  return out;
+}
+
+// prices a plan made with walkPrice "async" through the shared query queue; onDone(plan) once its spots are re-sorted
+// (or left on the straight line when nav had no answer). job: { owner, log, onDone }
+function priceAsync(plan, job) {
+  if (!plan.ground || !plan.ground.length || plan.estimate) {
+    job.onDone(plan);
+    return;
+  }
+  const pathq = require("./pathq");
+  pathq.submit({
+    owner: job.owner, kind: "spot-price", log: job.log, maxMs: PRICE_QUERY_MS, priority: 1,
+    start: () => nav.distancesAsync(supportOf(plan.from), plan.ground.map((s) => s.support), PRICE_CAP),
+    onDone: (status, q) => {
+      const costs = status === "found" && q ? q.costs() : null;
+      if (costs) applyPrices(plan, Array.from(costs));
+      job.onDone(plan, status);
+    },
+  });
 }
 
 // before the box loads: a roof block on the side you're coming from (a warp target), or the ground in front of the
@@ -430,4 +466,4 @@ function createClaimClick({ log, box }) {
   };
 }
 
-module.exports = { BOXES, SIZE, REACH, STOP_REACH, findBox, boxAt, verify, shown, aimFrom, planSpots, reachNow, inBox, createClaimClick, describeBox, describeSpot };
+module.exports = { BOXES, SIZE, REACH, STOP_REACH, findBox, boxAt, verify, shown, aimFrom, planSpots, planSpotsLater, priceAsync, reachNow, inBox, createClaimClick, describeBox, describeSpot };

@@ -124,6 +124,8 @@ const normYaw = (a) => ((a % 360) + 360) % 360;
 const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
 const createRunStats = require("./runstat");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
 const crystal = require("./crystal");
 
 // high ping option (user's friend): on the armadillo but not moving at all, the mount hasn't reached the server yet.
@@ -169,7 +171,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     player.setKey("sneak", false);
     player.setSneaking(false);
     player.resetWASD();
-    nav.stop();
+    walker.stop();
     rotation.generalStopRotation();
   }
 
@@ -391,6 +393,9 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     // (world.canWalkBetween ignores height) caught that step, slid west along it and fell 8 blocks off the corridor
     let started = false;
     {
+      // polinex's own walkTo, not the shared walker: it walks to the exact point (the walker's planned path ends on a
+      // block centre ~1.2 short, 11-03; the mount missed every click from there in a new lobby)
+      walker.release();
       started = nav.walkTo(target, { arrivalRange: NAV_ARRIVAL, endLook: mountLookPoint() });
       tracer.log("WALK", `nav.walkTo (${why}) ${JSON.stringify(target)} started=${started} dist=${flatDist(player.pos(), target).toFixed(3)}`);
     }
@@ -413,7 +418,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
     run.predictedStop = stop;
     tracer.log("WALK", `releasing early at ${relRed(p)} speed=${speed.toFixed(3)} step=${Math.hypot(stepX, stepZ).toFixed(3)}, coasting to (${(stop.x - run.red.x).toFixed(3)}, ${(stop.z - run.red.z).toFixed(3)})`);
-    nav.stop();
+    walker.stop();
     player.resetWASD();
     player.setKey("sprint", false);
     startMountLook("coasting");
@@ -470,22 +475,22 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       if (run.stepTicks === 1) return startNav("start");
 
       if (run.walkMode === "pathing") {
-        if (nav.failed()) {
+        if (walker.failed()) {
           tracer.log("WARN", `nav failed at ${relRed(player.pos())}, falling back to the manual walk`);
-          nav.stop();
+          walker.stop();
           run.walkMode = "manual";
           run.walkModeAt = Date.now();
           look(180 + rand(-1, 1), rand(38, 42), "manual walk");
           return;
         }
-        if (nav.awaitingPath()) return;
+        if (walker.awaitingPath()) return;
         if (coastRelease(target)) return;
-        if (!nav.finished() && d > NAV_ARRIVAL) {
+        if (!walker.finished() && d > NAV_ARRIVAL) {
           if (Date.now() - run.walkModeAt > NAV_TIMEOUT_MS) finish(false, `nav never arrived (dist ${d.toFixed(2)}, at ${relRed(player.pos())})`);
           return;
         }
         tracer.log("WALK", `nav arrived at ${relRed(player.pos())} dist=${d.toFixed(3)}`);
-        nav.stop();
+        walker.stop();
         startMountLook("arrived");
         run.walkMode = "settling";
       }
@@ -730,10 +735,14 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
 
     // 13. pathfind to the crystal spot, coasting in like the opening walk
     toCrystal() {
-      if (run.stepTicks === 1) {
+      if (!run.crystalTarget) {
         const res = crystal.findBox("Amethyst", { hint: run.crystalPoint });
         if (!res.box || res.box.from !== "barriers") return finish(false, `crystal box not found: ${res.why}`);
-        const plan = crystal.planSpots(res.box, { from: player.pos() });
+        // walk prices off the game thread (sync ones waited behind background searches, 11-02); ~0.1s here
+        if (!run.crystalPlan) run.crystalPlan = crystal.planSpotsLater(res.box, { from: player.pos() }, { owner: run, log: tracer.log });
+        if (!run.crystalPlan.done) return;
+        const plan = run.crystalPlan.plan;
+        run.crystalPlan = null;
         if (!plan.spots.length) return finish(false, `nowhere to stand in reach of the ${crystal.describeBox(res.box)}`);
         run.box = res.box;
         run.crystalSpot = plan.spots[0];
@@ -748,7 +757,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       if (run.crystalMode !== "settle" && run.stepTicks % 2 === 0 && player.onGround()) {
         const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
         if (r && (!r.jump || run.crystalSpot.jump)) {
-          nav.stop();
+          walker.stop();
           tracer.log("CRYSTAL", `in reach of the box at ${relRed(player.pos())}, ${d.toFixed(2)} short of the planned spot`);
           run.crystalMode = "settle";
           startCrystalLook("in reach");
@@ -772,7 +781,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
             if (stall >= CRYSTAL_STALL_TICKS || elapsed() > CRYSTAL_DIRECT_TIMEOUT_MS) {
               player.resetWASD();
               tracer.log("WARN", `straight walk to the crystal ${stall >= CRYSTAL_STALL_TICKS ? "stalled" : "timed out"} at ${relRed(player.pos())} dist=${d.toFixed(2)}, falling back to nav`);
-              if (!nav.walkTo(target, { arrivalRange: CRYSTAL_ARRIVAL, endLook: run.crystalSpot.aim.aim })) return finish(false, "no path to the crystal");
+              if (!walker.walkTo(target, { arrivalRange: CRYSTAL_ARRIVAL, endLook: run.crystalSpot.aim.aim })) return finish(false, "no path to the crystal");
               run.crystalMode = "nav";
               run.crystalNavAt = Date.now();
             }
@@ -782,14 +791,14 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       }
 
       if (run.crystalMode === "nav") {
-        if (nav.failed()) return finish(false, `path to the crystal failed at ${relRed(player.pos())}`);
-        if (nav.awaitingPath()) return;
+        if (walker.failed()) return finish(false, `path to the crystal failed at ${relRed(player.pos())}`);
+        if (walker.awaitingPath()) return;
         const released = coastRelease(target);
-        if (!released && !nav.finished() && d > CRYSTAL_ARRIVAL) {
+        if (!released && !walker.finished() && d > CRYSTAL_ARRIVAL) {
           if (Date.now() - run.crystalNavAt > 12000) finish(false, `never reached the crystal (dist ${d.toFixed(2)})`);
           return;
         }
-        if (!released) nav.stop();
+        if (!released) walker.stop();
         run.crystalMode = "settle";
         startCrystalLook(released ? "coasting" : "arrived");
       }

@@ -2,6 +2,8 @@
 // "✦ You placed the <name> Crystal!", nearest first, then walk onto the loot spot. the boxes are skyhanni's
 // (NucleusBarriersBox.kt): the same barrier volumes it draws, fixed in every lobby
 const createTravel = require("./travel");
+// the module's own walks and planner warps, planned off the game thread (see walker.js)
+const walker = require("./walker");
 const createRunStats = require("./runstat");
 
 const CRYSTALS = ["Amber", "Amethyst", "Jade", "Sapphire", "Topaz"];
@@ -28,6 +30,17 @@ const LAND_REACH_FALLBACK = 3.8;
 const LAND_MIN_GAP = 1;
 const LAND_SEARCH = 5;
 const LAND_FLOORS = [112, 104];
+// roof landings, bal style: the roof's edge row nearest us, a random block along it, and the claim click on the roof
+// block 2 in from there, up to 2 toward the middle along the edge
+const ROOF_HALF = 5;
+const ROOF_CLAIM_BACK = 2;
+const ROOF_CLAIM_IN = 2;
+const EDGES = [
+  { name: "+z", nx: 0, nz: 1 },
+  { name: "-z", nx: 0, nz: -1 },
+  { name: "+x", nx: 1, nz: 0 },
+  { name: "-x", nx: -1, nz: 0 },
+];
 const WARP_TIMEOUT_MS = 6000;
 const WARP_QUICK_FAIL_MS = 1500;
 // aim this far inside the box's face so the crosshair ray lands on a barrier, not the edge between two
@@ -127,8 +140,37 @@ function landingSpot(s, maxReach) {
   return best;
 }
 
-// where to aim: the point of the box nearest your eyes, pulled AIM_INSET inside, so the ray meets its near face
-function aimPoint(s) {
+// the top barrier row's edge nearest `from`, a random block along it (the rest nearest that one if it isn't open),
+// standing on the barrier with two blocks of air over it
+function roofSpot(s, from) {
+  const b = s.box, cx = b.min.x + ROOF_HALF, cz = b.min.z + ROOF_HALF, y = b.max.y - 1;
+  const out = (e) => (from.x - (cx + 0.5)) * e.nx + (from.z - (cz + 0.5)) * e.nz;
+  const edge = EDGES.reduce((best, e) => (out(e) > out(best) ? e : best));
+  const pick = Math.floor(rand(-ROOF_HALF, ROOF_HALF + 1));
+  const offs = [];
+  for (let o = -ROOF_HALF; o <= ROOF_HALF; o++) offs.push(o);
+  offs.sort((a, c) => Math.abs(a - pick) - Math.abs(c - pick));
+  for (const off of offs) {
+    const x = cx + edge.nx * ROOF_HALF + (edge.nx ? 0 : off), z = cz + edge.nz * ROOF_HALF + (edge.nz ? 0 : off);
+    if (world.blockAt(x, y, z) !== "minecraft:barrier") continue;
+    if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) continue;
+    const along = clamp(-off, -ROOF_CLAIM_IN, ROOF_CLAIM_IN);
+    const claim = { x: x - edge.nx * ROOF_CLAIM_BACK + (edge.nx ? 0 : along), y, z: z - edge.nz * ROOF_CLAIM_BACK + (edge.nz ? 0 : along) };
+    return { x, y, z, roof: true, edge: edge.name, off, picked: pick, claim, reach: 1.62 };
+  }
+  return null;
+}
+
+// a floor spot to walk to, for when the roof warp didn't work out
+const floorSpot = (s) => landingSpot(s, LAND_REACH) || landingSpot(s, LAND_REACH_FALLBACK);
+
+// angle of a slot around the nucleus; it grows clockwise seen from above (+x east, +z south)
+const ringAngle = (s) => Math.atan2(s.z - NUCLEUS.z, s.x - NUCLEUS.x);
+
+// where to aim: the point of the box nearest your eyes, pulled AIM_INSET inside, so the ray meets its near face.
+// on the roof, the claim block's top instead of straight down at your feet
+function aimPoint(s, spot) {
+  if (spot && spot.roof && spot.claim) return { x: spot.claim.x + 0.5, y: spot.claim.y + 1 - AIM_INSET, z: spot.claim.z + 0.5 };
   const b = s.box, eye = world.eyePos();
   return {
     x: clamp(eye.x, b.min.x + AIM_INSET, b.max.x - AIM_INSET),
@@ -138,8 +180,8 @@ function aimPoint(s) {
 }
 
 // the first barrier of the slot along the line from your eyes to its aim point, as the crosshair will meet it
-function aimedBarrier(s) {
-  const eye = world.eyePos(), a = aimPoint(s);
+function aimedBarrier(s, spot) {
+  const eye = world.eyePos(), a = aimPoint(s, spot);
   const dx = a.x - eye.x, dy = a.y - eye.y, dz = a.z - eye.z, len = Math.hypot(dx, dy, dz);
   for (let t = 0; t <= Math.min(len, CLICK_REACH + 1); t += 0.05) {
     const x = Math.floor(eye.x + dx / len * t), y = Math.floor(eye.y + dy / len * t), z = Math.floor(eye.z + dz / len * t);
@@ -187,8 +229,8 @@ module.exports = function createRunner(tracer, onEnd) {
 
   function release() {
     if (run && run.trip) run.trip.stop();
-    etherwarp.stop();
-    nav.stop();
+    walker.ether.stop();
+    walker.stop();
     rotation.generalStopRotation();
     player.resetWASD();
   }
@@ -223,22 +265,22 @@ module.exports = function createRunner(tracer, onEnd) {
 
   const elapsed = () => Date.now() - run.stepAt;
 
-  // nav.failed() / finished() can still hold the previous walk's result for a tick or two after a new walkTo, so
+  // walker.failed() / finished() can still hold the previous walk's result for a tick or two after a new walkTo, so
   // both only count once the walk has settled, and a failed walk is asked for once more
   function walk(target, options) {
     run.walk = { target, options, at: Date.now(), retries: 0 };
-    return nav.walkTo(target, options);
+    return walker.walkTo(target, options);
   }
   const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  const walkDone = () => !!run.walk && walkSettled() && nav.finished();
+  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
   function walkFailed() {
     const w = run.walk;
-    if (!w || !walkSettled() || !nav.failed()) return false;
+    if (!w || !walkSettled() || !walker.failed()) return false;
     if (w.retries >= WALK_RETRIES) return true;
     w.retries++;
     w.at = Date.now();
-    nav.stop();
-    const ok = nav.walkTo(w.target, w.options);
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
     tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again started=${ok}`);
     return !ok;
   }
@@ -316,15 +358,26 @@ module.exports = function createRunner(tracer, onEnd) {
         }
         return true;
       });
+      run.dir = Math.random() < 0.5 ? 1 : -1;
+      tracer.log("SLOT", `going round ${run.dir > 0 ? "clockwise" : "counterclockwise"} from the nearest box`);
       enter("next");
     },
 
-    // nearest slot not done yet
+    // nearest slot first, then on round the ring in this run's direction
     next() {
       if (!run.todo.length) return wrapUp();
       const p = player.pos();
-      run.todo.sort((a, b) => boxDist(run.slots[a].box, p) - boxDist(run.slots[b].box, p));
+      if (run.lastAngle === null) {
+        run.todo.sort((a, b) => boxDist(run.slots[a].box, p) - boxDist(run.slots[b].box, p));
+      } else {
+        const step = (k) => {
+          const d = (ringAngle(run.slots[k]) - run.lastAngle) * run.dir;
+          return ((d % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        };
+        run.todo.sort((a, b) => step(a) - step(b));
+      }
       run.current = run.todo.shift();
+      run.lastAngle = ringAngle(run.slots[run.current]);
       run.tries = 0;
       run.clickedAt = 0;
       run.aimedAt = 0;
@@ -339,7 +392,13 @@ module.exports = function createRunner(tracer, onEnd) {
       if (s.uncollected) return skip(`not collected yet (its label: "${s.text}")`, true);
       tracer.log("SLOT", `${label(s)}: eyes ${eyeReach(s).toFixed(1)} blocks from its box`);
       if (eyeReach(s) <= LAND_REACH) return enter("click");
-      run.spot = landingSpot(s, LAND_REACH) || landingSpot(s, LAND_REACH_FALLBACK);
+      const roof = player.etherwarpSlot() >= 0 ? roofSpot(s, p) : null;
+      if (roof) {
+        run.spot = roof;
+        tracer.log("SLOT", `${label(s)}: roof ${roof.edge} edge, off ${roof.off} (rolled ${roof.picked}), claim block ${roof.claim.x} ${roof.claim.y} ${roof.claim.z}`);
+        return enter("warp");
+      }
+      run.spot = floorSpot(s);
       if (!run.spot) {
         tracer.log("WARN", `no open floor within ${LAND_REACH_FALLBACK} of ${label(s)}'s box, walking`);
         return enter("walkTo");
@@ -347,22 +406,30 @@ module.exports = function createRunner(tracer, onEnd) {
       enter(player.etherwarpSlot() >= 0 ? "warp" : "walkTo");
     },
 
-    // etherwarp onto the landing spot beside the box (polinex aims, picks the etherwarp item and sneaks)
+    // etherwarp onto the box's roof (or the floor beside it; polinex aims, picks the etherwarp item and sneaks)
     warp() {
       const s = slot(), l = run.spot;
-      if (run.stepTicks === 1) tracer.log("WARP", `to ${label(s)}: landing (${l.x}, ${l.y}, ${l.z}) ${world.blockAt(l.x, l.y, l.z)}, eyes ${l.reach.toFixed(1)} from the box, from ${fmt(player.pos())}`);
-      if (etherwarp.pathfindTo(l.x, l.y, l.z)) {
-        etherwarp.stop();
+      if (run.stepTicks === 1) tracer.log("WARP", `to ${label(s)}: ${l.roof ? "roof" : "floor"} landing (${l.x}, ${l.y}, ${l.z}) ${world.blockAt(l.x, l.y, l.z)}, eyes ${l.reach.toFixed(1)} from the box, from ${fmt(player.pos())}`);
+      if (walker.ether.pathfindTo(l.x, l.y, l.z)) {
+        walker.ether.stop();
         tracer.log("WARP", `landed at ${fmt(player.pos())}, eyes ${eyeReach(s).toFixed(1)} from ${label(s)}'s box`);
         return enter("click");
       }
-      const failed = etherwarp.failed() || etherwarp.pathfindFailed();
+      const failed = walker.ether.failed() || walker.ether.pathfindFailed();
       if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
-      etherwarp.stop();
+      walker.ether.stop();
       // "route keeps stalling" can end a fresh route on its first tick (Amber, 16:22)
       if (failed && elapsed() < WARP_QUICK_FAIL_MS && !run.warpRetried) {
         run.warpRetried = true;
         tracer.log("WARN", `etherwarp to ${label(s)} failed after ${elapsed()}ms at ${fmt(player.pos())}, asking once more`);
+        return enter("warp");
+      }
+      // the roof can't be walked onto: a floor spot beside the box gets one warp, then the walk
+      if (l.roof) {
+        run.spot = floorSpot(s);
+        run.warpRetried = false;
+        tracer.log("WARN", `etherwarp onto ${label(s)}'s roof ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, ${run.spot ? "warping beside it instead" : "no floor beside it either"}`);
+        if (!run.spot) return skip("no roof landing and no open floor in reach of its box");
         return enter("warp");
       }
       tracer.log("WARN", `etherwarp to ${label(s)} ${failed ? "failed" : "timed out"} at ${fmt(player.pos())}, walking instead`);
@@ -372,6 +439,7 @@ module.exports = function createRunner(tracer, onEnd) {
     walkTo() {
       const s = slot();
       if (run.stepTicks === 1) {
+        if (run.spot && run.spot.roof) run.spot = floorSpot(s);
         if (!run.spot) return skip("no open floor in reach of its box");
         const to = { x: run.spot.x + 0.5, y: run.spot.y + 1, z: run.spot.z + 0.5 };
         const started = walk(to, { arrivalRange: STAND_ARRIVAL - 0.5, endLook: aimPoint(s) });
@@ -382,7 +450,7 @@ module.exports = function createRunner(tracer, onEnd) {
       const to = { x: run.spot.x + 0.5, z: run.spot.z + 0.5 };
       const ds = flatDist(player.pos(), to);
       if ((ds <= STAND_ARRIVAL || eyeReach(s) <= LAND_REACH) && player.onGround() && (walkDone() || run.stepTicks > 3)) {
-        nav.stop();
+        walker.stop();
         player.resetWASD();
         return enter("click");
       }
@@ -420,14 +488,14 @@ module.exports = function createRunner(tracer, onEnd) {
       // never click with the aspect of the void in hand: a right click there tries to warp
       if (!holdHarmless()) return;
       if (!run.aimedAt) {
-        run.target = aimedBarrier(s);
+        run.target = aimedBarrier(s, run.spot);
         if (!run.target || run.target.d > CLICK_REACH) {
           if (run.reapproached || !run.spot) return skip(`no barrier of its box in reach from ${fmt(player.pos())}`);
           run.reapproached = true;
           tracer.log("WARN", `no barrier of ${label(s)} in reach from ${fmt(player.pos())}, walking to the landing spot`);
           return enter("walkTo");
         }
-        run.aimAt = aimPoint(s);
+        run.aimAt = aimPoint(s, run.spot);
         rotation.generalRotateToVec(run.aimAt.x, run.aimAt.y, run.aimAt.z);
         run.aimedAt = Date.now();
         tracer.log("AIM", `${s.name}: aiming at ${fmt(run.aimAt)} on its box, expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
@@ -466,15 +534,15 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       const d = flatDist(player.pos(), LOOT_SPOT);
       if (run.lootWarp) {
-        if (etherwarp.pathfindTo(LOOT_FLOOR.x, LOOT_FLOOR.y, LOOT_FLOOR.z)) {
-          etherwarp.stop();
+        if (walker.ether.pathfindTo(LOOT_FLOOR.x, LOOT_FLOOR.y, LOOT_FLOOR.z)) {
+          walker.ether.stop();
           run.lootWarp = false;
           tracer.log("LOOT", `landed at ${fmt(player.pos())}`);
           return;
         }
-        const failed = etherwarp.failed() || etherwarp.pathfindFailed();
+        const failed = walker.ether.failed() || walker.ether.pathfindFailed();
         if (!failed && elapsed() < WARP_TIMEOUT_MS) return;
-        etherwarp.stop();
+        walker.ether.stop();
         if (failed && elapsed() < WARP_QUICK_FAIL_MS && !run.lootRetried) {
           run.lootRetried = true;
           tracer.log("WARN", `etherwarp to the loot spot failed after ${elapsed()}ms at ${fmt(player.pos())}, asking once more`);
@@ -487,7 +555,7 @@ module.exports = function createRunner(tracer, onEnd) {
       if (d <= LOOT_ARRIVAL) {
         if (!run.lootAt) {
           run.lootAt = Date.now();
-          nav.stop();
+          walker.stop();
           player.resetWASD();
           tracer.log("LOOT", `on the loot spot at ${fmt(player.pos())}`);
         }
@@ -514,7 +582,7 @@ module.exports = function createRunner(tracer, onEnd) {
       run.skippedNames.push(run.current);
     }
     tracer.log("WARN", `skipping ${label(s)}: ${why}`);
-    nav.stop();
+    walker.stop();
     player.resetWASD();
     enter("next");
   }
@@ -565,7 +633,7 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       const d = flatDist(player.pos(), NUCLEUS);
       run = { step: null, stepAt: 0, stepTicks: 0, trip: null, slots: {}, todo: [], current: null, tries: 0, clickedAt: 0, aimedAt: 0, nextAt: 0, walk: null,
-        placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, labelWaitAt: 0, heldBefore: player.heldItemSlot(), startedAt: Date.now() };
+        placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, dir: 1, lastAngle: null, labelWaitAt: 0, heldBefore: player.heldItemSlot(), startedAt: Date.now() };
       stats.begin();
       tracer.log("SETUP", `${d.toFixed(1)} blocks from the nucleus at ${fmt(player.pos())}`);
       enter(d <= NEAR_NUCLEUS ? "find" : "travel");

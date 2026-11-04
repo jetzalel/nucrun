@@ -43,7 +43,9 @@ global.player = {
 global.helper = {
   bazaarBuy: (cfg) => {
     logs.push(`BUY ${cfg.item} x${cfg.amount} max ${cfg.maxCost} (${now - gfsAt}ms after the gfs)`);
-    const h = { running: () => !buyDone, successful: () => true, error: () => null, bought: () => cfg.amount, spent: () => 1000 * cfg.amount, stop: () => {} };
+    // poor: the purse covers one, not more; broke: not even one
+    const cant = (which === "poor" && cfg.amount > 1) || which === "broke";
+    const h = { running: () => !buyDone, successful: () => !cant, error: () => (cant ? "[Bazaar] You cannot afford this!" : null), bought: () => (cant ? 0 : cfg.amount), spent: () => (cant ? 0 : 1000 * cfg.amount), stop: () => {} };
     buyDone = { at: now + 2000, h, cfg };
     return h;
   },
@@ -78,7 +80,7 @@ function pump(g) {
     }
     if (sacksReply && now >= sacksReply) { sacksReply = null; for (const h of handlers.chatReceive || []) h("§cYou have no Goblin Egg in your Sacks!"); }
     if (arrive && now >= arrive.at) { inv[freeSlot()] = { ...EGG, count: arrive.count }; sackEggs -= arrive.count; arrive = null; }
-    if (buyDone && now >= buyDone.at) { inv[freeSlot()] = { ...EGG, count: buyDone.cfg.amount }; const d = buyDone; buyDone = null; d.cfg.onDone(d.h); }
+    if (buyDone && now >= buyDone.at) { if (buyDone.h.successful()) inv[freeSlot()] = { ...EGG, count: buyDone.cfg.amount }; const d = buyDone; buyDone = null; d.cfg.onDone(d.h); }
     res = g.tick();
   }
   return res;

@@ -12,6 +12,7 @@ const GUI_CLOSE_MS = 2000;
 // refuse a buy over this multiple of the bazaar price, in case the book is thin or manipulated
 const MAX_COST_FACTOR = 1.5;
 const SACKS_EMPTY = /you have no .+ in your sacks/i;
+const CANT_AFFORD = /cannot afford/i;
 
 // a buy outlives the run that started it: a helper can pause the macro, which drops the run mid-buy, and the next
 // start waits for this one instead of buying again
@@ -56,12 +57,12 @@ function createItemGrab(opts) {
     opts.log("GRAB", `${item.label}: ${ok ? "ready" : "not ready"}${g.source ? ` (${g.source})` : ""}${why ? `, ${why}` : ""}; carrying ${countOf(item)}`);
   }
 
-  function startBuy() {
+  function startBuy(amount = opts.amount) {
     const price = skyblock.price(item.id);
-    const maxCost = price > 0 ? Math.ceil(price * opts.amount * MAX_COST_FACTOR) : undefined;
-    opts.log("GRAB", `${item.label}: none in sacks, insta-buying ${opts.amount}${maxCost ? ` (max ${maxCost} coins)` : ""}`);
-    const p = { handle: null, done: null, at: Date.now() };
-    p.handle = helper.bazaarBuy({ item: item.name, amount: opts.amount, maxCost, onDone: (h) => { p.done = h; } });
+    const maxCost = price > 0 ? Math.ceil(price * amount * MAX_COST_FACTOR) : undefined;
+    opts.log("GRAB", `${item.label}: ${amount < opts.amount ? "can't afford the stock" : "none in sacks"}, insta-buying ${amount}${maxCost ? ` (max ${maxCost} coins)` : ""}`);
+    const p = { handle: null, done: null, at: Date.now(), amount };
+    p.handle = helper.bazaarBuy({ item: item.name, amount, maxCost, onDone: (h) => { p.done = h; } });
     pendingBuy = p;
   }
 
@@ -102,7 +103,13 @@ function createItemGrab(opts) {
             g.source = "carried";
             return goTo("place", 100, 200);
           }
-          return end(false, `bazaar buy failed (${h ? h.error() || "timed out" : "timed out"})`);
+          const why = h ? h.error() || "timed out" : "timed out";
+          // the purse covers one for this run though not the stock of ten (20:44: 10 apparatus ~13.5M, refused)
+          if (CANT_AFFORD.test(why) && p.amount > 1) {
+            startBuy(1);
+            return goTo("buying");
+          }
+          return end(false, `bazaar buy failed (${why})${CANT_AFFORD.test(why) ? ": not enough coins in your purse" : ""}`);
         }
         opts.log("GRAB", `${item.label}: bought ${h.bought()} for ${Math.round(h.spent())} coins`);
         g.source = "bazaar";

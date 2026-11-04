@@ -3,6 +3,8 @@ const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const far = process.argv[3] === "far";
 let now = 1e6; Date.now = () => now;
+// RAND=0.1: clockwise round the ring (0.9: counterclockwise), and a fixed roof edge offset
+if (process.env.RAND) Math.random = () => +process.env.RAND;
 const logs = [];
 const handlers = {};
 global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
@@ -80,6 +82,7 @@ const warps = [];
 global.etherwarp = { stop() { warpReq = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail,
   pathfindTo(x, y, z) { if (warpFail) return false; if (quickFails > 0 && (!process.env.LOOTFAIL || z === 551)) { quickFails--; warpFail = true; return false; } if (!warpReq || warpReq.k !== `${x},${y},${z}`) warpReq = { k: `${x},${y},${z}`, at: now + 200 }; if (now < warpReq.at) return false;
     if (Math.floor(P.x) !== x || Math.floor(P.z) !== z) { P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; warps.push(`${x},${y},${z}`); } return true; }, findPathAsync: () => ({ status: () => "no_path", result: () => null, error: () => null, cancel() {} }) };
+require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, z: t.z }; P.y = t.y; }, now: () => now });
 let mainH = null, mods = [];
 global.module = undefined;
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); } }; mods.push(mod); return mod; }, export: (h) => { mainH = h; } }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }

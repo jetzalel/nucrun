@@ -28,7 +28,9 @@ The **Governor** (`governor/`, details in `governor/README.md`) queues the modul
 `node dev/build_nuc_run.js`: every module file becomes `<prefix>_<file>.js` (jungle, precursor, goblin, divan, bal,
 placer), wrapped in a function so `governor/main.js` hands each module its own `require` and its own script store
 keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
-`governor/*` as is. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
+`governor/*` as is. Polinex uploads take at most 40 files per script folder and the build fails past that: a file
+that's the same in several modules goes in `SHARED` (build and `governor/main.js` both) instead of being copied per
+prefix. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
 The standalone module folders keep working on their own.
 
 - The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events, plus `signal` events for
@@ -50,7 +52,8 @@ The standalone module folders keep working on their own.
   module was tuned: run it in game, grep the tag, read what happened tick by tick.
   In the bundle the per-tick lines only run with the Nuc Run page's **Detailed Trace** setting on (`script.detailedTrace()`
   from the store shim); turn it on before recording a run to tune from.
-- `travel.js`: **shared travel, identical in every module** (see below).
+- `travel.js` with `zones.js`, `pathq.js`, `routemem.js`, `terrain.js`: **shared travel, identical in every
+  module** (see below).
 - `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
   Precursor, Goblin, Divan; see below). It `require`s `./travel`.
 - `solver.js` (Divan only): treasure spots and metal detector maths.
@@ -104,43 +107,74 @@ is made, `stats.step(name)` from `enter()`, and `stats.end(ok, reason)` in `fini
 `polinex.d.ts` in the game's scripts folder is regenerated each launch and is the authoritative API reference
 (more current than the web docs).
 
-## Shared travel (`travel.js`)
+## Shared travel (`travel.js`, `zones.js`, `pathq.js`, `routemem.js`, `terrain.js`)
 
-Every module that travels has a byte-identical copy. **Edit one, copy it to all, and check the md5s match.**
+Every module that travels has byte-identical copies of all five. **Edit one, copy it to all, and check the md5s match**
+(the build fails otherwise).
 
 ```js
-const trip = createTravel({ log, walk, walkRange, landing, distance, arrived, nextLanding?, noEtherwarp?, noWarpZone? });
+const trip = createTravel({ log, walk, walkRange, landing, distance, arrived, nextLanding?, noEtherwarp?, noWarpZone?, allowQueenDen? });
 trip.begin();
 // each tick:
 const res = trip.tick(); // "moving" | "arrived" | a failure reason string
 trip.stop();
 ```
 
-`noEtherwarp` is `true` or a function read every tick. When it turns on mid-trip, travel cancels its route checks,
-leaves the planner and walks from where it is (Jungle's locate trip passes `temple.inside`).
+**Plan, check, then run it ourselves.** Nothing plans on the game thread any more (no `nav.walkTo`, no
+`etherwarp.pathfindTo`, no `nav.distances` in normal travel):
 
-`noWarpZone` is a flat box `{ name, x0, x1, z0, z1 }` the server won't teleport into (Jungle's guardian trip: the
-temple plus a margin, from `TEMPLE_BOX` in `jungle_temple/run.js`). Inside it the trip only walks a route planned with
-`allowEtherwarp: false` and followed with `nav.followPath`, because `nav.walkTo` plans with Polinex's Pathfinding
-Engine, which blends in Instant Transmission. It also drops every item use the trip sends and swaps a teleport item
-in hand for a harmless slot. Warps toward a goal inside it aim for a floor just outside its edge, then the trip walks on.
+1. A round of planning asks, in order: a **kept route** (`routemem.js`) that passes within 4 blocks of us; an
+   `etherwarp.findPathAsync` route to the landing when it's loaded and within 90; an `nav.findPathAsync` walk
+   (`allowEtherwarp: false`) to the goal within 110; a leg **part way**, toward the furthest point (loaded, within 80)
+   of a walk search over the recorded terrain (`terrain.js`); the old hop scan (fan of columns plus goal rings,
+   priced with `nav.distancesAsync`). Each answer is cut to start at the node nearest to us.
+2. Every route is **checked** (`zones.vet`) against the trip's zones before anything moves. A route that fails is
+   not taken, and that request isn't asked again until we've moved 12 blocks or 8 s have passed.
+3. The route **runs** one piece at a time: walking stretches with `nav.followPath`, each warp with
+   `etherwarp.etherwarpTo` on its landing (re-checked first). A walk that fails, stops short, goes 5 off the route or
+   stops moving drops the route and plans again from where we are.
 
-How it moves: while the target is far or its chunks are unloaded, `nav.walkTo` hops onto scanned standable blocks
-toward it (a fan of columns plus rings around the goal, priced together with `nav.distances`). Once the landing is
-loaded and within range, Polinex's full planner (`etherwarp.pathfindTo`: walk + etherwarp + Instant Transmission)
-takes over. Long whole-way routes are only checked off-thread (`nav.findPathAsync`, `etherwarp.findPathAsync`).
-Pricing blocks the game, so it only runs when hops are needed: past 60 blocks it waits up to 1 s for the whole-way
-check first, within 60 the straight walk goes first and hops are priced only if it fails.
+While a leg part way runs, the **next leg is planned from where it ends** (Polinex's planners take a `from` support
+block) once we're within 30 of that end or on its last warp, again at 12 if the first try found nothing, and taken as
+the leg ends (walks hand over 3 before their end). The terrain search runs once per trip: later legs carry on along
+the same path while they start within 8 of it. A walk more than 1.8x the straight line (or 40 longer) is refused
+unless it's the only way to the goal from there (no warp can do better, e.g. the temple's maze), and a running route
+that takes us 15 further from the goal than the closest it got is dropped (except one taken as the only way), and
+where it was closest becomes a **dead end** for the lobby (zones.js `noVia`, 10 around, 8 up or down): legs part way
+don't route through it, the terrain search treats it as blocked, and the hop scan prices spots around it first (as
+it does for the den). A planned route that gets 20 further from the goal than its best node doubles back and isn't
+taken, and legs part way may be at most 1.5x the straight line. Dead ends and doubling back are let go for a round
+after one that found nothing, so they can't strand a trip. While walking with warps allowed, an etherwarp route for the rest is asked every 1.5 s and taken when it
+saves 1.5 s. Polinex's own `etherwarp.pathfindTo` is only the last resort: after two empty rounds, with the landing
+loaded and in range, and no zone within 40 of us or the goal (it plans its own route, which nothing can check).
+Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 20 s stall timer ends a trip.
 
-It never gives up just because nothing is walkable: with no walkable hop left it tries the planner on the goal (when
-in range and loaded), then an etherwarp route to the scanned spots nav couldn't price (`etherwarp.findPathAsync`, a
-warp onto one is a stepping stone and hopping carries on from there), then rescans wider after 1.5 s. Only the 20 s
-stall timer (`stopped getting closer`) ends a trip. Every `nav.walkTo` blocks the game ~150 ms while it plans, so
-travel avoids walks nav is likely to fail (a bare point only when nothing ahead is loaded, no repeat of a failed
-whole-way walk from the same spot) and empty rescans back off up to 6 s. A planner miss close to the goal (under 40
-blocks) retries after 2 s instead of waiting to get 20 blocks closer. `distance()` decides progress and retries,
-so give it the height too when the target is above or below (Goblin's king). travel.js registers its own `chatReceive` hook for
-`You cannot use this item here!` and walks 8 blocks closer before warping again when it sees it.
+- **One query at a time** (`pathq.js`) for the whole script: queued native queries hold Polinex's planner mutex,
+  and the game thread waited behind them. Etherwarp queries get 3 s, walks 5 s, then they're cancelled.
+- **Zones** (`zones.js`): the Goblin Queen's crystal (30 around the scanner's queen point, plus 15 around spots
+  where the sidebar said "Goblin Queen's Den" while the scanner had no queen) is no walk and no landing, dropped for
+  Goblin's own trip (`allowQueenDen`) or a goal inside it. The **Jungle Temple's bomb zone** (the scanner's
+  `bounds`, logged once per lobby as `ZONE ... bomb zone`) is no landing and no casting; with no bounds, the module's
+  `noWarpZone` box (Jungle's fitted `TEMPLE_BOX`) stands in. A goal inside it gets warps onto a floor 3-14 out from
+  its edge, then a plain walk. A refused teleport ("You cannot use this item here!") adds no casting within 8 of
+  where it happened and no landing within 3 of its target, for the lobby.
+- Inside a no-cast zone the trip walks only, drops every item use it sends and keeps teleport items out of hand.
+  Within 20 of any zone it switches the **Pathfinding Engine's Instant Transmission** off (`module.get(...)`
+  `.getSetting(...)`) and back on past 30 or when the trip ends; a run that dies with it off gets it switched back
+  on by the next load (store key `travelInstantTransmissionOff`).
+- **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
+  time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
+  lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.
+- **Recorded terrain** (`terrain.js`): `world.blank(...).record(6, 0)` keeps the Hollows we pass in memory (one
+  byte per block, y 30-190), and a weighted A* over it (6 ms per tick, at most 1.5 s, 24 around start and goal
+  flat and 12 above and below) picks where a leg part way should head. Chunk columns copied out with `window()` are
+  kept for the lobby (up to 400, re-read after 5 s if they had unrecorded blocks). The order of `window()`'s y and z is checked against
+  the live world once (`TERRAIN saved world window order`). Without it, legs part way use the hop scan.
+
+`noEtherwarp` is `true` or a function read every tick; when it turns on mid-trip, a route with warps left is
+dropped and the trip walks from there (Jungle's locate trip passes `temple.inside`). `distance()` decides
+progress, so give it the height too when the target is above or below (Goblin's king). `nextLanding()` is asked
+when the planner has no route onto the landing.
 
 ## Structure scanner anchors (`locate.js`)
 

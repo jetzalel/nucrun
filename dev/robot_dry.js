@@ -19,6 +19,8 @@ global.player = { pos: () => ({ x: 9, y: 60, z: 9 }), x: () => 9, y: () => 60, z
   resetWASD() {}, setKey() {}, health: () => 20, onGround: () => true, motionX: () => 0, motionZ: () => 0, prevX: () => 9, prevZ: () => 9, yaw: () => 0 };
 global.entity = { near: () => [{ ...R, player: false }], byId: () => R, mouseOver: () => R, visiblePointOn: () => ({ x: R.x, y: 61.4, z: R.z }), interact: () => true };
 global.rotation = { generalRotateToVec() {}, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+// shared travel reads the structure scanner and the sidebar when a trip begins
+global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.nav = { walkTo: () => true, finished: () => true, failed: () => false, awaitingPath: () => false, stop() {} };
 global.etherwarp = { pathfindTo: () => false, failed: () => false, pathfindFailed: () => false, stop() {} };
 global.world = { isSolid: () => true, blockAt: () => "minecraft:stone", canWalkBetween: () => true };

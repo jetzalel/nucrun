@@ -1,5 +1,366 @@
 # Changelog
 
+## 2026-11-04: Lobby memory for built-in keepers and a covered orange
+
+- **Divan: spots no planner left from are kept for the lobby.** All four keepers in one lobby were built in by a
+  player; each leg spent ~3s on failed planner tries and a step-off before casting out (keeper legs 20.6s). A leg
+  starting within 2.5 of such a spot now casts straight out at once. The step-off handling also runs before
+  anything plans the leg.
+- **Jungle: a waypoint every warp missed but the walk reached is walked to straight away** for the rest of the
+  lobby (orange built over at (575, 81, 440): 3 failed warps, ~4s every run, then the same walk). Server refusals
+  (the temple's zone) don't count.
+- **Divan: the last hand-in is remembered too.** The fourth keeper answers "You found all of the items!" instead of
+  his "returned" line, so a retry thought his tool was still owed and sent the detector macro after it (257s, 03:08).
+  That line now marks all four handed in; a retry goes straight to the crystal, and may warp there.
+- **Divan: the claim leg casts out of a trapped spot** like the keeper legs (03:07: the walk to the crystal from
+  inside the diamond keeper's pit failed twice and the run stopped).
+- **Divan: walled in, the rim cast goes first.** From a pit the far keeper landing is out of sight; each far cast
+  failed 1.5s before the rim cast worked (03:25).
+- **Jungle: the walk memory matches orange on x and z only.** A retry after a failed skip read orange a block higher
+  and warped 3 times again (03:29, 8.4s).
+
+## 2026-11-04: Divan remembers its hand-ins, steps off a keeper spot it can't plan from
+
+- **Keepers already handed their item stay handed in for the lobby** until the crystal is claimed. At 01:59 the
+  diamond leg failed and the retried run forgot that gold, lapis and emerald were already in. It looked for them in
+  storage, then sent the detector macro after them for 360s (they no longer exist), and Divan was skipped. A retry
+  now skips the storages and the hunt for items already handed in and goes straight to the keeper still owed.
+- **A keeper spot neither the warp planner nor the walk can start from is stepped off** (0.7s toward the mines'
+  middle), then the leg is planned again before the run gives up (emerald's spot at (755.5, 91, 423.5): both failed
+  in under 0.3s, three times).
+- **Walled into a keeper's pit, it warps out.** A player had built the Keeper of Emerald into a 1x1 hole with only
+  his head showing, and the warp onto his floor landed in it. When every side at feet height is solid, one direct
+  etherwarp cast onto the nearest rim block (it aims at the block, so its side face is enough) gets out before the
+  leg is planned again.
+- **Hands in from above when his body is in reach.** In that lobby the warp landed on the rim 2 above the emerald
+  keeper, and the floor rule walked us down into the pit. Now, above his floor with any part of his body (his head
+  too) within 3 and in sight, it hands in from where it stands, aimed at a visible point on him (or the point of his
+  body nearest the eye). Below his floor (gold's pit) and the roofs ~7 up still go back to his floor as before.
+- **A walled-in keeper's warp aims at the rim above him.** With no open block beside him on his floor, the warp fell
+  back to his own column, the bottom of the pit (02:39). It now picks a rim block within 2 of him whose stand puts
+  him in body reach, and hands in from there. The pit warp-out also fires with 3 solid sides, not only 4.
+- **Straight casts out when the step-off doesn't help.** 02:52, after the lapis hand-in: the warp planner and the
+  walk both failed in under 0.3s from his floor and after the step-off. Now it casts straight at the next keeper's
+  landing, then at up to 3 higher floors within 6, and plans the leg again. A leg that turned into a short walk after
+  a step-off waited out the 25s keeper timeout; the walk is asked for again now.
+
+## 2026-11-04: No shuffling at the nucleus, Bal not left while he's up
+
+- **Saved routes no longer start with a pile of points on one spot.** Every re-save added another start point at
+  the mid-air spot where `/warp nucleus` drops you, and the walker shuffled on them for 2s, then dropped the route
+  (Bal 01:18, Divan 01:22: Divan's trip went 5.6s to 19.4s). Back-to-back walk points within 0.75 of each other keep
+  only the later one.
+- **A walk that hasn't left its start after 1s is handed to the walker again** from the points ahead, instead of
+  waiting out the 2s stuck timer and forgetting the route.
+- **A saved route that drops you off its walk twice is forgotten.** Goblin's route fell into the hole at
+  (498, 109, 537) by the nucleus on 2 of 3 replays, about 4s each to warp back up.
+- **Bal: the target switching to a new cube isn't his death.** At 01:30 the lock went from his roaming cube to a new
+  flat-200 cube on his spawn and called it "snapped onto his spawn: killed". He then taunted, but the 30s "dying"
+  hold kept the fight off, and after 15s he was set aside while up. A snap now needs the same cube id, and a taunt
+  after the snap (other than "You cannot best me!", which also comes with his death) clears it.
+
+## 2026-11-03: Crystal Placer lands on the box roofs, random direction round the ring
+
+- **Etherwarps onto each crystal box's roof**, Bal style: the top barrier row's edge nearest where you are, a random
+  block along it (-5 to +5), then the claim click on the roof block 2 in from there (up to 2 toward the middle).
+  A landing that isn't barrier with two blocks of air over it tries the next block along. A failed roof warp warps
+  onto the floor beside the box, and that failing walks, as before.
+- **Clockwise or counterclockwise, 50/50 per run** (user). Still nearest box first, then on round the ring in that
+  direction; skipped slots and the second pass carry on the same way.
+
+## 2026-11-03: Kept routes that replay cleanly, Goblin warps to the den
+
+From the 09:20-10:42 logs (14 loops):
+
+- **A warp that lands on the goal is recorded.** The trip ended before that warp's piece did, so the kept route
+  ended with a walk up to the goal instead (Goblin's den roof, Bal's ledge, both on barriers). Every replay
+  then failed at "nav failed ~24 from the walk's end" and planned again.
+- **A route may turn back as far as its own nodes do.** The runtime "turned back" check (15 past the best) now
+  adds how far the route's planned nodes back off. Divan's 15s kept route loops once and was dropped every
+  time (then 20-40s of searching, one run 79s). A relaxed route that was allowed to double back was dropped
+  the same way 1.5s later and its start marked a dead end.
+- **Kept routes lose their loops.** When a trip comes back within 2 blocks of a spot it already stood on, the
+  detour between is cut before the route is kept (routemem `cutLoops`).
+- **Goblin warps to the den when that's faster than walking the planned route first.** The planned walk winds
+  (~630 blocks, 14-35s to get within 60 of the claim spot). It's now priced to the warp hand-off plus travel at
+  8 b/s against warping the whole way, and only followed when it still wins by 2s.
+
+- **Walking first, warps where they earn it** (user: "walking with etherwarp", not the other way round). Every
+  round asks for the walk first and takes it outright when it's within 1.3x of straight. Otherwise the warp
+  route is asked too and priced with 2.5s on top of each warp (`WARP_PENALTY_S`), so it only wins on climbs,
+  gaps and winding walks. Hop scans try walk spots before warp spots, the "warping the rest is quicker" switch
+  mid-walk uses the same price, and short warps (<12) are walked whenever a short walk does it, not only when
+  mana is tight.
+
+- **Backing out of a pocket.** A spot where a whole round of planning finds nothing at all (every planner says
+  no_path, Polinex's pathfindTo too) makes the trip go back to where it stood 4-45 blocks before, by a lobby-wide
+  trail of spots (Bal started where Divan got stuck), and marks the spot as a dead end. 10:55-11:04: Divan failed
+  4 runs in a one-block drop at (707, 128, 374) and Bal twice after it. Harness mode `trap`.
+
+- **Walks that dive through the caves lose to warps.** A walk dipping more than 15 under both its ends
+  (`WALK_DIP`) is turned down by a strict round, and never taken outright without a warp route to weigh it
+  against. Hop scans try near straight walks (<=1.8 per block gained) first, then warps, then walks that wind.
+  11:18-11:3x, first runs of a new lobby: Goblin walked from the nucleus y109 down to 68 (50s trip), Jungle 106
+  down to 74 (53s, one retry) and later to 59. Harness mode `dive`.
+
+- **No instant transmission on climbs.** Polinex's walker casts instant transmission along a walk, and it lands
+  ~12 out wherever the player looks, not on the path. Jungle 11:45: three hops off a climb from the nucleus
+  left it at y109 under the y116 ledge it was walking to; it walked into the cliff and fell to 75 (a cave hole
+  it took 25s+ to leave). The setting can't be reached (`module.get("Pathfinding Engine")` is null: it's a
+  settings page, not a module), so while a walk has a node within 20 (flat) more than 2.5 above or below us
+  its item uses are dropped like inside the temple's no-cast zone. Our own warp casts clear the flag first.
+  Harness mode `climb`.
+
+- **Jungle skip stands where it should again.** The off-thread pass moved the skip's walk to the stand point onto
+  the shared walker, whose planned path ends on a block centre: every skip since stopped ~1.2 short ("settled
+  1.1-1.3 from the stand point, going with it", was 0.06-0.26 "in place" before) and the coasting release never
+  ran. The old lobby got away with it; a new one (12:18) also landed half a block sideways and the first mount
+  missed all 12 clicks. That walk is Polinex's nav.walkTo again (the walker released first).
+
+- **Long climbing walks are weighed against warps, and a fall off a walk is caught at once.** New lobby 12:18:
+  all three Precursor trips (and Goblin and Jungle earlier) took an 80 block, 10 node walk out of the nucleus
+  outright and fell 30-40 off it (Polinex's follower cutting a ledge corner between sparse nodes), then spent
+  15-25s climbing back. A walk over 40 blocks that rises or drops more than 4 is no longer taken without the
+  warp route priced against it (flat long walks still are), and a walk is dropped the moment we're 5 under the
+  lower end of its nearest stretch ("fell N under the walk"). Harness mode `fall`; `climb` now uses a 4 high
+  hump.
+
+- **A next leg that comes back past us is joined where we are.** Jungle 12:3x: the leg into the temple's maze ran
+  on 4s down a corridor, then the walk to the guardian (planned early, from that leg's end) came back up past
+  where we'd been, ~8s lost. While walking, a ready next leg with a node within 4 of us is taken from its
+  furthest such node. Harness mode `overshoot`.
+- **The bundle is capped at 40 files** (Polinex's upload limit; it was 42). `grab.js`, identical in Jungle, Goblin
+  and Precursor, is shared (`shared_grab.js`, in both SHARED lists), and the build fails past 40.
+
+- **A walk that only shuffles in place is given up after 2s.** A player's log (19:11): a kept route's first walk
+  out of the nucleus never got going, the follower jittered +-1 block for 35s; the 1 block "not moving" test kept
+  resetting, so only the 20s trip stall caught it, and the retry replayed the same kept route. A walk now has to
+  get 3 blocks (`STUCK_RADIUS`) from where it was 2s before, else it's dropped (the kept route with it) and
+  planned again. Harness mode `jitter`.
+
+- **Warp shortcuts on walks, and walks priced by terrain.** 2.6k one-second walk samples from two players' logs:
+  walking without instant transmission runs ~5.5 b/s whatever the climb (12 b/s was the estimate, which only
+  holds where its hops fire), drops past 3 slow it to ~3.9. A walk's cost is now weighted that way
+  (`walkCosts`: stretches where instant transmission is held back x2.2, big drops, jump nodes as a guess) for
+  every walk-or-warp choice. While walking, the furthest node of the walk one warp can reach (55 straight)
+  whose weighted walk there is 20+ more than the straight line is checked with a one-warp plan and taken when
+  it's exactly one warp, then the walk goes on from there (user: walking first, warps where they cut a good
+  chunk). Harness mode `zigzag`; `climb` now only offers one-warp shortcuts.
+
+- **A warp is priced 4s over its own time (was 2.5).** With walks priced by terrain, 2.5 let warps win 10 of 47
+  walk-or-warp leg choices (11-03 12:37 on, 7 of them Goblin: one trip from the nucleus took 13 warps); 5 would
+  have let none. 4 keeps the climbs where each warp saves ~4-5s. Two harness expectations follow the walkier
+  routes (the maze is entered by a relaxed walk; a replay may take up to the first trip's time).
+
+- **Divan waits for the sidebar to say Mines of Divan before handing the hunt to the detector macro.** 14:49: the
+  trip "arrived" on the area's edge (inside the mines' floor area, sidebar not updated yet), the handoff went 0.1s
+  later, Polinex's macro answered "start failed", and the retry did the same: divan skipped. The handoff now waits
+  up to 5s for the sidebar; past that, or if the macro still won't start, it hunts with our own detector instead
+  of failing the run. Harness modes NATIVE=lag and NATIVE=startfail.
+
+- **Bal: a kill that isn't ours stops the claim clicks.** 15:17: another player did most of the damage, the first
+  claim click got "You haven't earned this Crystal! Come back when you have!", and the run clicked 8 more times,
+  travelled back from a warp to the nucleus and clicked again until paused. That reply now sends it back to the
+  fight loadout to wait for his next spawn (counted as a recovery, so it can't loop). Bal harness NOTEARNED=1.
+- **Jungle green/orange: a try that warped part way and missed steps closer.** 15:21: orange was planned as two
+  warps, the first landed, the second missed from there, and three landing blocks were tried from that spot ~4s
+  each (15s); the 4 block step closer landed at once. Now one alternative landing per spot, none after a try
+  that moved us, and the step is taken from where the try left us (it walked back toward the old spot before).
+  warp_dry landing `midmiss`.
+
+- **Shortcuts take the first warp of a longer answer, and a late "better" warp route is cast from here.** By
+  15:58 only 6 of 133 shortcut checks were one warp (127 came back as 2-4 warps), and Goblin's mid-walk switches
+  to warping came back 4-5 behind us and were dropped as stale, so a 211 block trip walked 25s. A shortcut answer of
+  several warps now uses its first one when it lands back on the walk further along (within 2.5 of a node, still
+  cutting 20); a "better" route planned up to 8 behind us casts its first warp from where we are. Harness modes
+  `zigzag2` and `slowplan`.
+
+From a friend's log (11-03 00:05-00:52, one lobby, the build before the first-warp shortcuts):
+
+- **Jungle orange: no hop into the temple.** In that lobby orange is out of green's sight, so the planner gives a
+  2-3 hop chain. 3 of 13 chains hopped inside the temple box first and the server answered "You cannot use this
+  item here!" each time (one run walked the long way into the temple and was paused). The walker now takes a
+  `noLand(block)` check: a plan that opens with such a hop fails without casting (the run steps 4 and asks again),
+  and a later bad hop runs the hops before it and plans again from there. A refused hop's landing is remembered
+  for that waypoint (within 2), and every hop that never lands is logged with its block.
+- `walker_dry`: a plan opening with a forbidden hop, and one with a forbidden later hop.
+- **A late "better" warp route is cast from here up to 12 back (was 8).** Their Goblin trip dropped one planned
+  8.3 back and walked on 1.5s more before the next one came.
+
+From the 19:00 log (two Goblin trips paused after ~40s standing still):
+
+- **Going back after two empty rounds at one spot.** Going back to where we stood was skipped whenever any walk
+  had been found from here, even one turned down as the long way round. 19:02: a cave pocket at y46, 126 out,
+  every walk on 263-329 blocks for 23-27 straight, 15s of the same round. Now two empty rounds at a spot go back
+  anyway.
+- **The warp planner can't start here: step back, no dead end.** 19:06: after a kept route's warp didn't land
+  twice, every warp plan from (407, 104, 682) said "Start or goal is not standable", and the walks were 314-331
+  for 67-77 straight; 16s still, then the retry stood there again. A planner that can't start from where we stand
+  now walks back along the trail and plans from there, without keeping the spot out as a dead end.
+- `travel_dry` pocketwalks and unstandable.
+- **A warp that didn't land is cast again from where it was planned.** 19:06, 19:11 and 19:12 all stalled the same
+  way: goblin's walk stopped 2.6 short against a wall at x 407.30, and both casts onto (388-391, 92-100, 715) went
+  nowhere ("no reason seen"). The second cast now steps back to the planner's cast spot first, when that's 1.5-8
+  off (a late "better" route keeps its original spot for this).
+- `travel_dry` castspot; the miss test also accepts the step back.
+- **Going back never returns to a spot it was stuck at.** 20:15 goblin, beside the Goblin Queen's area (every warp
+  route's first hop landed inside it): stuck at (455, 666), went back 6 to (457, 661), stuck there, went "back" 6
+  to (455, 666) again, then once more; 14s before a walk out was found. A retreat now skips trail spots within 8 of
+  anywhere the trip got stuck, so the first one goes 8+ back.
+- `travel_dry` widetrap (the old code went back to its first stuck spot and never got out).
+- **After a fall, warp back up first.** 20:30 goblin: the kept route's first walk dropped ~30 into a cave hole by the
+  nucleus. The round planned mid-fall (its warp route then started 19 back and was dropped), and every plan from the
+  bottom went deeper (y 74, 57, 46, 42) until it stood still at y 45 and the health check stopped it at 9.4. Now no
+  round starts until we've landed (3s at most), and the first one asks one warp straight back onto the walk node we
+  fell from (kept as a warp, never swapped for a walk).
+- `travel_dry`: a plan's first node is where we stand (the fall test never really arrived: every route from the
+  bottom read as starting 30 back); the fall test now needs the warp back up and the arrival.
+- **Frozen in place: jump loose.** 20:46 goblin: the kept route's walk came down to (444.30, 73.88, 670.30) and the
+  player didn't move a hair for 60s over three tries: 15 walks started and were dropped as "not 3 from here in 2s",
+  every warp route on hopped into the Goblin Queen's area. A walk that didn't move 0.3 at all, twice at one spot, now
+  turns toward the last trail spot 2-12 back (else a direction that changes each time), holds forward and jumps for
+  0.9s, then plans again; up to 3 times a trip.
+- `travel_dry` frozen.
+- **Can't afford the stock of ten: buy one.** 20:44 precursor: sacks empty, the insta-buy of 10 apparatus (~13.5M)
+  got "[Bazaar] You cannot afford this!" and the run stopped. The shared grab (jungle keys, goblin eggs, precursor
+  apparatus) now buys just one for this run when the bazaar says that, and says "not enough coins in your purse"
+  when even one is too much.
+- `grab_dry` poor and broke.
+- **The warp back up after a fall isn't turned down as doubling back.** 21:42 goblin fell off the same nucleus edge
+  as 20:30 (498, 100, 537); the warp back up was found and then refused ("doubles back 28 blocks"), so it planned
+  on from the cave floor again.
+- **The Goblin Queen's circle stops 30 above and below her point (user).** Her r30 circle had no height limit, so a
+  landing 25-45 under the den (y 75-94, her point y 120) was refused, and from the pocket west of her (419, 97, 663)
+  every warp route on had one. Now it's y 90-150 there; walk lines wholly above or below that band never enter it.
+  Dead-end zones (which already had a height) now get the same treatment for walk lines. A trip that sees "Goblin
+  Queen's Den" on the sidebar logs it once, so a route the new limit lets under her shows up.
+- **A spot the warp planner can't start from is still a dead end once its rounds came up empty.** 21:58 and 22:03
+  goblin both lost ~20s in the pocket west of the queen (423-441, 95, 668-672): the step back skipped the dead end,
+  and each trip walked in again 10 off the last one. Only a first-round "can't start" skips it now.
+- **A warp that didn't land doesn't turn the walk behind it into dead ends.** 22:42 divan (new lobby): the kept
+  route's tunnel walk to (681, 113, 503) cast onto (704, 112, 502) twice with no landing, then three steps back
+  along the tunnel each kept a dead end, so the tunnel the first trip arrived by (24.6s) was out for the lobby and
+  the next trips walked round (26.5s walks). For 30s after a warp miss, going back keeps no dead end. And the step
+  to the planned cast spot before the second cast now starts at 0.8 off (that cast was 1.4 off; the first trip's,
+  which landed, was cast from the planned spot).
+- **No terrain search point down into the caves for a goal far above.** 22:53 goblin's den leg (new lobby, king y84 at
+  (414, 586), den roof y135 188 off): the recorded blocks led to search points at y77, 66, 69, then a 9-warp route
+  doubled back to near the king to get out; 25s. A goal 20+ above now skips a search point 3+ below us and takes
+  the hop fan toward it instead.
+- **Six steps back a trip, not three.** 22:55 divan, just after a reload wiped the lobby's kept routes and most
+  recorded blocks: three went on the first dead spots, then 17s standing still on a hill with none left.
+- **A fall sets the route aside instead of dropping it, and the warp back up reaches 60.** 23:25 divan fell off its
+  kept 11-warp route (10.4s when kept) at (534, 101, 507) by the nucleus: the warp back up worked, but the route had
+  been forgotten, and the trip took 93s planning afresh. A fall now keeps the kept route (the follower slipped, the
+  route is fine), so the next round joins it again from the spot we warped back onto. 23:29 precursor fell ~41 down
+  at (528, 100, 538), past the 45 the warp back up allowed, and wandered the caves for 100s; it now allows 60.
+- **Kept routes don't walk past a warp's landing and warp back onto it.** 11-04 divan's kept route walked 8 nodes
+  to (664.5, 96, 506.5), then warped back onto (651, 94, 507), 3.5 off a spot it had just walked through, then on
+  south from there, every replay. `routemem.cutBacktracks`: a warp landing within 4 (and 2 up or down) of an earlier
+  node of the route, when that saves 6+ blocks of walking, turns into: walk to that node, step onto the landing, go
+  on. Applied when a route is kept and when one is replayed. Loops coming back within 2 were the only ones cut.
+- `routemem_dry` (new).
+- **A slow kept route gets one fresh plan.** A kept route is always replayed first, so a slow one is never beaten:
+  after the 00:12 reload wiped the lobby's routes, divan kept a 19-warp zigzag (38.6s, then 21.0s) where the old one
+  took 10.4s. A kept route slower than 12 b/s over its straight distance is skipped once (for that whole trip) and
+  the trip plans afresh; routemem keeps whichever of the two was faster.
+- `travel_dry` slowkept.
+
+## 2026-11-02 (later): Travel: mana, warps that miss, kept routes
+
+From the 21:20-21:29 loops: Divan took 37.7s instead of ~11s because a kept 18-warp route was cast from 250 mana
+(each warp ~81, regen ~39/s). Warps cast short of mana never landed, and 4 routes plus the kept one were dropped.
+
+### Changed
+- Travel reads mana off the action bar and doesn't cast a warp it can't pay for. While it waits on mana at a warp,
+  a walk is looked for in the background (once per 15 blocks moved). It's taken only when it gains faster than
+  warping at regen pace (regen learnt off the bar). Once there's mana for two warps, a walk with 25+ blocks left
+  is cut short and planned with warps again.
+- Mana tight (under 6 warps' worth): a warp route is weighed against a walk to the same place on time, with the
+  wait for its warps' mana priced in and two warps kept in hand; the quicker one is taken. Warps gaining under 12
+  blocks are walked where a walk at most 2x as long (or +8) does it. "Warping the rest beats walking" prices mana too.
+- A route that starts more than 4 blocks back from where we are when it comes in (the walker hopped ahead with
+  Instant Transmission meanwhile) is planned again from here instead of walked back to.
+- A route that only broke a preference (long way round, doubling back) is remembered for 8s from where it was
+  asked: a strict round doesn't ask for it again, and a relaxed one takes it without a new query.
+- Kept routes and terrain paths are reused for a goal up to 10 blocks off (Bal's stand moves between runs), and the
+  rest is planned from where the replay ends.
+- Planning ahead: between runs only (no trip for a second, standing still within 30 of the nucleus or loot spot), the
+  shared travel searches the recorded terrain from the nucleus and the loot spot toward each area's scanner point,
+  once per area and spot per lobby, in the same 6ms slices a trip uses. A search cut off part way carries on next
+  time. The first trip there in a lobby heads its first leg along that path instead of standing ~1.5s on a search.
+- A walk that only leads to where the next warp is cast from is skipped within 3 blocks (and about level): the
+  warp goes from here. If the landing can't be seen from here, Polinex finds its own way.
+- Goblin no longer blocks the game thread on Polinex's planner: its claim spots are priced with
+  `nav.distancesAsync` through the shared query queue (`crystal.planSpots(..., { walkPrice: "async" })` +
+  `crystal.priceAsync`; the straight line's best spot until the prices come back), and its three den-route queries
+  go through the same queue. The synchronous `nav.distances` waited behind background searches and froze the game
+  up to 1.2s as the den loaded in. Other modules keep the synchronous pricing.
+- Off the game thread: new shared `walker.js` (in SHARED) with nav's / etherwarp's method names. Every module's own
+  walks (`nav.walkTo`) and planner warps (`etherwarp.pathfindTo`) now plan through the shared query queue
+  (`nav.findPathAsync` / `etherwarp.findPathAsync`) and run with `nav.followPath` / `etherwarp.etherwarpTo`; a short
+  walk the async planner turns down still gets `nav.walkTo`'s own try. Divan's hunt prices its stand spots with
+  `nav.distancesAsync` in a new `price` phase (no more sync `nav.distances` / `nav.canReach`), and Divan, Precursor and
+  the Jungle skip price claim spots with `crystal.planSpotsLater`. `dev/walker_dry.js` tests the walker; the module
+  harnesses keep modelling Polinex's own walkTo / pathfindTo through `__nucWalkerLegacy`.
+- A warp that doesn't land in 2s is cast once more before the route is dropped. One that lands within 2.5 of its
+  block (the ray hit a neighbouring face) counts as landed.
+- Kept routes: joining at a warp's landing no longer warps onto our own feet, and a join with nothing left is
+  skipped (Divan replayed a 2-node leftover 10 times). A replay that ends short isn't joined again from there.
+  The lobby check takes a majority of the scanner's points, and every forgotten route is logged with its reason.
+- A trip its module stops within 30 of the goal (Jungle: the guardian in sight) is kept like an arrival.
+- Terrain search paths are kept for the lobby: trips from the nucleus no longer stand ~1.5s on the same search.
+- Walks too long even for a relaxed round aren't asked again for a while (Goblin re-asked an 8x walk, ~1s a round).
+
+## 2026-11-02: New travel engine: plan, check, then run it ourselves
+
+From the 10-17 to 11-02 logs (2,792 trips): ~600 "You cannot use this item here!" (mostly Jungle) and the rare den
+kicks all came from routes Polinex planned and ran on its own, ~1,400 s of client freezes came from planning on the
+game thread behind our own background queries, and 58 failures were hops that found nothing walkable far out.
+
+### Changed
+- `travel.js` is rebuilt around Polinex's background planners: every route comes from `etherwarp.findPathAsync` /
+  `nav.findPathAsync` (or a kept route), is checked against the zones, then run piece by piece with
+  `nav.followPath` and `etherwarp.etherwarpTo`. `nav.walkTo` and `etherwarp.pathfindTo` are only last resorts. Same
+  `createTravel` options, so no module changed. Details in AGENTS.md, "Shared travel".
+- Four new shared files, identical in every module that travels and listed in the build and `governor/main.js`:
+  `zones.js` (the den, the Jungle Temple's bomb zone, refused teleport spots), `pathq.js` (one native query at a
+  time for the whole script), `routemem.js` (legs that arrived, replayed for the rest of the lobby),
+  `terrain.js` (the Hollows recorded as we move, searched for where a leg part way should head).
+- The Jungle Temple's no-warp area is the structure scanner's bomb zone (`bounds`) when it has one, logged once per
+  lobby next to the fitted box, which stays as the fallback. No warp lands in it or is cast from inside it.
+- Instant Transmission (Pathfinding Engine setting) is switched off within 20 of a zone and back on after.
+
+### Fixed after the first in-game runs (same day)
+- Walks the long way round were taken (an 81 node walk from 99 out went to 184 out): refused unless no warp can do
+  better from there, so the Jungle Temple's maze walk is still taken (refusing it stranded the jungle trip at the bomb
+  zone's edge). A route that takes us 20 further from the goal is dropped.
+- Standing still while planning: the terrain search ran up to 8.6 s per leg. Now one search per trip, capped at
+  1.5 s, a lobby-wide cache of copied chunk columns, a 12 block band up and down, and the next leg planned from the
+  current leg's end before we get there.
+- Off the route is 8 blocks flat (5 in 3d dropped good walks).
+- Backtracking (precursor 20:59: a 1.79x walk went from 190 out back to 217, down a cave): planned routes that double
+  back 20 aren't taken, legs part way are held to 1.5x, a route that turns back 15 from the closest it got is
+  dropped, and that spot becomes a dead end for the lobby that later legs, the terrain search and the hop scan go
+  around. Both rules give way after a round that found nothing.
+- Standing after warps (divan 21:13, 7 s): every walk from the landing wound ~1.9x and was refused, then the round
+  waited 1.5 s and 3 s. A round where routes only broke preferences now retries at once with them relaxed (walks up to
+  2.5x), and later next legs of the trip use the relaxed rules too. The hop scan tries warps first, to spots within
+  85 (it asked for spots 120 out, beyond the planner). A terrain path that ran out of time is searched again near its
+  end instead of giving nothing.
+- Shorter waits: a round that found nothing retries after 0.75 s rising to 3 s (was 1.5 to 6), a warp that hasn't
+  landed and a walk that's stopped moving are replanned after 2 s (were 4 and 3). An etherwarp route whose later warp
+  lands in a zone runs the warps before it when they get 15 closer (jungle 21:08 threw away 5 good warps for 1 bad).
+
+### Unverified in game
+- `nav.followPath` with jump nodes, `etherwarp.etherwarpTo` on the planner's warp nodes, the Pathfinding Engine
+  setting name, `world.blank().record()` and the `window()` order (checked against the live world at first use).
+- Jungle bomb-zone bounds have never been logged; compare the `ZONE` lines with past refusal spots.
+
+### Dev
+- `dev/travel_dry.js` rewritten for the new engine (12 scenarios); `dev/fake_travel.js` adds the new planner calls
+  to the goblin, placer, warp and locate harnesses. `node dev/run_all.js <text>` runs only matching scenarios.
+
 ## 2026-10-31: Divan hands the treasure hunt to Polinex's metal detector macro
 
 ### Changed

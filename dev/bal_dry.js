@@ -43,7 +43,7 @@ global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.
     veil = true; veilOnAt = now;
     if (process.env.CLOAK !== "creepers" && process.env.CLOAK !== "silent") setTimeout0(() => emit("chatReceive", "Creeper Veil Activated!"));
     return true;
-  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => (aimedAt && aimedAt.y > 60 ? aimedAt : null) };
+  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks === 1 && process.env.NOTEARNED) setTimeout0(() => emit("chatReceive", "You haven't earned this Crystal! Come back when you have! >:-)")); else if (leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => (aimedAt && aimedAt.y > 60 ? aimedAt : null) };
 // the crosshair is on whatever block the last rotation aimed at (the claim block on the roof)
 let aimedAt = null;
 const later = []; const setTimeout0 = (f) => later.push(f);
@@ -51,7 +51,8 @@ const later = []; const setTimeout0 = (f) => later.push(f);
 let shots = 0, useDown = false, heldTicks = 0;
 const uses = [];
 let veil = false, veilDropped = false, shotsBare = 0, veilOnAt = 0;
-// LAG=n: the server ignores the first n claim clicks (skyblock lag)
+// LAG=n: the server ignores the first n claim clicks (skyblock lag); NOTEARNED=1: the first claim click is answered
+// "You haven't earned this Crystal!" (someone else did the damage)
 const IGNORED_CLICKS = Number(process.env.LAG || 0);
 let leftClicks = 0;
 const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
@@ -104,6 +105,21 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (t < 3) Object.assign(bal, { x: 712, z: 482, health: 576, maxHealth: 576 });
     else { const size = Math.max(1, 24 - Math.floor(t - 3)); Object.assign(bal, { x: 702, z: 482, health: size <= 1 ? 0.1 : size * size }); }
   }
+  // FLAT=roam: his cube reads a flat 200/200 (2026-11-02) and he roams off his spawn at 5s; FLAT=taunt: stays on his
+  // spawn but taunts in chat at 5s; FLAT=idle: sits on his spawn at 200, never taunts (dormant, never fight)
+  else if (process.env.FLAT) {
+    if (shots === 0 && process.env.FLAT !== "swap") Object.assign(bal, { health: 200, maxHealth: 200 });
+    if (process.env.FLAT === "roam" && t > 5 && !bal.killed) bal.x = 708;
+    if (process.env.FLAT === "taunt" && t > 5 && !bal.taunted) { bal.taunted = true; emit("chatReceive", "[BOSS] Bal: Grrrr! You won't be able to hit my Fire Bats!"); }
+    if (process.env.FLAT === "roam" && bal.killed && !bal.home) { bal.home = true; bal.x = 702; }
+    // FLAT=swap (11-04 01:30, his 676 was seen while we travelled): roaming 10 out too small to start on, then the lock lands on a new cube id on his spawn at a flat
+    // 200 (no death), and he taunts: still up, so fight
+    if (process.env.FLAT === "swap") {
+      if (t < 2.5) { Object.assign(bal, { x: 712, health: 16, maxHealth: 16 }); tag.x = 712; }
+      else if (!bal.swapped) { bal.swapped = true; Object.assign(bal, { id: 175999, x: 702, health: 200, maxHealth: 200 }); tag.x = 702; }
+      if (t > 4 && !bal.taunted) { bal.taunted = true; emit("chatReceive", "[BOSS] Bal: Bah! Come forth my minions! Fly above, take them out!"); }
+    }
+  }
   else if (process.env.SHRINK) { const size = Math.max(1, 26 - Math.floor(t)); bal.health = size <= 1 ? 0.1 : size * size; }
   else {
     if (t > 4 && bal.health < 625 && shots === 0) { bal.health = 625; bal.maxHealth = 625; }
@@ -124,7 +140,7 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     bal.killed = true;
     // SNAP=fight: our kill teleports him back onto his spawn block before the shrink
     if (process.env.SNAP === "fight") Object.assign(bal, { x: 702, z: 482 });
-    if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
+    if (process.env.FLAT === "taunt") emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); else if (process.env.FLAT) {} else if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
   }
   if (bal.shrinkAt && now >= bal.shrinkAt) { bal.shrinkAt = 0; shrink(); }
   later.splice(0).forEach((f) => f());

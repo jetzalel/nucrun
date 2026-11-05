@@ -11,6 +11,7 @@ const { createItemGrab } = require("./grab");
 // polinex's structure scanner name for king yolkar (feature list: "Goblin Queen/King"; the queen is the den, ~140 away)
 const STRUCTURE = /yolkar|goblin king|^king\b/i;
 const KING_NAME = /king yolkar/i;
+const NPC_NAME = /^[a-z0-9]{10}$/;
 const KING_SEARCH = 96;
 const SAME_KING_DIST_SQ = 16;
 // the plain egg only; coloured eggs are wasted on him
@@ -411,7 +412,14 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     const e = entity.mouseOver();
     if (!e) return false;
     if (e.id === run.king.id || KING_NAME.test(util.stripColor(e.name || ""))) return true;
+    // someone standing on him: a click opens their profile, not the king (09:51 "JumpingPxl")
+    if (realPlayer(e)) return false;
     return Math.hypot(e.x - (run.origin.x + 0.5), e.z - (run.origin.z + 0.5)) < 1.5;
+  }
+
+  // a fake player's name is 10 random lowercase letters and digits; anything else with a player body is a person
+  function realPlayer(e) {
+    return !!e.player && e.id !== run.king.id && !NPC_NAME.test(util.stripColor(e.name || ""));
   }
 
   function describeMouseOver() {

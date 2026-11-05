@@ -6,6 +6,7 @@ const fs = require("fs");
 
 const repo = path.join(__dirname, "..");
 let now = 1_000_000;
+let profileClosed = false;
 Date.now = () => now;
 
 const createGovernor = require(path.join(repo, "governor/governor.js"));
@@ -122,7 +123,10 @@ function run(scenario) {
             if (scenario === "balloadout") emit(key, { type: "step", title, step: "returnLoadout" });
             emit(key, { type: "step", title, step: "claim" });
           }
-          const fail = scenario === "fail" && key === "precursor" && !fakeModule.failedOnce;
+          const fail = (scenario === "fail" || scenario.startsWith("stall")) && key === "precursor" && !fakeModule.failedOnce;
+          // a travel stall right at the area: trapped (31 out) or just short of the spot (1.2 out)
+          const failWhy = scenario === "stall" ? "couldn't get to the robot: stopped getting closer (31.0 blocks away), no way out from here (no closer than 27 last time)"
+            : scenario === "stallnear" ? "couldn't get to the robot: stopped getting closer (1.2 blocks away)" : "the robot never took it";
           if (fail) fakeModule.failedOnce = true;
           const unproven = scenario.startsWith("claim") && key === "precursor" && !fakeModule.unprovenOnce;
           if (unproven) fakeModule.unprovenOnce = true;
@@ -131,7 +135,7 @@ function run(scenario) {
             emit(key, { type: "end", title: "Jungle Run", ok: true, reason: "handed to the skip" });
             emit(key, { type: "begin", title: "Jungle Skip" });
             emit(key, { type: "end", title: "Jungle Skip", ok: true, reason: "crystal claimed" });
-          } else emit(key, { type: "end", title, ok: !fail, reason: fail ? "the robot never took it" : unproven ? "clicked the crystal 5x, no claim message seen (check chat)" : "crystal claimed" });
+          } else emit(key, { type: "end", title, ok: !fail, reason: fail ? failWhy : unproven ? "clicked the crystal 5x, no claim message seen (check chat)" : "crystal claimed" });
           if (unproven && scenario === "claimchat") chatQ.push("✦ CRYSTAL FOUND (2/5)", "Sapphire Crystal");
           if (unproven && scenario === "claimtab") tabAt = now + 3000;
           if (key === "placer") {
@@ -191,6 +195,8 @@ function run(scenario) {
       warpUntil = now + 3000;
     },
     store: { get: (k) => store[k] || null, set: (k, v) => { store[k] = v; } },
+    // profile: a click opens another player's profile 20s in, left open until closed
+    screen: { title: () => (scenario === "profile" && now >= 1_020_000 && !profileClosed ? "§fJumpingPxl's Profile" : null), close: () => { profileClosed = true; out.push(`FAKE screen closed at ${((now - 1_000_000) / 1000).toFixed(1)}s`); } },
     modules,
     balTimer: timer,
     sell,

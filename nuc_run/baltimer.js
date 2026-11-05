@@ -29,6 +29,10 @@ const CONTEST_WINDOW_MS = 20 * 60 * 1000;
 // dormant on arrival in a contested lobby: date the kill this much after the earliest it can have been, so the next
 // visit comes early (waiting at the ledge) rather than late (him dead again)
 const CONTEST_DORMANT_SLACK_MS = 5000;
+// from those same kills: on the ledge later than this past his growth, he's most likely dead again; the next chance
+// is a median kill and a respawn after that
+const CONTEST_QUICK_KILL_MS = 18000;
+const CONTEST_MEDIAN_KILL_MS = 38000;
 
 function isPlayerChat(line) {
   const s = line.trim();
@@ -188,6 +192,14 @@ module.exports = function createBalTimer(log, opts = {}) {
     },
 
     contested,
+
+    // contested only: when we'd most likely find him dead again, and his next shake after that; null otherwise
+    missWindow() {
+      if (!contested() || state === "unknown") return null;
+      const grownAt = state === "up" ? fullAt || upAt + growMs : killAt + respawnMs + growMs;
+      const missAt = grownAt + CONTEST_QUICK_KILL_MS;
+      return { missAt, nextAt: grownAt + CONTEST_MEDIAN_KILL_MS + respawnMs };
+    },
 
     upForS: () => (state === "up" ? (Date.now() - upAt) / 1000 : 0),
     respawnLeftS: () => (state === "dead" ? (killAt + respawnMs - Date.now()) / 1000 : 0),

@@ -12,6 +12,8 @@ const AVOID_DY = 30;
 // spots where the sidebar said we walked into the den while the scanner had no queen point yet
 const LEARNED_RADIUS = 15;
 const TEMPLE = /jungle temple/i;
+// the scanner's far z edge (green/orange's side) overshoots the server's: warps land on green and orange 6-8 inside it
+const TEMPLE_FAR_Z_INSET = 7;
 // "You cannot use this item here!": no casting within this of where it was refused, no landing this near its target
 const REFUSED_CAST_RADIUS = 8;
 const REFUSED_LAND_RADIUS = 3;
@@ -93,11 +95,11 @@ function templeBoxes(log, fallback) {
   for (const st of Array.from(skyblock.chStructures() || [])) {
     if (!TEMPLE.test(st.name || "") || !st.bounds) continue;
     const b = Array.from(st.bounds);
-    const zn = { kind: "box", name: "the Jungle Temple's bomb zone", noLand: true, noCast: true, x0: b[0], y0: b[1], z0: b[2], x1: b[3], y1: b[4], z1: b[5] };
+    const zn = { kind: "box", name: "the Jungle Temple's bomb zone", noLand: true, noCast: true, x0: b[0], y0: b[1], z0: b[2], x1: b[3], y1: b[4], z1: b[5] - TEMPLE_FAR_Z_INSET };
     const key = b.map((v) => Math.round(v)).join(",");
     if (log && !G.boundsSeen[key]) {
       G.boundsSeen[key] = true;
-      log("ZONE", `${st.name} at (${st.x}, ${st.y}, ${st.z}): bomb zone x ${b[0]}..${b[3]} y ${b[1]}..${b[4]} z ${b[2]}..${b[5]} (${b[3] - b[0]}x${b[4] - b[1]}x${b[5] - b[2]})${fallback ? `, fitted box was x ${fallback.x0}..${fallback.x1} z ${fallback.z0}..${fallback.z1}` : ""}`);
+      log("ZONE", `${st.name} at (${st.x}, ${st.y}, ${st.z}): bomb zone x ${b[0]}..${b[3]} y ${b[1]}..${b[4]} z ${b[2]}..${b[5]} (${b[3] - b[0]}x${b[4] - b[1]}x${b[5] - b[2]}, warps allowed past z ${zn.z1})${fallback ? `, fitted box was x ${fallback.x0}..${fallback.x1} z ${fallback.z0}..${fallback.z1}` : ""}`);
     }
     out.push(zn);
   }

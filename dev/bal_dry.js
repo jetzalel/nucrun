@@ -23,9 +23,9 @@ const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && y >
 // LAVA=1: knocked off the ledge into lava 5 shots into the fight, back on the ledge the next tick
 let fellAt = 0;
 global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51 || barrier(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
-const P = { x: 700.5, y: 64, z: 471.5 };
+const P = process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, setKeysTo: (x, y, z) => { P.x += (x - P.x) * 0.5; P.z += (z - P.z) * 0.5; }, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
   // CLOAK=1: a wither cloak in slot 4; a right click with it in hand toggles the creeper veil, which runs out after
   // 10s. CLOAK=lag: the first click does nothing; CLOAK=cd: the first is refused with a 3s cooldown line;
@@ -69,7 +69,11 @@ let firstFireAt = 0;
 let stubMoves = 0;
 global.entity = { canSee: () => !(process.env.HITS === "blocked" && stubMoves < 1), visiblePointOn: (i) => { const e = [yog, bal, tag].find((x) => x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
-global.nav = { stop() {} }; global.etherwarp = { stop() {} };
+global.nav = { stop() {} };
+// PIT: the climb's cast lands on the rim block it aims at (PIT=blind: nothing in sight)
+let warpTo = null;
+global.etherwarp = { stop() { warpTo = null; }, failed: () => false, aimPoint: (x, y, z) => (process.env.PIT === "blind" ? null : { x: x + 0.5, y: y + 1, z: z + 0.5 }),
+  etherwarpTo: (x, y, z) => { if (!warpTo) warpTo = { x, y, z, at: now }; if (now - warpTo.at < 200) return false; Object.assign(P, { x: x + 0.5, y: y + 1, z: z + 0.5 }); logs.push(`WARPED onto ${x} ${y} ${z}`); return true; } };
 // LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=silent: native swap fails
 let menuOpen = false;
 const loadouts = [];
@@ -87,6 +91,7 @@ global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { m
 let mods = [];
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 const cache = {};
+if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, tick: () => (P.y < 60 ? "the etherwarp planner couldn't get there" : (Object.assign(P, opts.walk), "arrived")), stop() {} }) };
 // ROAM set: travel lands straight on the stand spot it was given (only the roof shuffle is under test)
 if (process.env.ROAM || process.env.HITS) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
@@ -136,8 +141,9 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (process.env.ROAM && t > 7 && !bal.killed) Object.assign(bal, process.env.ROAM === "diag" ? { x: 690, z: 475 } : { x: 680, z: 470 });
   }
   if (veil && now - veilOnAt >= 10000) veil = false;
+  if (process.env.PIT && logs.some((l) => /STEP wait/.test(l)) && !fellAt) { fellAt = now; Object.assign(P, { x: 700.5, y: 49, z: 473.5 }); }
   if (process.env.LAVA && shots >= 5 && !fellAt) { fellAt = now; P.y = 52; }
-  if (fellAt && P.y < 60 && now - fellAt >= 50) P.y = 64;
+  if (process.env.LAVA && fellAt && P.y < 60 && now - fellAt >= 50) P.y = 64;
   if (process.env.CLOAK === "drop" && veil && shots === 10 && !veilDropped) { veilDropped = true; veil = false; emit("chatReceive", "Creeper Veil De-activated!"); }
   // KILLSHOTS (default 20) shots kill him: his hp drops a whole size step
   if (useDown && !veil && process.env.CLOAK && !process.env.NOCLOAKOPT) shotsBare++;
@@ -159,4 +165,4 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub|FIGHT (no|still|hits)|PROBE/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));

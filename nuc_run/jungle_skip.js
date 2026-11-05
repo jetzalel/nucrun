@@ -84,6 +84,7 @@ const TEMPLE_DROP = 2;
 // structure scanner has none. temples face the same way in every lobby, so the offset carries over
 const CRYSTAL_OFFSET = { x: -10.648, y: -9, z: -0.639 };
 const CRYSTAL_ARRIVAL = 0.3;
+const CRYSTAL_REPLANS = 2;
 const CRYSTAL_CLICKS = 3;
 // straight walk to the crystal; no progress for this long (or the timeout) hands over to polinex's pathfinder
 const CRYSTAL_STALL_TICKS = 10;
@@ -128,15 +129,6 @@ const createRunStats = require("./runstat");
 const walker = require("./walker");
 const crystal = require("./crystal");
 
-// high ping option (user's friend): on the armadillo but not moving at all, the mount hasn't reached the server yet.
-// with the option on, that cancels the step (sneak off the armadillo) and does the mount again, HP_RETRIES times
-const HP_STUCK_MS = 1200;
-const HP_MOVE = 0.15;
-const HP_RETRIES = 2;
-const DISMOUNT_TIMEOUT_MS = 2000;
-const DISMOUNT_CLEAR_TICKS = 2;
-
-// opts.highPing(): the option above
 // the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
 // has a ✖ too. true while it's still not found (or the tab list doesn't show it)
 function crystalStillNeeded(name) {
@@ -150,7 +142,7 @@ function crystalStillNeeded(name) {
   return !/✔|✓/.test(text);
 }
 
-module.exports = function createSkip(tracer, onEnd, opts = {}) {
+module.exports = function createSkip(tracer, onEnd) {
   // no retries here: redoing a clip from inside the wall isn't safe, so this only times the steps
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
   let run = null;
@@ -426,41 +418,7 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
     return true;
   }
 
-  // riding since this step began and hasn't moved: the high ping case
-  function stuckRiding() {
-    return !!(opts.highPing && opts.highPing()) && tracer.riding() && elapsed() > HP_STUCK_MS
-      && flatDist(player.pos(), run.stepStartPos) < HP_MOVE;
-  }
-
-  // cancel this step: sneak off the armadillo, then redo the mount step `back`
-  function retryMount(back) {
-    run.hpRetries = (run.hpRetries || 0) + 1;
-    const where = relRed(player.pos());
-    if (run.hpRetries > HP_RETRIES) return finish(false, `on the armadillo but not moving at ${where} after ${HP_RETRIES} high ping retries`);
-    tracer.log("HIGHPING", `${run.step}: riding but moved ${flatDist(player.pos(), run.stepStartPos).toFixed(2)} in ${(elapsed() / 1000).toFixed(1)}s at ${where}, getting off and mounting again (retry ${run.hpRetries}/${HP_RETRIES})`);
-    player.resetWASD();
-    player.setKey("jump", false);
-    run.dismountBack = back;
-    run.offTicks = 0;
-    enter("dismount");
-  }
-
   const STEPS = {
-    // high ping retry: sneak until the ride ends, then back to the mount step
-    dismount() {
-      player.setKey("sneak", true);
-      run.offTicks = tracer.riding() ? 0 : run.offTicks + 1;
-      if (run.offTicks >= DISMOUNT_CLEAR_TICKS) {
-        player.setKey("sneak", false);
-        tracer.log("HIGHPING", `off the armadillo at ${relRed(player.pos())}, back to ${run.dismountBack}`);
-        return enter(run.dismountBack);
-      }
-      if (elapsed() > DISMOUNT_TIMEOUT_MS) {
-        player.setKey("sneak", false);
-        finish(false, `couldn't get off the armadillo to retry, at ${relRed(player.pos())}`);
-      }
-    },
-
     // 1. mole out before walking
     mole() {
       if (petIs("mole")) return enter("walk");
@@ -578,7 +536,6 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
 
     // 5. W + jump spam into the red block's north-west corner; jump spam keeps it working deeper in
     corner() {
-      if (stuckRiding()) return retryMount("mount");
       player.setKey("forward", true);
       tapJump();
       // only with no pet under the crosshair: a click on the armadillo being ridden would interact, not reel
@@ -688,7 +645,6 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
 
     // 9. reel in like the manual run did, then hold W and spam space until it stops deep in the wall
     push() {
-      if (stuckRiding()) return retryMount("ride");
       player.setKey("forward", true);
       tapJump();
       if (run.reelAfterMount && Date.now() >= run.nextClick && !run.pendingClick) {
@@ -808,7 +764,16 @@ module.exports = function createSkip(tracer, onEnd, opts = {}) {
       if (Math.hypot(player.motionX(), player.motionZ()) >= SETTLED_SPEED) return;
       tracer.log("CRYSTAL", `stopped at ${relRed(player.pos())} dist=${d.toFixed(3)} from the planned spot`);
       if (!player.onGround()) return;
-      if (!crystal.reachNow(run.box)) return finish(false, `stopped ${d.toFixed(2)} from the claim spot with no barrier of the crystal box in reach`);
+      if (!crystal.reachNow(run.box)) {
+        // a server setback as we got there (11-05 11:04: put back 4 up and 2.9 off) leaves the box out of reach
+        if ((run.crystalReplans || 0) < CRYSTAL_REPLANS) {
+          run.crystalReplans = (run.crystalReplans || 0) + 1;
+          tracer.log("CRYSTAL", `no barrier of the box in reach from ${relRed(player.pos())}, planning the walk again from here (${run.crystalReplans}/${CRYSTAL_REPLANS})`);
+          Object.assign(run, { crystalTarget: null, crystalSpot: null, crystalMode: null, crystalPlan: null, crystalLookIssued: false });
+          return enter("toCrystal");
+        }
+        return finish(false, `stopped ${d.toFixed(2)} from the claim spot with no barrier of the crystal box in reach`);
+      }
       run.clicker = crystal.createClaimClick({ log: tracer.log, box: run.box });
       enter("claim");
     },

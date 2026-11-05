@@ -41,8 +41,7 @@ They're crude (no walls, instant clips); in-game logs are the real test.
   into the chosen hotbar slot with `inventory.moveToHotbar`. A failed grab still starts the run, whose own item
   check says what's missing.
   It hands over to the skip (`skip.js`) at the orange block and stays on until the skip ends; turning it off stops
-  either. Setting **High Ping Retry** (off by default): cornering or pushing on the armadillo without moving at all
-  for 1.2 s, it holds sneak to get off and mounts again (2 times at most, `HIGHPING` lines). Untested in game.
+  either. The High Ping Retry setting was removed (2026-11-04, user).
   The separate Skip and Skip Recorder toggles are gone (2026-10-20, user).
 
 ## Finding the temple

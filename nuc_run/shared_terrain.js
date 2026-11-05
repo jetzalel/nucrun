@@ -21,6 +21,14 @@ const HEIGHT = MAX_Y - MIN_Y + 1;
 const GREED = 1.6;
 const GOAL_REACHED = 2;
 const DROP_MAX = 3;
+// a goal this far under the start: the search box goes down to the bottom and long drops count, so a way down through
+// the cave under the nucleus into the magma fields can be found (11-04 snapshot: drops of 32-42 off its rim, ~4 hp)
+const DEEP_BELOW = 15;
+const DEEP_DROP_MAX = 45;
+// once the usual search reaches the goal, the deep one gets this many times its blocks looked at to reach it too
+const DEEP_SPARE = 2;
+// a deep path cut short is only taken ending this close under the goal (11-05 goblin: ended 38 under, no way up)
+const DEEP_END_BELOW = 12;
 
 // shared by every module's copy in the bundle (one script context)
 const G = globalThis.__nucTerrain || (globalThis.__nucTerrain = { saved: null, failed: "", logged: false, pass: null, solid: null, cols: new Map() });
@@ -138,13 +146,59 @@ function detectOrder(log) {
 }
 
 // a time-sliced search from `from` to `goal` (feet spots) over the recorded blocks. avoid(p) keeps nodes out.
-// step(ms) does up to ms of work: null while working, then { nodes, reached, expanded } (nodes empty if none)
+// step(ms) does up to ms of work: null while working, then { nodes, reached, expanded } (nodes empty if none).
+// a deep goal runs the deep search beside the usual one: a deep path that doesn't get there is a guess down into
+// the fields, kept only if it ends near the goal's height and closer than the usual one
 function search(from, goal, avoid, log) {
   if (!G.saved || G.failed || !detectOrder(log)) return null;
+  const top = searchBox(from, goal, avoid, false);
+  if (!(goal.y < from.y - DEEP_BELOW)) return top;
+  const low = searchBox(from, goal, avoid, true);
+  let topRes = null, lowRes = null, done = null;
+  const gap = (r) => (r.nodes.length ? Math.hypot(r.nodes[r.nodes.length - 1].x - goal.x, r.nodes[r.nodes.length - 1].y - goal.y, r.nodes[r.nodes.length - 1].z - goal.z) : Infinity);
+  const lowWins = () => lowRes.reached || (!topRes.reached && lowRes.nodes.length > 0 && lowRes.nodes[lowRes.nodes.length - 1].y >= goal.y - DEEP_END_BELOW && gap(lowRes) < gap(topRes));
+  const both = () => (lowWins() ? { ...lowRes, expanded: lowRes.expanded + topRes.expanded, deep: true } : { ...topRes, expanded: topRes.expanded + lowRes.expanded });
+  const pick = () => {
+    if (lowRes && lowRes.reached) return { ...lowRes, deep: true };
+    if (topRes && lowRes) return both();
+    if (topRes && topRes.reached && low.expanded() >= DEEP_SPARE * topRes.expanded) return { ...topRes, expanded: topRes.expanded + low.expanded() };
+    return null;
+  };
+  return {
+    step(ms) {
+      if (done) return done;
+      const half = Math.max(1, ms / 2);
+      if (!lowRes) lowRes = low.step(half);
+      if (!topRes) topRes = top.step(lowRes ? ms : half);
+      if (topRes && !lowRes && !topRes.reached) lowRes = low.step(half);
+      return (done = pick());
+    },
+    stop() {
+      if (done) return;
+      if (!lowRes) {
+        low.stop();
+        lowRes = low.step(0);
+      }
+      if (!topRes) {
+        top.stop();
+        topRes = top.step(0);
+      }
+      done = both();
+    },
+    cancel() {
+      top.cancel();
+      low.cancel();
+      done = { nodes: [], reached: false, expanded: 0, why: "cancelled" };
+    },
+  };
+}
+
+function searchBox(from, goal, avoid, deep) {
   const s = G.saved;
   const x0 = Math.floor(Math.min(from.x, goal.x)) - PAD;
   const z0 = Math.floor(Math.min(from.z, goal.z)) - PAD;
-  const y0 = Math.max(MIN_Y + 1, Math.floor(Math.min(from.y, goal.y)) - PAD_Y);
+  const dropMax = deep ? DEEP_DROP_MAX : DROP_MAX;
+  const y0 = deep ? MIN_Y + 1 : Math.max(MIN_Y + 1, Math.floor(Math.min(from.y, goal.y)) - PAD_Y);
   const sx = Math.floor(Math.max(from.x, goal.x)) + PAD - x0 + 1;
   const sz = Math.floor(Math.max(from.z, goal.z)) + PAD - z0 + 1;
   const sy = Math.min(MAX_Y - 1, Math.floor(Math.max(from.y, goal.y)) + PAD_Y) - y0 + 1;
@@ -275,7 +329,7 @@ function search(from, goal, avoid, log) {
               ny = iy + 1;
               extra = 1;
             } else if (pass(nx, iy, nz) && pass(nx, iy + 1, nz)) {
-              for (let k = 1; k <= DROP_MAX; k++) {
+              for (let k = 1; k <= dropMax; k++) {
                 if (stand(nx, iy - k, nz)) {
                   ny = iy - k;
                   extra = 0.3 * k;
@@ -306,6 +360,7 @@ function search(from, goal, avoid, log) {
     cancel() {
       done = { nodes: [], reached: false, expanded, why: "cancelled" };
     },
+    expanded: () => expanded,
   };
 }
 

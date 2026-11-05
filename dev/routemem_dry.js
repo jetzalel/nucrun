@@ -2,10 +2,10 @@
 // usage: node routemem_dry.js <routemem.js>
 const fs = require("fs");
 global.on = () => {};
-global.skyblock = { chStructures: () => [] };
+global.skyblock = { chStructures: () => [{ name: "Goblin King", x: 520, y: 89, z: 643 }] };
 const m = { exports: {} };
 new Function("module", "exports", "require", fs.readFileSync(process.argv[2], "utf8"))(m, m.exports, () => ({}));
-const { cutBacktracks, cutRepeats } = m.exports;
+const { cutBacktracks, cutRepeats, record, find, clearLobby } = m.exports;
 
 const W = (x, y, z) => ({ x, y, z, type: "WALK" });
 const E = (x, y, z) => ({ x: x + 0.5, y: y + 1, z: z + 0.5, block: { x, y, z }, type: "ETHERWARP" });
@@ -39,4 +39,29 @@ check("back-to-back walk nodes on one spot keep only the later one",
 check("a warp landing beside the walk node before it stays",
   cutRepeats([W(0, 60, 0), W(10, 60, 0), E(10, 59, 0), W(20, 60, 0)]),
   [W(0, 60, 0), W(10, 60, 0), E(10, 59, 0), W(20, 60, 0)]);
+// the 11-04 goblin king lobby: 5 warps kept from 25 past the nucleus drop, 10 warps kept from the drop itself
+const king = { x: 520.5, y: 89, z: 643.5 }, drop = { x: 513.5, y: 106, z: 526.5 };
+const west = [W(513.5, 106, 551.5), E(481, 114, 548), E(466, 118, 565), E(486, 108, 596), E(499, 98, 617), E(503, 94, 637), W(518.5, 90, 644.5)];
+const east = [W(513.5, 106, 526.5), W(521.5, 106, 548.5), E(546, 115, 551), E(560, 118, 562), W(559.5, 119, 570.5), E(565, 119, 588), W(558.5, 114, 597.5), E(558, 113, 604), E(557, 107, 607), E(549, 102, 625), E(545, 99, 635), E(528, 96, 631), E(523, 92, 637), E(523, 89, 646), W(523.5, 90, 646.5)];
+const yes = () => true;
+const result = (name, ok, why) => { if (!ok) bad++; console.log(`${ok ? "OK" : "BAD"} ${name}${ok ? "" : `: ${why}`}`); };
+clearLobby();
+record(king, west, 8870);
+record(king, east, 7580);
+let h = find(king, drop, yes, null, 10);
+result("near join only: the route starting at the drop", h && h.route.nodes.length === east.length && h.gap < 1, h && `${h.route.nodes.length} nodes, gap ${h.gap}`);
+h = find(king, drop, yes, null, 10, { far: true });
+result("far join: the 5-warp route 25 off beats 10 warps from here", h && h.route.nodes.length === west.length && h.gap > 20 && h.at === 0, h && `${h.route.nodes.length} nodes, gap ${h.gap.toFixed(1)}, at ${h.at}`);
+const skip = new Set([h.route]);
+h = find(king, drop, yes, null, 10, { far: true, skip });
+result("far join skipped after the way onto it failed: back to the near one", h && h.route.nodes.length === east.length, h && `${h.route.nodes.length} nodes`);
+h = find(king, { x: 513.5, y: 106, z: 470 }, yes, null, 10, { far: true });
+result("nothing joins from 56 off", !h, h && `joined ${h.route.nodes.length} nodes`);
+clearLobby();
+record(king, east, 7580);
+const eastFew = [W(513.5, 106, 526.5), W(513.5, 106, 551.5), E(481, 114, 548), E(486, 108, 596), E(503, 94, 637), W(518.5, 90, 644.5)];
+const kept = record(king, eastFew, 9500);
+result("same start: 3 warps in 9.5s replaces 10 warps in 7.6s", !!kept && find(king, drop, yes, null, 10).route === kept, "kept the 10-warp one");
+const slower = record(king, east, 7000);
+result("same start: 10 warps in 7.0s doesn't replace it", !slower, "replaced it");
 console.log(bad ? `${bad} BAD` : "routemem: all OK");

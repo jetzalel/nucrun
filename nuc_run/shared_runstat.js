@@ -6,7 +6,7 @@ module.exports = function (script, require, module, exports) {
 
 const MAX_RECOVERIES = 2;
 // failures a retry can't fix: the player stopped it, the game moved on, or an item is missing
-const NO_RETRY = /toggled off|died|world changed|health|not in the crystal hollows|hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow)\b|not earned.*(apparatus|keeper)/i;
+const NO_RETRY = /toggled off|died|world changed|health|not in the crystal hollows|hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow)\b|not earned.*(apparatus|keeper)|no way out from here/i;
 // how long the result stays on screen after a run ends
 const RESULT_MS = 6000;
 const STATUS_Y = 6;

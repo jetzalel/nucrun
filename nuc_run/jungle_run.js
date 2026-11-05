@@ -52,6 +52,10 @@ const LANDING_TRIES = 3;
 // blocks outside it too, plain walk only, and warps no further than that
 const TEMPLE_BOX = { x0: -8, x1: 74, z0: -48, z1: 62 };
 const NO_WARP_RANGE = 6;
+// the way in is from the south at about the guardian's height: every quick walk in started 66-74 south of it and 10
+// below to 1 above (11-03..11-05 logs); 09:30 warped to the low ground by the box's south-east corner, 28 below, and
+// its walk in from there was 500 blocks round. the floor warps aim for, nearest the middle, outside the box's range
+const APPROACH = { x: 0, y: -2, z: 71, spreadX: 8, z0: 69, z1: 76, below: 8, above: 2 };
 const REFUSED_HOP_RADIUS = 2;
 const WARP_GAP_MS = [150, 300];
 
@@ -169,9 +173,31 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     return world.isSolid(wp) ? wp : { x: wp.x, y: wp.y - 1, z: wp.z };
   }
 
+  // the floor south of the temple warps aim for, null while it isn't loaded or nothing there is open
+  function approachBlock(o) {
+    if (run.approach && run.approach.o === o) return run.approach.b;
+    const at = { x: o.x + APPROACH.x, y: o.y + APPROACH.y, z: o.z + APPROACH.z };
+    if (createTravel.unloaded({ x: at.x, y: at.y - 1, z: at.z })) return null;
+    let best = null, bd = Infinity;
+    for (let dx = -APPROACH.spreadX; dx <= APPROACH.spreadX; dx++) {
+      for (let z = o.z + APPROACH.z0; z <= o.z + APPROACH.z1; z++) {
+        for (let y = o.y - APPROACH.below - 1; y <= o.y + APPROACH.above - 1; y++) {
+          const b = { x: at.x + dx, y, z };
+          if (!createTravel.floorAt(b.x, b.y, b.z)) continue;
+          const d = Math.abs(dx) + Math.abs(z - at.z) + 2 * Math.abs(y + 1 - at.y);
+          if (d < bd) { bd = d; best = b; }
+        }
+      }
+    }
+    tracer.log("GUARDIAN", best ? `the way in: warps aim for ${fmt(best)} south of the temple` : `no open floor south of the temple round ${fmt(at)}, warps aim for its edge`);
+    run.approach = { o, b: best };
+    return best;
+  }
+
   const landable = (b) => world.isSolid(b) && !world.isSolid({ x: b.x, y: b.y + 1, z: b.z }) && !world.isSolid({ x: b.x, y: b.y + 2, z: b.z });
 
-  // open blocks around a waypoint's landing, closest first, none nearer the keeper in z than the slack allows
+  // open blocks around a waypoint's landing, closest first, none nearer the keeper in z than the slack allows.
+  // lower spots go last: 11-04 green's 2-down spot hid orange (every first cast failed), 2 up cast straight onto it
   function landingSpots(block, name, tried) {
     const away = Math.sign(block.z - run.origin.z) || 1;
     const slack = LANDING_Z_SLACK[name] || 0;
@@ -187,7 +213,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         }
       }
     }
-    return spots.sort((a, c) => a.d - c.d).map((s) => s.b);
+    const low = (s) => (s.b.y < block.y ? 1 : 0);
+    return spots.sort((a, c) => low(a) - low(c) || a.d - c.d).map((s) => s.b);
   }
 
   // the mob itself, not its nametag stand: lowest match near the guardian the waypoints were measured from
@@ -250,6 +277,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           walk: target,
           walkRange: 2,
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
+          approach: () => approachBlock(o),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected

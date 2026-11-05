@@ -5,16 +5,63 @@
 const MAX_ROUTES = 60;
 // a route is joined at its node nearest to us within this
 const JOIN_RANGE = 4;
+// or, at a trip's start, this far off with a walk or warp planned onto it first (11-04 goblin: the 5-warp route
+// was kept from 25 out of the nucleus drop and never joined; a 10-warp one through precursor was replayed instead)
+const FAR_JOIN = 30;
+// not much further from the goal than we are
+const FAR_JOIN_BACK = 5;
+// getting onto a route that far off: planner query plus the way there
+const JOIN_BPS = 8;
+const FAR_JOIN_EXTRA_S = 1;
+// a warp's price on top of its time when routes are weighed (travel's WARP_PENALTY_S): mana runs the loop out
+const WARP_COST_S = 4;
 const SAME_GOAL = 2.5;
 // a scanner point that moved this far since the route was kept means another lobby
 const WITNESS_SLACK = 3;
 const MIN_LENGTH = 12;
 const LEADS_SOMEWHERE = 3;
 
-// shared by every module's copy in the bundle (one script context)
-const G = globalThis.__nucRoutes || (globalThis.__nucRoutes = { routes: [] });
-
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+
+// shared by every module's copy in the bundle (one script context)
+const G = globalThis.__nucRoutes || (globalThis.__nucRoutes = { routes: [], owners: [] });
+G.owners = G.owners || [];
+
+// kept across a script reload (15:35 divan: the reload took the only routes into the mines, then 4 trips failed). each
+// copy has its own store in the bundle, so each saves and restores the routes it kept; witness still checks the lobby
+const STORE_KEY = "keptRoutes";
+const MAX_SAVED = 15;
+const OWNER = { save: () => {} };
+const store = typeof script !== "undefined" && script && script.get && script.set ? script : null;
+const round2 = (v) => Math.round(v * 100) / 100;
+
+function save() {
+  if (!store) return;
+  try {
+    const mine = G.routes.filter((r) => r.owner === OWNER).slice(-MAX_SAVED);
+    const slim = mine.map((r) => ({ goal: r.goal, witness: r.witness, ms: r.ms, keptAt: r.keptAt, explored: !!r.explored,
+      nodes: r.nodes.map((n) => ({ x: round2(n.x), y: round2(n.y), z: round2(n.z), block: n.block, type: n.type })) }));
+    store.set(STORE_KEY, JSON.stringify(slim));
+  } catch (e) {}
+}
+const saveFor = (r) => r && r.owner && r.owner.save();
+
+(function restore() {
+  if (!store) return;
+  let saved = null;
+  try {
+    saved = JSON.parse(store.get(STORE_KEY) || "null");
+  } catch (e) {}
+  if (!Array.isArray(saved)) return;
+  for (const r of saved) {
+    if (!r || !Array.isArray(r.nodes) || r.nodes.length < 2 || !Array.isArray(r.witness)) continue;
+    if (G.routes.some((q) => q.keptAt === r.keptAt && d3(q.goal, r.goal) < 0.01)) continue;
+    G.routes.push({ ...r, uses: 0, owner: OWNER });
+  }
+  while (G.routes.length > MAX_ROUTES) G.routes.shift();
+})();
+OWNER.save = save;
+G.owners.push(OWNER);
 
 function points() {
   return Array.from(skyblock.chStructures() || []).map((s) => ({ name: s.name, x: s.x, y: s.y, z: s.z }));
@@ -35,6 +82,17 @@ function sameLobby(witness) {
 }
 
 const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && nodes[i].type !== "ETHERWARP" ? d3(nodes[i - 1], n) : 0), 0);
+// ground covered, warps included: how much of a route's time is still ahead of a node
+const span = (nodes) => nodes.reduce((sum, n, i) => sum + (i ? d3(nodes[i - 1], n) : 0), 0);
+const warpsIn = (nodes) => nodes.filter((n) => n.type === "ETHERWARP").length;
+
+// seconds from joining at node i, `gap` off: its time from there plus each warp's price, plus getting onto it
+function cost(r, i, gap) {
+  const total = span(r.nodes), ahead = r.nodes.slice(i);
+  const part = total > 0 ? span(ahead) / total : 1;
+  const join = gap > JOIN_RANGE ? gap / JOIN_BPS + FAR_JOIN_EXTRA_S : 0;
+  return (r.ms / 1000) * part + warpsIn(ahead.slice(1)) * WARP_COST_S + join;
+}
 
 // a trip that came back to where it already stood (a leg dropped, then planned again from there): the detour between
 // is cut, so a replay doesn't take it again
@@ -98,36 +156,54 @@ function record(goal, nodes, ms) {
   if (nodes.length < 2 || d3(nodes[0], nodes[nodes.length - 1]) < MIN_LENGTH) return null;
   const witness = points();
   if (!witness.length) return null;
-  const route = { goal: { x: goal.x, y: goal.y, z: goal.z }, nodes: nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y), z: Math.floor(n.z) }, type: n.type })), witness, ms, uses: 0, keptAt: Date.now() };
-  // one kept route per start spot and goal: the faster one stays
+  const route = { goal: { x: goal.x, y: goal.y, z: goal.z }, nodes: nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y), z: Math.floor(n.z) }, type: n.type })), witness, ms, uses: 0, keptAt: Date.now(), owner: OWNER };
+  // one kept route per start spot and goal: the cheaper one stays (time, plus each warp's price)
   const same = G.routes.findIndex((r) => d3(r.goal, goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE);
   if (same >= 0) {
-    if (G.routes[same].ms <= ms) return null;
-    G.routes.splice(same, 1);
+    if (cost(G.routes[same], 0, 0) <= cost(route, 0, 0)) return null;
+    const old = G.routes.splice(same, 1)[0];
+    // the one that replaces a looked-past slow route is what looking found: not looked past again (01:41 bal: every
+    // trip re-planned, 21-25s each, as each new route came in just under 12 b/s too)
+    route.explored = !!old.explored;
+    if (old.owner !== OWNER) saveFor(old);
   }
   G.routes.push(route);
-  if (G.routes.length > MAX_ROUTES) G.routes.shift();
+  const dropped = G.routes.length > MAX_ROUTES ? G.routes.shift() : null;
+  if (dropped && dropped.owner !== OWNER) saveFor(dropped);
+  save();
   return route;
 }
 
-// a kept route to this goal that passes within JOIN_RANGE of `from`, cut to start at that node; { route, nodes, at }
-// or null. landable(n) checks a warp node's landing in the live world (true when it can't tell)
+// the cheapest kept route to this goal that passes within JOIN_RANGE of `from` (o.far: FAR_JOIN), cut to start at
+// that node; { route, nodes, at, gap, cost } or null. a gap over JOIN_RANGE needs a way onto nodes[0] planned first.
+// landable(n) checks a warp node's landing in the live world (true when it can't tell)
 // slack: how far the kept route's goal may be from this one (bal's stand moves); the nearest goal wins
-function find(goal, from, landable, log, slack) {
+// o.skip: routes not to join from far off (getting onto them failed this trip)
+function find(goal, from, landable, log, slack, o) {
+  const opt = o || {};
+  const reach = opt.far ? FAR_JOIN : JOIN_RANGE;
+  const fromGoal = d3(from, goal);
   let best = null;
   for (const r of G.routes) {
     const off = d3(r.goal, goal);
     if (off > Math.max(SAME_GOAL, slack || 0)) continue;
+    // within a route: its nearest node in JOIN_RANGE, else (far) its cheapest one in reach
+    let pick = null;
     // the last stretch of a route is no use: within one node of its end, plan instead
     for (let i = 0; i < r.nodes.length - 1; i++) {
       const n = r.nodes[i];
       const d = d3(n, from);
-      if (d > JOIN_RANGE || (n.type === "ETHERWARP" && d > 1.5)) continue;
+      if (d > reach) continue;
+      const near = d <= JOIN_RANGE;
+      if (near ? n.type === "ETHERWARP" && d > 1.5 : (opt.skip && opt.skip.has(r)) || d3(n, goal) > fromGoal + FAR_JOIN_BACK) continue;
       // nothing past here takes us anywhere (divan 21:28: a warp onto our own feet, replayed 10 times)
       if (!r.nodes.slice(i + 1).some((m) => d3(m, from) > LEADS_SOMEWHERE)) continue;
-      const better = !best || off < best.off - 1 || (Math.abs(off - best.off) <= 1 && (d < best.d || (d === best.d && r.ms < best.route.ms)));
-      if (better) best = { route: r, at: i, d, off };
+      const c = cost(r, i, d);
+      const better = !pick || (near && !pick.near) || (near === pick.near && (near ? d < pick.d : c < pick.cost));
+      if (better) pick = { route: r, at: i, d, off, cost: c, near };
     }
+    // across routes: nearest goal, then the cheapest (time, warps priced up, getting onto it)
+    if (pick && (!best || off < best.off - 1 || (Math.abs(off - best.off) <= 1 && (pick.cost < best.cost || (pick.cost === best.cost && pick.d < best.d))))) best = pick;
   }
   if (!best) return null;
   const say = (why) => log && log("PLAN", `kept route forgotten: ${why}`);
@@ -146,16 +222,19 @@ function find(goal, from, landable, log, slack) {
     return null;
   }
   best.route.uses++;
-  return { route: best.route, nodes, at: best.at };
+  return { route: best.route, nodes, at: best.at, gap: best.d, cost: best.cost };
 }
 
 function forget(route) {
   const i = G.routes.indexOf(route);
-  if (i >= 0) G.routes.splice(i, 1);
+  if (i < 0) return;
+  G.routes.splice(i, 1);
+  saveFor(route);
 }
 
 function clearLobby() {
   G.routes.length = 0;
+  G.owners.forEach((o) => o.save());
 }
 
-module.exports = { cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, count: () => G.routes.length };
+module.exports = { cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, JOIN_RANGE };

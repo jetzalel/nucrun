@@ -48,7 +48,10 @@ global.player = { pos: () => ({ x: P.x, y: P.y, z: P.z }), x: () => P.x, y: () =
   leftClick: () => { if (lastAim && inBox(lastAim.x, lastAim.y, lastAim.z)) chat.push({ ms: now + 150, text: "✦ CRYSTAL FOUND (2/5)" }); logs.push(`FAKE left click on ${JSON.stringify(lastAim)}`); return true; },
   rightClick: () => { if (level() && ++clicksSeen > SILENT) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; },
   resetWASD() {}, setKey() {}, health: () => 40, onGround: () => true };
-global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOver: () => (level() ? K : null), visiblePointOn: () => ({ x: K.x, y: 98.4, z: K.z }), standingPosOf: () => null, interact: () => true };
+// GOBLIN_PLAYER: another player stands on the king, so the crosshair lands on him (a click would open his profile)
+const OTHER = { id: 999, name: "JumpingPxl", player: true, x: K.x, y: K.y, z: K.z };
+global.entity = { near: () => [{ ...K, player: false }], byId: () => K, mouseOver: () => (level() ? (process.env.GOBLIN_PLAYER ? OTHER : K) : null), visiblePointOn: () => ({ x: K.x, y: 98.4, z: K.z }), standingPosOf: () => null,
+  interact: (id) => { if (process.env.GOBLIN_PLAYER && id === K.id && level()) chat.push({ ms: now + 200, text: "[NPC] King Yolkar: You must hurry! Get to the Goblin Queen before my stench escapes you!" }); return true; } };
 global.rotation = { generalRotateToVec: (x, y, z) => { lastAim = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, generalIsRotating: () => false, etherwarpIsRotating: () => false, pathFindIsRotating: () => false };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,

@@ -1,5 +1,39 @@
 # Changelog
 
+## 2026-11-06: Divan hand-ins seen anywhere, no arriving under the floor
+
+- **A keeper's "returned" line counts whenever it's heard, not only in the give step.** An etherwarp cast with the
+  crosshair on the Keeper of Diamond handed his axe in mid-flight; the run still owed it, so it never went to the gold
+  keeper and Polinex's detector macro dug 287s for an axe already returned. This is the "never hands one in" report.
+- **A trip ending more than 2 under the mines floor isn't an arrival.** A kept route ended in the cave at y 62 under
+  the floor (68), where the sidebar says Crystal Hollows, so every replay hunted with our own detector (61-157s,
+  failed) instead of Polinex's macro (15-45s from the same lobby).
+- **Our own hunt hands back to Polinex's macro once the sidebar says Mines of Divan** (checked every second) when the
+  sidebar was the only reason it started.
+- **A stand spot that dropped us under the floor isn't picked again for that chest**; after two, it warps. The same
+  spot was re-picked 78 times in 48s, each "reached" without moving.
+
+## 2026-11-04: Kept routes joined from further off, fewer warps preferred
+
+- **A kept route up to 30 off is joined at a trip's start** (user). Goblin's 5-warp route to the king was kept from
+  25 past the nucleus drop and never joined again; the next trips planned afresh, one stood 18.7s in a pocket, and a
+  10-warp route through precursor was kept and replayed from then on. The first round now plans a walk (or warp)
+  onto the route's cheapest node in reach, then replays the route from there. A way onto it that can't be planned,
+  or breaks, sets that route aside for the trip only. The node joined is never more than 5 further from the goal
+  than we are.
+- **Kept routes are weighed with each warp priced at 4s** (user, travel's `WARP_PENALTY_S`): their time from the join,
+  plus the warps ahead, plus getting onto a far one at 8 b/s + 1s. That picks between routes to the same goal, and a
+  route kept again from the same start replaces the old one only when cheaper that way (was: faster only).
+
+## 2026-11-04: Temple box pulled in on green's side, green lands high
+
+- **The scanner's bomb zone ends 7 blocks short on its far z side** (the green/orange side, user). Its edge sits 67-71
+  past the guardian, but warps land on green and orange 63-65 past it, so trips kept off ground the server allows
+  (the guardian trip warped to z 338 and walked from there). The ZONE line now says where warps are allowed past.
+- **Green's stand-in landing prefers its own height or above.** In the 11-04 lobby green's block was gone and the
+  stand-in 2 down hid orange: every first orange cast failed, and most runs took 11-14s to orange (a chain north
+  to z 383 and back). The spot 2 up cast straight onto orange every time it was reached (2.6s runs).
+
 ## 2026-11-04: Other Polinex helpers pause the run (brought in from the installed copy)
 
 - Any Polinex helper other than the auto sell the governor asked for (Auto Soulflow buying soulflow) pauses the run

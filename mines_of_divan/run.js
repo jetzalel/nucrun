@@ -45,6 +45,8 @@ const FLOOR_DY = -21;
 const STAND_SEARCH = 6;
 // the trip in ends once the sidebar says Mines of Divan (or this close to the centre when it can't be read)
 const ARRIVE_FLAT = 30;
+// real arrivals 11-04 were 8-44 out
+const ARRIVE_SIDEBAR_FLAT = 50;
 const LANDING_REFRESH_TICKS = 20;
 // etherwarp only lands on a full block with room above; the mines' middle at keeper level is carpet, which the planner
 // refused every time, so the trip in tries a list of full blocks: keeper floors, the centre, then the treasure floor
@@ -96,8 +98,7 @@ const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
 // Polinex Detector: its own metal detector macro digs the Scavenged items; given back this long without all of them
 const NATIVE_TIMEOUT_MS = 360000;
-// the macro picked when Detector Macro is blank, first match wins
-const NATIVE_MACRO_MATCH = [/metal\s*detector/i, /divan/i];
+const NATIVE_MACRO = "Metal Detector Macro";
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
 const MISSES_KEPT = 2;
@@ -156,6 +157,7 @@ const KEY_TAP_TICKS = 2;
 const FLOOR_SLACK = 0.2;
 // "out of the area" only counts as having fallen below the floor this close to (or under) the estimated floor
 const BELOW_FLOOR_SLACK = 2;
+const DROP_WALKS = 2;
 // the sidebar takes about a second to switch areas: out of the mines only counts once it has said so this long
 // (00:35, a climb back to y 69 read "outside" on 5 ticks in a row and the run gave up with 6 climbs in 0.5s)
 const OUT_CONFIRM_MS = 1200;
@@ -258,6 +260,20 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (!handedIn.centre || flatDist(handedIn.centre, run.center) > HANDED_SAME_CENTRE) handedIn = { centre: run.center, types: new Set(), at: 0 };
     handedIn.types.add(type);
     handedIn.at = Date.now();
+  }
+
+  // 11-06: an etherwarp cast with the crosshair on the Keeper of diamond handed his axe in mid-flight; unseen, the
+  // detector macro dug 287s for an item already returned
+  function noticeReturns() {
+    let ms = run.returnScanMs;
+    for (let m = tracer.chatSince(ms, RETURNED); m; m = tracer.chatSince(ms, RETURNED)) {
+      ms = m.ms + 1;
+      const t = RETURNED_TYPE[RETURNED.exec(m.text)[1].toLowerCase()];
+      if (run.done[t]) continue;
+      markDone(t);
+      tracer.log("GIVE", `${t} returned outside a give (step ${run.step}): "${m.text}"`);
+    }
+    run.returnScanMs = ms;
   }
 
   function crystalClaimed() {
@@ -541,6 +557,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return (side || skyblock.area() || "").trim();
   }
   const divanOnSidebar = () => Array.from(skyblock.scoreboard() || []).some((l) => DIVAN_AREA.test(l));
+  // the sidebar's area runs well past the building: 15:40 it read Mines of Divan 70 out on the north-west slope. a
+  // scanner estimate can be off by more than that, so only a keeper-measured centre caps it
+  const atMines = (c) => {
+    const d = flatDist(player.pos(), c);
+    const capped = (c.from === "keepers" || c.from === "restored") && d > ARRIVE_SIDEBAR_FLAT;
+    // 11-06: a kept route ending in the cave at y 62 under the floor counted as here, so the sidebar never said divan
+    const underFloor = player.y() < minFeetY() - BELOW_FLOOR_SLACK;
+    return player.onGround() && inMines() && !capped && !underFloor && (divanOnSidebar() || d <= ARRIVE_FLAT);
+  };
 
   function inDivanArea() {
     const side = Array.from(skyblock.scoreboard() || []);
@@ -636,20 +661,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return { stand: top[0], how: "planner", note: `${costs ? "none walkable" : "walk prices unavailable"} or in etherwarp sight of ${top.length}` };
   }
 
-  // the macro Polinex Detector hands the hunt to: Detector Macro if set, else the first listed one that looks right
   function nativeMacro() {
     if (typeof macro === "undefined" || !macro.takeover) return { why: "this Polinex build has no macro.takeover" };
+    if (macro.get(NATIVE_MACRO)) return { name: NATIVE_MACRO };
     const names = Array.from(macro.list() || []);
-    const wanted = String((options.detectorMacro && options.detectorMacro()) || "").trim();
-    if (wanted) {
-      const ref = macro.get(wanted);
-      return ref ? { name: ref.name() } : { why: `no macro called "${wanted}" (macros: ${names.join(", ") || "none"})` };
-    }
-    for (const re of NATIVE_MACRO_MATCH) {
-      const name = names.find((n) => re.test(n));
-      if (name) return { name };
-    }
-    return { why: `no metal detector macro found (macros: ${names.join(", ") || "none"}), set Detector Macro` };
+    return { why: `no ${NATIVE_MACRO} (macros: ${names.join(", ") || "none"})` };
   }
 
   function yawTo(t) {
@@ -739,15 +755,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       keys.add(solver.key(b));
       out.push(b);
     };
-    for (const type of TYPES) {
-      const k = solver.keeperSpot(c, type);
-      add(warpableNear({ x: k.x, y: k.y - 1, z: k.z }));
-    }
-    add(warpableNear({ x: c.x, y: c.y - 1, z: c.z }));
     const p = player.pos();
+    const nearest = (a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z);
+    // nearest first: 15:20 the far side's keeper led the list from the west roof, out of the planner's range
+    const floor = TYPES.map((type) => solver.keeperSpot(c, type)).map((k) => warpableNear({ x: k.x, y: k.y - 1, z: k.z }));
+    floor.push(warpableNear({ x: c.x, y: c.y - 1, z: c.z }));
+    floor.filter(Boolean).sort(nearest).forEach(add);
     solver.treasureBlocks(c)
       .filter((b) => warpable(b.x, b.y, b.z))
-      .sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z))
+      .sort(nearest)
       .forEach(add);
     return out.slice(0, MAX_LANDINGS);
   }
@@ -880,7 +896,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   // ---------------------------------------------------------------------------------------------------------
   // in the mines already: straight to deciding, else the trip in
   function setOff() {
-    if (player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), run.center) <= ARRIVE_FLAT)) decide();
+    if (atMines(run.center)) decide();
     else enter("travel");
   }
 
@@ -935,6 +951,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           tracer.log("WARN", `the sidebar still says "${areaLine() || "nothing"}" after ${SIDEBAR_WAIT_MS / 1000}s, Polinex's macro won't start outside Mines of Divan: hunting with our own detector`);
           run.sidebarWaitAt = 0;
           run.nativeOff = true;
+          run.sidebarOff = true;
           return enter("hunt");
         }
         if (run.sidebarWaitAt) tracer.log("NATIVE", `sidebar says Mines of Divan after ${((Date.now() - run.sidebarWaitAt) / 1000).toFixed(1)}s`);
@@ -1057,7 +1074,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
             return false;
           },
           distance: () => flatDist(player.pos(), c),
-          arrived: () => player.onGround() && inMines() && (divanOnSidebar() || flatDist(player.pos(), c) <= ARRIVE_FLAT),
+          arrived: () => atMines(c),
         });
         run.travel.begin();
       }
@@ -1275,6 +1292,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     hunt() {
       if (run.stepTicks === 1) resetHunt("start");
       const h = run.h;
+      // 11-06: our hunt ran 60-157s and failed where polinex's macro, started from the same spot, took 15s
+      if (run.sidebarOff && h.phase !== "dig" && run.stepTicks % 20 === 0 && inDivanArea()) {
+        tracer.log("NATIVE", `sidebar says Mines of Divan now, handing the hunt back to Polinex's macro`);
+        run.sidebarOff = false;
+        run.nativeOff = false;
+        walker.stop();
+        walker.ether.stop();
+        releaseControls();
+        return enter("detector");
+      }
       const found = tracer.chatSince(h.startedAt, TREASURE_FOUND);
       if (found) {
         if (!run.walkAt) {
@@ -1607,6 +1634,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (p.y < minFeetY() - FLOOR_SLACK) {
         stopWalking();
         tracer.log("WARN", `approach dropped to feet y ${p.y.toFixed(2)} (floor ${minFeetY()}), re-planning from inside`);
+        // 11-06: the same spot was re-picked 78 times in 48s, each "reached" without moving
+        if (h.dropKey !== solver.key(t)) {
+          h.dropKey = solver.key(t);
+          h.dropped = new Set();
+        }
+        if (h.stand) h.dropped.add(`${h.stand.x},${h.stand.y},${h.stand.z}`);
+        if (h.dropped.size >= DROP_WALKS) h.walkless = solver.key(t);
         return moveTo(h, t, "treasure", TREASURE_REACH);
       }
       const canStandOn = t.y + 1 >= minFeetY();
@@ -1922,7 +1956,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const preferWarp = kind === "treasure" && far && !!options.etherwarpHunt && options.etherwarpHunt();
     const noWalk = (h.noWalk && kind !== "climb") || h.walkless === solver.key(b);
     const t0 = Date.now();
-    const top = reachCands(b, radius, kind === "treasure", minFlat, h.minFlat ? h.sideTried : null);
+    const dropped = h.dropKey === solver.key(b) ? h.dropped : null;
+    const top = reachCands(b, radius, kind === "treasure", minFlat, h.minFlat ? h.sideTried : dropped);
     if (!top) return noStand(h, b, kind, radius);
     const warp = preferWarp ? warpReach(top, t0) : null;
     if (warp || noWalk) return startMove(h, b, kind, radius, warp || pickReach(top, null, true, t0));
@@ -2067,7 +2102,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
         keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, climb: null, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
         detectorSlot: det.hotbar, h: null, fetch: null, box: null, claimSpot: null, clicker: null, roofFailed: false, claim: null, lookAt: 0,
-        claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
+        claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(), returnScanMs: Date.now(), sidebarOff: false,
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
       if (handedIn.centre && flatDist(handedIn.centre, center) <= HANDED_SAME_CENTRE && Date.now() - handedIn.at < HANDED_KEEP_MS && handedIn.types.size) {
@@ -2099,6 +2134,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (run.keyTicks > 0 && --run.keyTicks === 0) player.setKey("attack", false);
       if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
       learnFloor();
+      noticeReturns();
       STEPS[run.step]();
     },
   };

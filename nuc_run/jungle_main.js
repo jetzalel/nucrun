@@ -33,9 +33,8 @@ module.export(module.create({
 }));
 
 const tracer = createTracer();
-const highPing = BooleanSetting("High Ping Retry", "Remount the armadillo (up to twice) if it doesn't move. For high ping", false);
 // the run hands over to the skip and stays on through it, so turning the run off stops either one
-const skip = createSkip(tracer, () => runModule.toggle(false), { highPing: () => highPing.value });
+const skip = createSkip(tracer, () => runModule.toggle(false));
 const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
 const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-9) the Jungle Key is moved to", 1, 9, 7, 1);
@@ -47,7 +46,7 @@ const runModule = module.create({
   name: "Jungle Temple Run",
   description: "From anywhere in the temple: give the Jungle Key (hotbar) to the door guardian, etherwarp to green then orange, then run the skip and claim the crystal",
   category: "QOL",
-  settings: [highPing, grabOn, grabAmount, grabSlot],
+  settings: [grabOn, grabAmount, grabSlot],
   shownWith,
   onEnable: () => runner.start(),
   onDisable: () => {

@@ -12,7 +12,8 @@
 // block (10-21 19:21); the line to the chest's middle hits the gold, only its top shows over it
 // NATIVE=1|stopped|none (divan): Polinex Detector on with a fake "Metal Detector Macro" takeover that adds one
 // Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none); lag = as 1, but
-// the sidebar says Divan's Gateway until 2s into the detector step; startfail = the takeover ends at once, "start failed"
+// the sidebar says Divan's Gateway until 2s into the detector step; startfail = the takeover ends at once, "start failed";
+// ghost = the diamond is handed in by a keeper line alone, never carried
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fs = require("fs");
@@ -152,8 +153,13 @@ function nativeTick() {
   if (!detectorAt && logs.some((l) => /RUN step detector/.test(l))) detectorAt = now;
   if (!native || !native.running) return;
   if (native.cfg.until && native.cfg.until()) { native.running = false; native.result = "done"; logs.push("FAKE takeover handed back"); return; }
-  const tools = ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"];
-  if (now - native.at >= 2000 * (native.added + 1) && native.added < 4) {
+  // ghost: the diamond axe goes in by an etherwarp click on his keeper mid-flight (11-06), only his chat line shows it
+  const tools = process.env.NATIVE === "ghost" ? ["Lapis Sword", "Golden Hammer", "Emerald Hammer"] : ["Lapis Sword", "Golden Hammer", "Diamond Axe", "Emerald Hammer"];
+  if (process.env.NATIVE === "ghost" && native.added === 1 && !native.ghost) {
+    native.ghost = true;
+    emit("chatReceive", "[NPC] Keeper of Diamond: Excellent! You have returned the Scavenged Diamond Axe to its rightful place!");
+  }
+  if (now - native.at >= 2000 * (native.added + 1) && native.added < tools.length) {
     inv[20 + native.added] = { name: `Scavenged ${tools[native.added]}`, id: "", count: 1, lore: [] };
     native.added++;
     if (process.env.NATIVE === "stopped") { native.running = false; native.result = "interrupted"; logs.push("FAKE detector macro stopped by hand"); }

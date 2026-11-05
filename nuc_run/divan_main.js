@@ -39,20 +39,19 @@ const returnLoadout = SliderSetting("Divan Return Loadout", "Loadout to swap bac
 const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
 const etherwarpHunt = BooleanSetting("Etherwarp Hunt", "Etherwarp to a treasure more than 10 blocks away or on another level when a landing beside it is in sight, instead of walking", false);
 const nativeDetector = BooleanSetting("Polinex Detector", "Let Polinex's own metal detector macro dig the four Scavenged items, then hand them to the Keepers as usual. Off: our own detector hunt", true);
-const detectorMacro = StringSetting("Detector Macro", "Name of Polinex's metal detector macro. Blank: the first macro with \"metal detector\" (or \"divan\") in its name", "");
-const shownWith = [[detectorMacro, nativeDetector], [toolStorages, fromStorage], [huntLoadout, loadoutSwap], [returnLoadout, loadoutSwap]];
+const shownWith = [[toolStorages, fromStorage], [huntLoadout, loadoutSwap], [returnLoadout, loadoutSwap]];
 
 const tracer = createTracer();
 const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false),
   { fromStorage: () => !!fromStorage.value, storages: () => toolStorages.value, etherwarpHunt: () => !!etherwarpHunt.value,
   loadoutSwap: () => !!loadoutSwap.value, huntLoadout: () => loadoutNo(huntLoadout), returnLoadout: () => loadoutNo(returnLoadout),
-  nativeDetector: () => !!nativeDetector.value, detectorMacro: () => detectorMacro.value, handoff: script.handoff });
+  nativeDetector: () => !!nativeDetector.value, handoff: script.handoff });
 
 const runModule = module.create({
   name: "Mines of Divan Run",
   description: "Gets the four Scavenged items (Polinex's metal detector macro, or our own hunt), hands each to its Keeper, and claims the Jade crystal",
   category: "QOL",
-  settings: [nativeDetector, detectorMacro, fromStorage, toolStorages, etherwarpHunt, loadoutSwap, huntLoadout, returnLoadout],
+  settings: [nativeDetector, fromStorage, toolStorages, etherwarpHunt, loadoutSwap, huntLoadout, returnLoadout],
   shownWith,
   onEnable: () => runner.start(),
   onDisable: () => { if (runner.running()) runner.abort("toggled off"); },

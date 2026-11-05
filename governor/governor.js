@@ -1,7 +1,7 @@
 // the nuc run governor: decides which crystal module runs next and whether to /warp nucleus before it, schedules bal
 // around his respawn timer, then places all five at the nucleus. modules travel on their own; the governor only picks
 // the order, the warps, and handles failures. everything it touches in the game comes in through `env` (dev harness)
-const { plan, chooseLeg, legSeconds } = require("./planner");
+const { plan, chooseLeg, fromLoot: lootLeg, LEG_SAME_TO } = require("./planner");
 
 const NUCLEUS = { x: 513.5, y: 106, z: 526.5 };
 const NUCLEUS_ARRIVAL = 6;
@@ -13,7 +13,9 @@ const GUESS = { speed: 14, overheadS: 2, nucWarpS: 3.5 };
 const WORK_GUESS_S = { jungle: 30, precursor: 10, goblin: 25, divan: 60, bal: 30 };
 const EMA = 0.3;
 // steps that are the trip to the area, not the work there (their time teaches the travel speed)
-const TRAVEL_STEPS = /^(travel|toGuardian)$/;
+const TRAVEL_STEPS = /^(travel|toGuardian|settle|climb)$/;
+// bal's time on the ledge before his fight: the planner adds it from the timer, so it's kept out of his work time
+const BAL_IDLE_STEPS = /^(wait|grow)$/;
 // done standing where the module started (divan taking its tools out of storage): kept out of the leg's travel speed
 const PREP_STEPS = /^fetch$/;
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
@@ -39,7 +41,13 @@ const WARPING = /^warping\.\.\./i;
 const WARP_UNHEARD_MS = 3000;
 const WARP_REFUSED_WAIT_MS = 2000;
 const RETRY_WARP_DIST = 60;
+const TRAVEL_STALL = /stopped getting closer \(([\d.]+) blocks away\)/;
+const STALL_NEAR = 5;
 const OUT_OF_HOLLOWS_MS = 3000;
+// a right click that lands on another player opens their profile (09:51 goblin: the king's egg went to a player
+// standing on him, the profile stayed open and every later click went nowhere)
+const PROFILE_SCREEN = /'s profile$/i;
+const PROFILE_CLOSE_MS = 300;
 // polinex polls a helper's trigger about once a second; one that hasn't started by then isn't coming
 const SELL_START_MS = 5000;
 const LOOT_NEAR = 40;
@@ -71,6 +79,9 @@ const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 // modules[key] = { title (the run's runstat title that ends the task), start(), stop(), enabled() }
 module.exports = function createGovernor(env) {
   const log = env.log;
+  // env.screen (optional) = { title() (null when no container is open), close() }; polinex's inventory otherwise
+  const screen = env.screen || (typeof inventory !== "undefined"
+    ? { title: () => (inventory.isOpen() ? String(inventory.name() || "") : null), close: () => inventory.close() } : null);
   const model = loadModel();
   const allTime = loadRunStats();
   let g = null;
@@ -121,12 +132,13 @@ module.exports = function createGovernor(env) {
       Object.assign(m, JSON.parse(env.store.get("model") || "{}"));
     } catch (e) {}
     m.workS = { ...WORK_GUESS_S, ...m.workS };
+    if (!m.legs || typeof m.legs !== "object") m.legs = {};
     m.nucleus = NUCLEUS;
     return m;
   }
 
   function saveModel() {
-    env.store.set("model", JSON.stringify({ speed: model.speed, overheadS: model.overheadS, nucWarpS: model.nucWarpS, workS: model.workS }));
+    env.store.set("model", JSON.stringify({ speed: model.speed, overheadS: model.overheadS, nucWarpS: model.nucWarpS, workS: model.workS, legs: model.legs }));
   }
 
   function enter(state) {
@@ -201,27 +213,42 @@ module.exports = function createGovernor(env) {
     const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, false, fromLoot);
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
-      + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}`);
+      + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}`);
     g.task = p.next.key;
     g.lastStep = null;
     g.planTotalS = p.totalS;
     g.planAt = Date.now();
     g.legFrom = l.warp ? NUCLEUS : env.pos();
     g.legTo = p.next.start;
+    // where the leg starts, for the per-area times: the warp spot, the loot spot, or anywhere else (not kept)
+    g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : null;
     g.forceWarp = false;
     enter(l.warp && !model.nucWarpLocked ? "warp" : "start");
+  }
+
+  // when the plan has us at bal against when he's fightable, and whether others are likely to have killed him by then
+  function balNote(p) {
+    const i = p.order.indexOf("bal");
+    if (i < 0 || env.balTimer.state() === "unknown") return "";
+    const l = p.legs[i], at = l.doneS - l.waitS - model.workS.bal;
+    const f = (env.balTimer.fightableAt() - Date.now()) / 1000;
+    return `, at bal in ~${at.toFixed(0)}s (fightable ${f > 0 ? `in ~${f.toFixed(0)}s` : "now"})${l.missed ? `, likely killed by others by then: next chance waited for` : ""}`;
   }
 
   function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
       const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
-      if (k === "bal") t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
+      if (k === "bal") {
+        t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
+        const w = env.balTimer.missWindow && env.balTimer.missWindow();
+        if (w) Object.assign(t, { missAtS: (w.missAt - Date.now()) / 1000, nextS: (w.nextAt - Date.now()) / 1000 });
+      }
       return t;
     });
     const bal = tasks.find((t) => t.key === "bal");
-    const balLegMs = !bal ? 0 : (directFirst ? legSeconds(model, env.pos(), bal.start)
-      : forceWarp ? model.nucWarpS + chooseLeg(model, NUCLEUS, bal.start).seconds : chooseLeg(model, env.pos(), bal.start).seconds) * 1000;
+    const balLegMs = !bal ? 0 : (directFirst ? lootLeg(model, env.pos(), bal).seconds
+      : forceWarp ? chooseLeg(model, NUCLEUS, bal.start, "bal").viaNuc : chooseLeg(model, env.pos(), bal.start, "bal").seconds) * 1000;
     const fightableInMs = env.balTimer.fightableAt() - Date.now();
     const balSoon = balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS);
@@ -247,6 +274,19 @@ module.exports = function createGovernor(env) {
     g.task = null;
     enter("plan");
     return true;
+  }
+
+  // only while a module runs: storing and selling open their own menus
+  function closeProfile() {
+    if (!screen || g.state !== "running") return;
+    const title = screen.title();
+    const name = title === null ? "" : title.replace(/§./g, "").trim();
+    if (!PROFILE_SCREEN.test(name)) return void (g.profileAt = 0);
+    if (!g.profileAt) g.profileAt = Date.now();
+    if (Date.now() - g.profileAt < PROFILE_CLOSE_MS || g.profileClosedAt > Date.now() - 1000) return;
+    g.profileClosedAt = Date.now();
+    log("SCREEN", `closing "${name}" (a click landed on a player) during ${g.task}`);
+    screen.close();
   }
 
   function inJungleZone() {
@@ -278,7 +318,10 @@ module.exports = function createGovernor(env) {
       env.say(`§e${key} skipped: ${reason}`);
     } else {
       const a = areaOf(key);
-      g.forceWarp = Math.min(dist(env.pos(), a.start), dist(env.pos(), a.end)) > RETRY_WARP_DIST;
+      // travel stalled: trying again from the spot it stalled in failed every time (05:15 divan, 00:08 goblin), from
+      // the nucleus it worked every time (bal 10:41 + 15:10, divan 15:06 + 15:21)
+      const stall = TRAVEL_STALL.exec(reason);
+      g.forceWarp = (stall && Number(stall[1]) > STALL_NEAR) || Math.min(dist(env.pos(), a.start), dist(env.pos(), a.end)) > RETRY_WARP_DIST;
       log("RETRY", `${key} failed (${reason}), ${g.forceWarp ? "warping to the nucleus to retry" : "retrying from here"}`);
     }
     g.task = null;
@@ -330,6 +373,7 @@ module.exports = function createGovernor(env) {
       }
     }
     if (!g || key !== g.task) return;
+    if (key === "bal" && ev.type === "step") balIdle(ev.step);
     if (ev.type === "begin") g.live++;
     if (ev.type === "step") {
       if (g.lastStep && PREP_STEPS.test(g.lastStep) && !g.arrivedAt) {
@@ -337,7 +381,10 @@ module.exports = function createGovernor(env) {
         g.legAt = Date.now();
       }
       g.lastStep = ev.step;
-      if (!TRAVEL_STEPS.test(ev.step) && !PREP_STEPS.test(ev.step) && !g.arrivedAt) g.arrivedAt = Date.now();
+      if (!TRAVEL_STEPS.test(ev.step) && !PREP_STEPS.test(ev.step) && !g.arrivedAt) {
+        g.arrivedAt = Date.now();
+        if (key === "bal") balArrival();
+      }
     }
     if (ev.type !== "end") return;
     g.live = Math.max(0, g.live - 1);
@@ -346,6 +393,20 @@ module.exports = function createGovernor(env) {
     if (!ev.ok) return g.result = { ok: false, reason: ev.reason };
     // jungle's run hands over to its skip: only the skip's end finishes the task
     if (ev.title === mod.title) g.result = { ok: true, reason: ev.reason };
+  }
+
+  // time spent waiting on the ledge this bal run, the current stretch included
+  function balIdle(step) {
+    const now = Date.now();
+    if (g.balIdleAt) g.balIdleS += (now - g.balIdleAt) / 1000;
+    g.balIdleAt = step && BAL_IDLE_STEPS.test(step) ? now : 0;
+  }
+
+  // how close the timer had it: on the ledge against when the plan expected him fightable (and when he's due now)
+  function balArrival() {
+    if (!g.balAimAt) return;
+    const off = (Date.now() - g.balAimAt) / 1000, now = (env.balTimer.fightableAt() - Date.now()) / 1000;
+    log("BAL", `on the ledge ${Math.abs(off).toFixed(0)}s ${off <= 0 ? "before" : "after"} he was expected fightable, now ${now > 0 ? `fightable in ~${now.toFixed(0)}s` : "fightable"} (${env.balTimer.describe()}${env.balTimer.contested() ? ", contested" : ""})`);
   }
 
   function learn(key) {
@@ -357,9 +418,21 @@ module.exports = function createGovernor(env) {
       const v = Math.max(4, Math.min(40, d / (legS - model.overheadS)));
       model.speed += (v - model.speed) * EMA;
     }
-    const work = (now - arrived) / 1000 + g.prepS;
+    let idle = 0;
+    if (key === "bal") {
+      balIdle(null);
+      idle = g.balIdleS;
+    }
+    const work = (now - arrived) / 1000 + g.prepS - idle;
     if (work > 1 && work < 300) model.workS[key] += (work - model.workS[key]) * EMA;
-    log("LEARN", `${key}: leg ${legS.toFixed(1)}s over ${d.toFixed(0)} blocks, work ${work.toFixed(1)}s; speed now ${model.speed.toFixed(1)} b/s, ${key} work ~${model.workS[key].toFixed(1)}s`);
+    let legNote = "";
+    if (g.legOrigin && g.legTo && g.arrivedAt && legS > 0.5 && legS < 120) {
+      const id = `${key}@${g.legOrigin}`, old = model.legs[id];
+      const s = old && dist(old.to, g.legTo) < LEG_SAME_TO ? old.s + (legS - old.s) * EMA : legS;
+      model.legs[id] = { s, to: { x: g.legTo.x, y: g.legTo.y, z: g.legTo.z } };
+      legNote = `, from the ${g.legOrigin === "nuc" ? "warp spot" : "loot spot"} ~${s.toFixed(1)}s`;
+    }
+    log("LEARN", `${key}: leg ${legS.toFixed(1)}s over ${d.toFixed(0)} blocks, work ${work.toFixed(1)}s${idle ? ` (+${idle.toFixed(1)}s waiting on him, not counted)` : ""}; speed now ${model.speed.toFixed(1)} b/s, ${key} work ~${model.workS[key].toFixed(1)}s${legNote}`);
     saveModel();
   }
 
@@ -484,6 +557,9 @@ module.exports = function createGovernor(env) {
       g.balRead = false;
       g.balRethink = false;
       g.balStayLogged = false;
+      g.balIdleS = 0;
+      g.balIdleAt = 0;
+      g.balAimAt = g.task === "bal" && env.balTimer.state() !== "unknown" ? env.balTimer.fightableAt() : 0;
       if (g.task === "placer") g.legFrom = null;
       log("START", `${g.task} from ${fmt(env.pos())}`);
       env.say(`§f${g.task}`);
@@ -644,6 +720,7 @@ module.exports = function createGovernor(env) {
         return;
       }
       g.outAt = 0;
+      closeProfile();
       g.stateTicks++;
       STATES[g.state]();
     },

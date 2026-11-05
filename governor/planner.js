@@ -6,6 +6,8 @@
 const NUC_MARGIN_S = 1.5;
 
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+// a learned leg is to the area as it was then: one to a spot this far off is another lobby's
+const LEG_SAME_TO = 15;
 
 function permutations(items) {
   if (items.length <= 1) return [items.slice()];
@@ -16,19 +18,44 @@ function permutations(items) {
   return out;
 }
 
-// m: { speed (blocks/s), overheadS (per leg), nucWarpS, nucleus }
+// m: { speed (blocks/s), overheadS (per leg), nucWarpS, nucleus, legs? }
 function legSeconds(m, from, to) {
   return m.overheadS + dist(from, to) / m.speed;
 }
 
+// what the trip to `key` took from `origin` ("nuc": the warp spot, "loot": the loot spot) to the same spot, or null.
+// one speed for every trip had bal from the loot spot at ~15s, it took 21-28s; from the warp spot 13-15s
+function learnedLeg(m, key, origin, to) {
+  const l = key && m.legs && m.legs[`${key}@${origin}`];
+  return l && dist(l.to, to) < LEG_SAME_TO ? l.s : null;
+}
+
+function nucLeg(m, to, key) {
+  if (m.nucWarpLocked) return Infinity;
+  const learned = learnedLeg(m, key, "nuc", to);
+  return m.nucWarpS + (learned === null ? legSeconds(m, m.nucleus, to) : learned);
+}
+
 // the faster way from `from` to `to`: { warp, seconds }
-function chooseLeg(m, from, to) {
+function chooseLeg(m, from, to, key) {
   const direct = legSeconds(m, from, to);
-  const viaNuc = m.nucWarpLocked ? Infinity : m.nucWarpS + legSeconds(m, m.nucleus, to);
+  const viaNuc = nucLeg(m, to, key);
   return viaNuc + NUC_MARGIN_S < direct ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc };
 }
 
-// times one order. task: { key, start, end, workS, nucAfter, fightableAtS? (bal: seconds from now he can be fought) }
+// from the loot spot the warp lands a few blocks off, so straight-line pricing always walks: it warps only when both
+// ways there have been timed and the warp's is quicker
+function fromLoot(m, from, task) {
+  const walked = learnedLeg(m, task.key, "loot", task.start);
+  const warped = learnedLeg(m, task.key, "nuc", task.start);
+  const direct = walked === null ? legSeconds(m, from, task.start) : walked;
+  const viaNuc = nucLeg(m, task.start, task.key);
+  const warp = walked !== null && warped !== null && viaNuc + NUC_MARGIN_S < direct;
+  return { warp, seconds: warp ? viaNuc : direct, direct, viaNuc, learned: walked !== null && warped !== null };
+}
+
+// times one order. task: { key, start, end, workS, nucAfter, fightableAtS? (bal: seconds from now he can be fought),
+// missAtS?, nextS? (bal, contested lobby: there after missAtS finds him killed by others, next fightable at nextS) }
 // directFirst: the first leg never warps (a new run starting from the loot spot, where the warp lands a few blocks off)
 function simulate(m, order, pos, forceWarp, directFirst) {
   let t = 0;
@@ -37,17 +64,23 @@ function simulate(m, order, pos, forceWarp, directFirst) {
   const legs = [];
   for (const task of order) {
     let leg;
-    if (directFirst && !legs.length) {
-      const direct = legSeconds(m, at, task.start);
-      leg = { warp: false, seconds: direct, direct, viaNuc: chooseLeg(m, at, task.start).viaNuc };
-    } else if (mustWarp && !m.nucWarpLocked) {
-      const s = m.nucWarpS + legSeconds(m, m.nucleus, task.start);
+    if (directFirst && !legs.length) leg = fromLoot(m, at, task);
+    else if (mustWarp && !m.nucWarpLocked) {
+      const s = nucLeg(m, task.start, task.key);
       leg = { warp: true, forced: true, seconds: s, direct: Infinity, viaNuc: s };
-    } else leg = chooseLeg(m, at, task.start);
+    } else leg = chooseLeg(m, at, task.start, task.key);
     t += leg.seconds;
-    const wait = task.fightableAtS !== undefined ? Math.max(0, task.fightableAtS - t) : 0;
+    let fightable = task.fightableAtS, missed = 0;
+    if (fightable !== undefined && task.missAtS !== undefined && task.nextS > task.missAtS) {
+      const cycle = task.nextS - fightable;
+      for (let miss = task.missAtS; t > miss && missed < 5; miss += cycle) {
+        fightable += cycle;
+        missed++;
+      }
+    }
+    const wait = fightable !== undefined ? Math.max(0, fightable - t) : 0;
     t += wait + task.workS;
-    legs.push({ key: task.key, ...leg, waitS: wait, doneS: t });
+    legs.push({ key: task.key, ...leg, waitS: wait, doneS: t, missed });
     at = task.end;
     mustWarp = !!task.nucAfter;
   }
@@ -73,4 +106,4 @@ function plan(ctx) {
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };
 }
 
-module.exports = { plan, chooseLeg, simulate, legSeconds, NUC_MARGIN_S };
+module.exports = { plan, chooseLeg, fromLoot, simulate, legSeconds, learnedLeg, NUC_MARGIN_S, LEG_SAME_TO };

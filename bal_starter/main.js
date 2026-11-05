@@ -506,7 +506,7 @@ const afterLedge = () => (loadoutSwap() ? "fightLoadout" : "wait");
 
 // knocked or slipped off the ledge mid-fight (into the lava, 2026-10-21: it kept aiming and shooting from there).
 // the steps that need the ledge check it every tick: in lava, below it or wandered off means travel back first
-const LEDGE_STEPS = ["fightLoadout", "wait", "grow", "fight", "claim"];
+const LEDGE_STEPS = ["settle", "fightLoadout", "wait", "grow", "fight", "claim"];
 const LEDGE_DROP = 1.5;
 const LEDGE_WANDER = 3;
 const LEDGE_FALLS = 4;
@@ -531,7 +531,7 @@ function checkLedge() {
   }
   log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
   // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
-  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : "wait");
+  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : run.step === "settle" ? run.settleNext : "wait");
   return true;
 }
 
@@ -568,6 +568,56 @@ function edgeSpot(edge, off) {
     z: landing.z - edge.nz * CLAIM_BACK + (edge.nz ? 0 : along),
   };
   return { edge, off, landing, claim, stand: { x: landing.x + 0.5, y: landing.y + 1, z: landing.z + 0.5 } };
+}
+
+// the rest of the stand's edge, nearest first: any of it lands us on the ledge, and terrain can hide most of it
+function ledgeRow() {
+  const offs = [];
+  for (let o = -STAND_HALF_WIDTH; o <= STAND_HALF_WIDTH; o++) if (o !== run.off) offs.push(o);
+  offs.sort((a, b) => Math.abs(a - run.off) - Math.abs(b - run.off));
+  return offs.map((o) => edgeSpot(run.edge, o).landing);
+}
+
+// arrival counts 1.2 out, but the stand is half a block in from the roof's edge: 11-05 11:04 and 11:09 the kept
+// route ended at z +0.6, the walk's drift carried us off and into the lava under it. sneak onto the middle first
+const SETTLE_DIST = 0.25;
+const SETTLE_MS = 2000;
+function settleThen(next) {
+  run.settleNext = next;
+  enter("settle");
+}
+
+// fallen into the pit beside the cage (lava, no floor the planners know): cast straight at a roof block we can see
+const CLIMB_BELOW = 4;
+const CLIMB_FLAT = 24;
+const CLIMB_CAST_MS = 1500;
+const CLIMB_TRIES = 5;
+function inPit() {
+  const p = player.pos();
+  return p.y < run.stand.y - CLIMB_BELOW && Math.hypot(p.x - run.stand.x, p.z - run.stand.z) < CLIMB_FLAT;
+}
+
+// the roof's rim, every edge, our own edge nearest the stand first; only blocks with room on top and an aim from here
+function climbTargets() {
+  const out = [], seen = new Set();
+  for (const e of [run.edge].concat(EDGES.filter((x) => x !== run.edge))) {
+    for (let o = -STAND_HALF_WIDTH; o <= STAND_HALF_WIDTH; o++) {
+      const b = edgeSpot(e, o).landing, k = `${b.x},${b.z}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      const solidAt = (dy) => world.isSolid({ x: b.x, y: b.y + dy, z: b.z });
+      if (!(world.blockAt(b.x, b.y, b.z) === "minecraft:barrier" || solidAt(0)) || solidAt(1) || solidAt(2)) continue;
+      out.push({ ...b, own: e === run.edge, d: Math.hypot(b.x + 0.5 - run.stand.x, b.z + 0.5 - run.stand.z) });
+    }
+  }
+  out.sort((a, b) => (b.own ? 1 : 0) - (a.own ? 1 : 0) || a.d - b.d);
+  return out.filter((b) => {
+    try {
+      return !!etherwarp.aimPoint(b.x, b.y, b.z);
+    } catch (e) {
+      return false;
+    }
+  });
 }
 
 const randomOff = () => Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1));
@@ -1122,6 +1172,7 @@ const STEPS = {
         walk: run.stand,
         walkRange: ARRIVED - 0.4,
         landing: () => run.landing,
+        landings: ledgeRow,
         distance: distToStand,
         arrived: () => distToStand() <= ARRIVED && player.onGround(),
       });
@@ -1132,11 +1183,58 @@ const STEPS = {
     if (res === "moving") return;
     run.trip.stop();
     run.trip = null;
-    if (res !== "arrived") return finish(false, `couldn't reach the ledge: ${res}`);
+    if (res !== "arrived") {
+      if (inPit() && (run.climbs || 0) < CLIMB_TRIES) return enter("climb");
+      return finish(false, `couldn't reach the ledge: ${res}`);
+    }
     log("TRAVEL", `on the ledge at ${fmt(player.pos())} after ${(elapsed() / 1000).toFixed(2)}s`);
     const back = run.resumeStep;
     run.resumeStep = null;
-    enter(back || afterLedge());
+    settleThen(back || afterLedge());
+  },
+
+  settle() {
+    const p = player.pos();
+    const d = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
+    const timedOut = elapsed() > SETTLE_MS;
+    if ((d <= SETTLE_DIST && player.onGround()) || timedOut) {
+      player.resetWASD();
+      player.setKey("sneak", false);
+      log("TRAVEL", `${timedOut ? "gave up settling" : "settled"} ${d.toFixed(2)} from the stand's middle at ${fmt(p)} in ${(elapsed() / 1000).toFixed(2)}s`);
+      return enter(run.settleNext || afterLedge());
+    }
+    // sneaking can't walk off an edge
+    player.setKeysTo(run.stand.x, run.stand.y, run.stand.z, true);
+  },
+
+  // one cast at a time at the rim, then back to travel (on the roof it walks to the stand, still below it plans again)
+  climb() {
+    if (!run.climb) {
+      run.climbs = (run.climbs || 0) + 1;
+      const targets = climbTargets();
+      if (!targets.length) {
+        log("CLIMB", `in the pit at ${fmt(player.pos())}: no roof block of the cage to aim at from here`);
+        run.climbs = CLIMB_TRIES;
+        return finish(false, "fell into the pit under the ledge and can't see the roof to warp back up");
+      }
+      const b = targets[Math.min(run.climbs - 1, targets.length - 1)];
+      run.climb = { b, at: Date.now(), from: player.pos() };
+      log("CLIMB", `in the pit at ${fmt(player.pos())}: warping onto the roof at ${b.x} ${b.y} ${b.z} (${targets.length} in sight, try ${run.climbs}/${CLIMB_TRIES})`);
+    }
+    const { b, at } = run.climb;
+    let landed = false;
+    try {
+      landed = etherwarp.etherwarpTo(b.x, b.y, b.z);
+    } catch (e) {
+      log("CLIMB", `etherwarpTo threw (${e})`);
+    }
+    const p = player.pos();
+    const up = p.y >= b.y + 0.9 && player.onGround();
+    if (!landed && !up && !etherwarp.failed() && Date.now() - at < CLIMB_CAST_MS) return;
+    etherwarp.stop();
+    run.climb = null;
+    log("CLIMB", up || landed ? `back on the roof at ${fmt(p)}` : `cast onto ${b.x} ${b.y} ${b.z} didn't land (at ${fmt(p)})`);
+    enter("travel");
   },
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
@@ -1329,7 +1427,8 @@ function start() {
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand ${spot.edge.name} edge off ${spot.off}${seen ? ` (Bal at ${fmt(seen)})` : ""} ${fmt(stand)}, `
     + `landing ${landing.x} ${landing.y} ${landing.z} ${world.blockAt(landing.x, landing.y, landing.z)}, claim ${claim.x} ${claim.y} ${claim.z} ${world.blockAt(claim.x, claim.y, claim.z)}`);
-  enter(distToStand() <= ARRIVED ? afterLedge() : "travel");
+  if (distToStand() <= ARRIVED) settleThen(afterLedge());
+  else enter("travel");
 }
 
 function stopEarly(reason) {

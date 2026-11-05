@@ -20,6 +20,9 @@ console.log(`died before we shot: fightable in ${at()}s, contested=${t.contested
 now += 120000;
 t.onBalSignal({ bal: "dormant", killBy: now - 25000 });
 console.log(`dormant on arrival: fightable in ${at()}s`);
+const w = t.missWindow();
+console.log(`miss window: ${w ? `missed after ${((w.missAt - now) / 1000).toFixed(0)}s, next chance in ${((w.nextAt - now) / 1000).toFixed(0)}s` : "none"}`);
 t.reset();
+console.log(`miss window after a reset: ${t.missWindow() ? "set" : "none"}`);
 console.log(`after a lobby reset: contested=${t.contested()}`);
 console.log(logs.join("\n"));

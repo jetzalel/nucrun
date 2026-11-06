@@ -97,7 +97,7 @@ global.scan = { codes: () => ({ air: 0, solid: 1, unknown: -1 }), isPassable: (c
 let held = 0;
 const HOTBAR = [{ id: "ASPECT_OF_THE_END", name: "§9Warped Aspect of the End" }, { id: "DIAMOND_PICKAXE", name: "§aPickaxe" }];
 global.packet = { SERVERBOUND_USE_ITEM: "SERVERBOUND_USE_ITEM" };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot"].includes(mode) ? -1 : 0), resetWASD() {}, setKey(k, v) { keys[k] = v; },
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() {}, setKey(k, v) { keys[k] = v; },
   heldItemSlot: () => held, setHeldItemSlot(i) { held = i; return true; }, itemInfo: (i) => HOTBAR[i] || null };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {}, generalRotateToVec() {} };
 let itOn = true, itSwitches = 0;
@@ -124,7 +124,7 @@ function line(from, to, step, type) {
   const d = Math.hypot(to.x - from.x, to.z - from.z), n = Math.max(1, Math.ceil(d / step));
   return Array.from({ length: n + 1 }, (_, i) => ({ x: from.x + (to.x - from.x) * i / n, y: i || from.y === undefined ? FLOOR : from.y, z: from.z + (to.z - from.z) * i / n, type: i ? type : "WALK" }));
 }
-let navPath = null, navIdx = 0, walkCalls = 0, follows = 0;
+let navPath = null, navIdx = 0, walkCalls = 0, follows = 0, creepTicks = 0;
 global.nav = {
   // from: a support block (the next leg, planned from where the current one ends), null = where we stand
   findPathAsync: (from, to) => {
@@ -213,7 +213,7 @@ function req(p) {
   return m.exports;
 }
 const createTravel = req("./travel");
-let goal = mode === "tight" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "offby1" || mode === "miss" || mode === "castspot" || mode === "short" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "ether" || mode === "native" || LEDGE_MODES.includes(mode) ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "refused" ? { x: 120.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
+let goal = mode === "tight" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "offby1" || mode === "miss" || mode === "castspot" || mode === "short" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "ether" || mode === "native" || mode === "shortnav" || LEDGE_MODES.includes(mode) ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "refused" ? { x: 120.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
 const logs = [];
 let closestToQueen = Infinity, usesIn = 0, droppedIn = 0, usesOut = 0, droppedOut = 0, heldTeleportInside = 0, itOffNearZone = 0;
 let landingIdx = 0;
@@ -224,9 +224,9 @@ function trip(label) {
     walk: goal, walkRange: 3,
     landing: () => (mode === "farlanding" ? FAR_LANDINGS[landingIdx] : { x: Math.floor(goal.x), y: FLOOR - 1, z: Math.floor(goal.z) }),
     nextLanding: mode === "farlanding" ? () => { if (++landingIdx < FAR_LANDINGS.length) return true; landingIdx = 0; return false; } : undefined,
-    landings: mode === "ledge" ? () => [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((o) => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: Math.floor(goal.z) + o })) : undefined,
+    landings: mode === "ledge" || mode === "shortnav" ? () => [1, -1, 2, -2, 3, -3, 4, -4, 5, -5].map((o) => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: Math.floor(goal.z) + o })) : undefined,
     distance: () => Math.hypot(P.x - goal.x, P.z - goal.z),
-    arrived: () => Math.hypot(P.x - goal.x, P.z - goal.z) <= 3,
+    arrived: () => Math.hypot(P.x - goal.x, P.z - goal.z) <= (mode === "shortnav" ? 1.2 : 3),
     noEtherwarp: mode === "entry" ? () => walkOnlyNow : undefined,
     noWarpZone: ["zone", "approach", "bounds", "maze", "prefix"].includes(mode) ? FITTED : undefined,
     approach: mode === "approach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62 }) : undefined,
@@ -249,9 +249,12 @@ function trip(label) {
       let step = slowWalk ? 0.15 : 0.6;
       while (step > 0 && navIdx < navPath.length) {
         const n = navPath[navIdx], d = Math.hypot(n.x - P.x, n.z - P.z);
+        // polinex's walker calls the last node reached ~1.4 out (bal 11-06)
+        if (mode === "shortnav" && navIdx === navPath.length - 1 && d <= 1.4) { navIdx++; break; }
         if (d <= step) { P.x = n.x; P.z = n.z; P.y = n.y; step -= d; navIdx++; } else { P.x += (n.x - P.x) / d * step; P.z += (n.z - P.z) / d * step; step = 0; }
       }
     }
+    if (mode === "shortnav" && keys.forward && keys.sneak) { creepTicks++; const d = Math.hypot(goal.x - P.x, goal.z - P.z); if (d > 0.07) { P.x += (goal.x - P.x) / d * 0.065; P.z += (goal.z - P.z) / d * 0.065; } }
     if (MANA_MODES.includes(mode)) {
       if (i % 20 === 0) manaNow = Math.min(1382, manaNow + (mode === "mana" || mode === "tight" ? 20 : 40));
       // the bar shows what mana was half a second ago

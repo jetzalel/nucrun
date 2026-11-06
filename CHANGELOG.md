@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-11-06: Bal found while roaming with no tag, the last block of a walk finished
+
+- **Bal roaming at his flat 200 hp with his tag out of range is now locked.** We reached the ledge while he was 26
+  out, and with no tag and a flat hp his cube matched nothing. The run waited 75s with "no Bal yet" until someone
+  else killed him. The only flat-hp cube within 40 of his spawn is now taken as him.
+- **A walk that Polinex's walker calls done 1.3-1.4 short of a 1.2 arrive is finished by sneaking straight at the
+  goal** (within 3, level, up to 3 times a trip). Moving along the ledge mid-fight, the run sat 1.3 from the new stand
+  for 20s, re-planning a walk onto the block it stood on, until it gave up as "stopped getting closer". This is shared
+  travel, so every module gets it.
+- **The block we stand on is no longer tried as "another landing by the goal"**, since that route ends where it starts.
+
 ## 2026-11-06: Divan hand-ins seen anywhere, no arriving under the floor
 
 - **A keeper's "returned" line counts whenever it's heard, not only in the give step.** An etherwarp cast with the

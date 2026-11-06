@@ -101,6 +101,13 @@ const START_KICK = 0.6;
 // (498, 109, 537) by the nucleus, ~4s each to warp back up)
 const FALLS_TO_FORGET = 2;
 const NUDGE_MS = 900;
+// polinex's walker calls a walk done ~1.4 out, short of a 1.2 arrive (bal 11-06: 20s at 1.3 off the ledge spot,
+// re-walking a route that ended where we stood). this close and level, sneak straight at it (no slipping off a ledge)
+const CREEP_RANGE = 3;
+const CREEP_DY = 0.6;
+const CREEP_MS = 1500;
+const CREEP_STOP = 0.3;
+const CREEPS = 3;
 // a warp that didn't land is cast again once before the route goes (precursor 21:28: one 51 block warp never landed
 // and the kept route was forgotten); one that lands this close to its block counts (goblin 21:26: one block off)
 const WARP_TRIES = 2;
@@ -795,6 +802,42 @@ module.exports = function createTravel(opts) {
     return "moving";
   }
 
+  function startCreep() {
+    const p = player.pos(), s = opts.walk;
+    if ((t.creeps || 0) >= CREEPS || flat(p, s) > CREEP_RANGE || Math.abs(p.y - s.y) > CREEP_DY || !player.onGround()) return false;
+    t.creeps = (t.creeps || 0) + 1;
+    pathq.cancel(owner);
+    t.planner = null;
+    stopMoving();
+    rotation.generalRotateToVec(s.x, p.y + 1.6, s.z);
+    t.next = null;
+    t.mode = "creep";
+    t.creep = { at: Date.now(), best: flat(p, s) };
+    return true;
+  }
+
+  function endCreep() {
+    player.setKey("forward", false);
+    player.setKey("sneak", false);
+    t.creep = null;
+  }
+
+  function creepTick() {
+    const c = t.creep, d = flat(player.pos(), opts.walk), e = Date.now() - c.at;
+    player.setKey("sneak", true);
+    player.setKey("forward", e > NUDGE_TURN_MS);
+    // walking away from it means something's in the way: back to planning
+    if (e < CREEP_MS && d > CREEP_STOP && d <= c.best + 0.3) {
+      c.best = Math.min(c.best, d);
+      return "moving";
+    }
+    endCreep();
+    stopMoving();
+    log("ROUTE", `creep ${t.creeps}/${CREEPS} over at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out`);
+    t.mode = "plan";
+    return "moving";
+  }
+
   function stopMoving() {
     nav.stop();
     etherwarp.stop();
@@ -1328,6 +1371,8 @@ module.exports = function createTravel(opts) {
       if (tries >= ALT_LANDING_TRIES) break;
       if (unloaded(L) || OPEN_BLOCK.test(world.blockAt(L.x, L.y, L.z)) || d3(L, p) > PLANNER_RANGE || missed("ether", L, from)) continue;
       if (zones.blocking(t.zones, { x: L.x + 0.5, y: L.y + 1, z: L.z + 0.5 }, "noLand")) continue;
+      // the block we stand on: a route onto it ends where it started
+      if (Math.floor(p.x) === L.x && Math.floor(p.z) === L.z && Math.abs(p.y - L.y - 1) < 1) continue;
       tries++;
       const r = yield* ask(purpose, "ether", L, { final: false, label: "another landing by the goal" }, from);
       if (r) return r;
@@ -1727,6 +1772,7 @@ module.exports = function createTravel(opts) {
   }
 
   function startRoute(route) {
+    if (t.creep) endCreep();
     const swapping = !!t.route;
     if (swapping) noteWalked();
     if (t.planner && t.planner.purpose === "next") {
@@ -1792,6 +1838,10 @@ module.exports = function createTravel(opts) {
     const r = t.route;
     t.route = null;
     t.mode = "plan";
+    if (!opts.arrived() && startCreep()) {
+      log("ROUTE", `${r.label} done at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out: creeping the rest`);
+      return "moving";
+    }
     // the planner calls this the end but arrived() doesn't: the same request from here would only end here again
     if (r.final && r.target && !opts.arrived()) markMiss(r.kind, r.target);
     // a kept route that ends short of arriving would only be joined again here (divan 21:28: 10 replays in 0.9s)
@@ -2187,6 +2237,7 @@ module.exports = function createTravel(opts) {
       guardInstant();
       if (opts.arrived()) {
         const ms = Date.now() - t.startedAt;
+        if (t.creep) endCreep();
         release();
         dropUses = false;
         itOff(owner, false, log, "arrived");
@@ -2204,6 +2255,7 @@ module.exports = function createTravel(opts) {
       if (t.mode === "run") res = runTick();
       else if (t.mode === "native") res = nativeTick();
       else if (t.mode === "nudge") res = nudgeTick();
+      else if (t.mode === "creep") res = creepTick();
       else if (t.mode === "wait" && Date.now() >= t.retryAt) t.mode = "plan";
       // planned mid-fall, a round starts from where we were, not where we land (20:30: 19 back, dropped)
       const falling = t.fellAt && Date.now() - t.fellAt < FALL_LAND_MS && !player.onGround();
@@ -2222,6 +2274,7 @@ module.exports = function createTravel(opts) {
 
     stop() {
       if (t) {
+        if (t.creep) endCreep();
         if (!t.kept && opts.distance() <= KEEP_STOPPED) keepRoute(Date.now() - t.startedAt, " (stopped short)");
         release();
         itOff(owner, false, log, "trip over");

@@ -122,7 +122,9 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (shots === 0 && process.env.FLAT !== "swap") Object.assign(bal, { health: 200, maxHealth: 200 });
     if (process.env.FLAT === "roam" && t > 5 && !bal.killed) bal.x = 708;
     if (process.env.FLAT === "taunt" && t > 5 && !bal.taunted) { bal.taunted = true; emit("chatReceive", "[BOSS] Bal: Grrrr! You won't be able to hit my Fire Bats!"); }
-    if (process.env.FLAT === "roam" && bal.killed && !bal.home) { bal.home = true; bal.x = 702; }
+    // FLAT=roamed (11-06 00:34): already roaming 26 out when we get there, his tag out of range (with NOTAG=1)
+    if (process.env.FLAT === "roamed" && !bal.killed) bal.x = 728;
+    if ((process.env.FLAT === "roam" || process.env.FLAT === "roamed") && bal.killed && !bal.home) { bal.home = true; bal.x = 702; }
     // FLAT=swap (11-04 01:30, his 676 was seen while we travelled): roaming 10 out too small to start on, then the lock lands on a new cube id on his spawn at a flat
     // 200 (no death), and he taunts: still up, so fight
     if (process.env.FLAT === "swap") {

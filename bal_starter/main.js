@@ -869,17 +869,22 @@ function findBowSlot() {
 function cubeBySize() {
   if (!balSpawn) return null;
   let best = null;
+  const flats = [];
   for (const e of entity.near(BOSS_SEARCH)) {
     if (e.player || !MAGMA.test(e.type || "") || !couldBeBal(e)) continue;
     const d = Math.hypot(e.x - balSpawn.x, e.z - balSpawn.z);
     if (d > ROAM_RADIUS) continue;
     const onSpawn = d <= SPAWN_RADIUS && Math.abs(e.y - balSpawn.y) < 1;
     const max = e.maxHealth || 0;
+    if (!onSpawn && !hpIsSize(e)) flats.push(e);
     if (!onSpawn && max < BIG_HP) continue;
     const score = onSpawn ? Infinity : max;
     if (!best || score > best.score) best = { e, score };
   }
-  return best ? best.e : null;
+  if (best) return best.e;
+  // his flat 200 hp says nothing about his size: roaming 26 out with no tag in range he was never locked, and someone
+  // else killed him while we waited on the ledge for 75s (11-06 00:34). the only flat cube near his spawn is him
+  return flats.length === 1 ? flats[0] : null;
 }
 
 // false until the bow is in hand; finishes the run if there's none

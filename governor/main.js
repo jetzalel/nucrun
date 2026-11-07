@@ -94,7 +94,7 @@ function storeFor(ns) {
   };
 }
 
-const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab", "grapple"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
 const handles = {};
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
 const movedSettings = [];

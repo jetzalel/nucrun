@@ -9,7 +9,6 @@ const zones = require("./zones");
 const pathq = require("./pathq");
 const routemem = require("./routemem");
 const terrain = require("./terrain");
-const grapple = require("./grapple");
 
 // the nucleus to bal trip alone takes ~45s, so only give up once it stops getting closer
 const STALL_MS = 20000;
@@ -428,7 +427,7 @@ let warpTickAt = 0;
 let uncrouchedUses = 0;
 on("packetSend", (ev) => {
   if (ev.name !== packet.SERVERBOUND_USE_ITEM) return;
-  if (dropUses && !grapple.letsUseThrough()) {
+  if (dropUses) {
     ev.cancel();
     droppedUses++;
   } else if (Date.now() - warpTickAt < WARP_GUARD_MS && !player.sneaking()) {
@@ -634,7 +633,7 @@ function harmlessSlot() {
 module.exports = function createTravel(opts) {
   const { log } = opts;
   const owner = {};
-  const hops = grapple({ log });
+  const hops = opts.grapple ? opts.grapple({ log }) : null;
   let t = null;
 
   const userWalkOnly = () => (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
@@ -1031,7 +1030,7 @@ module.exports = function createTravel(opts) {
   }
 
   function stopMoving() {
-    hops.stop();
+    if (hops) hops.stop();
     nav.stop();
     etherwarp.stop();
     transmission.stop();
@@ -1096,7 +1095,7 @@ module.exports = function createTravel(opts) {
     if (climb && !t.climbDrop) t.climbFrom = droppedUses;
     if (!climb && t && t.climbDrop && droppedUses > t.climbFrom) log("TRAVEL", `dropped ${droppedUses - t.climbFrom} instant transmission use(s) on a climb`);
     if (t) t.climbDrop = climb;
-    dropUses = !!zn || climb;
+    dropUses = (!!zn || climb) && !(hops && hops.active());
     if (!zn) {
       if (t && t.handFrom !== undefined && player.heldItemSlot() === t.handSlot) player.setHeldItemSlot(t.handFrom);
       if (t) t.handFrom = undefined;
@@ -2177,7 +2176,7 @@ module.exports = function createTravel(opts) {
       if (!ok) return fail("nav.followPath wouldn't take the walk");
       return "moving";
     }
-    const hop = hops.tick(sg.nodes, p, !!(opts.grappleHere && opts.grappleHere()));
+    const hop = hops ? hops.tick(sg.nodes, p, !!(opts.grappleHere && opts.grappleHere())) : null;
     if (hop === "busy") return "moving";
     if (hop) return walkOnAfterHop(sg, hop === "landed" ? "grapple hop landed" : "grapple hop abandoned");
     if (dl <= (more ? NODE_REACHED : END_REACHED) || toWarp) {

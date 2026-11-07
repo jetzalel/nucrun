@@ -16,7 +16,7 @@ const MODULES = [
   { prefix: "bal", dir: "bal_starter" },
   { prefix: "placer", dir: "crystal_placer" },
 ];
-const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab", "grapple"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
 
 const md5 = (s) => crypto.createHash("md5").update(s).digest("hex");
 // governor/main.js maps require("./x") to shared_x only for names in its own list, so the two lists must agree

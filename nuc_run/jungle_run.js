@@ -372,6 +372,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
           noWarpZone: templeRange(o),
+          grapple: createGrapple,
           grappleHere: canGrapple,
         });
         run.trip.begin();

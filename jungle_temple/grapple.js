@@ -49,7 +49,6 @@ const PULL_MS = 800;
 const LIFTOFF_MS = 150;
 const FLIGHT_MS = 4000;
 const RETRY_MS = 1000;
-const USE_WINDOW_MS = 300;
 const NO_PULLS_TO_STOP = 2;
 const EYE = 1.62;
 const SIDE = 0.16;
@@ -64,7 +63,6 @@ const rad = (deg) => (deg * Math.PI) / 180;
 const wrap = (deg) => ((((deg + 180) % 360) + 360) % 360) - 180;
 const clamp = (v, cap) => Math.max(-cap, Math.min(cap, v));
 
-let useUntil = 0;
 let refusedAt = 0;
 let tooSoonAt = 0;
 let motion = null;
@@ -441,11 +439,6 @@ module.exports = function createGrapple(opts) {
     return null;
   }
 
-  function rightClick() {
-    useUntil = Date.now() + USE_WINDOW_MS;
-    return player.rightClick();
-  }
-
   function aimStep(now) {
     if (now - hop.at > AIM_MS) return abandon(`never lined up in ${AIM_MS}ms`);
     holdHook(hop.slot);
@@ -461,7 +454,7 @@ module.exports = function createGrapple(opts) {
       hop.at = now - 100;
       return "busy";
     }
-    if (!rightClick()) return "busy";
+    if (!player.rightClick()) return "busy";
     hop.phase = "cast";
     hop.castAt = now;
     hop.last = null;
@@ -500,7 +493,7 @@ module.exports = function createGrapple(opts) {
     if (heard) return heard;
     if (player.onGround()) return now - hop.jumpAt > JUMP_MS ? abandon(`never left the ground in ${JUMP_MS}ms`) : "busy";
     player.setKey("jump", false);
-    if (!rightClick()) return "busy";
+    if (!player.rightClick()) return "busy";
     hop.phase = "pull";
     hop.reelAt = now;
     nextAt = now + COOLDOWN_MS;
@@ -646,4 +639,3 @@ module.exports.createSampler = function createSampler(log) {
   };
 };
 
-module.exports.letsUseThrough = () => Date.now() < useUntil;

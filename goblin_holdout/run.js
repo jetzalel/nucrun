@@ -57,6 +57,7 @@ const ROOF_PREFERENCE = 20;
 const REPLAN_MS = 1000;
 // the den route from the king took up to 9s to say no_path (11-01)
 const DEN_QUERY_MS = 10000;
+const DEN_PLAN_BUDGET_MS = 400;
 // a claim with nothing in reach plans a new spot and goes again this many times
 const CLAIM_RETARGETS = 2;
 const CLAIM_PATIENCE_MS = 4000;
@@ -316,6 +317,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return { status: () => h.status, result: () => h.nodes, cancel: () => pathq.cancel(run, kind) };
   }
 
+  function denPlan(from, target) {
+    return player.etherwarpSlot() >= 0
+      ? () => etherwarp.findPathAsync(from, target, { budgetMs: DEN_PLAN_BUDGET_MS })
+      : () => nav.findPathAsync(from, target, { allowEtherwarp: false });
+  }
+
   function takeSpot(t) {
     run.box = t.box;
     run.claimSpot = t.spot;
@@ -534,10 +541,9 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       // the den route heads for the priced spot
       if (run.pricing) return;
       p.target = { ...run.denTarget };
-      const ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
       const kingFrom = supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), target = p.target;
-      p.king = queued("den-king", () => nav.findPathAsync(kingFrom, target, ether));
-      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = queued("den-nuc", () => nav.findPathAsync(NUCLEUS_SUPPORT, target, ether));
+      p.king = queued("den-king", denPlan(kingFrom, target));
+      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = queued("den-nuc", denPlan(NUCLEUS_SUPPORT, target));
       p.started = Date.now();
       tracer.log("ROUTE", `planning the den route (${p.target.x}, ${p.target.y}, ${p.target.z}) from the king${p.nuc ? " and from the nucleus" : ""} in the background`);
     }
@@ -556,8 +562,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function planFromHere() {
     const p = run.plan;
     if (!p.started || p.here) return;
-    const target = p.target, ether = { allowEtherwarp: player.etherwarpSlot() >= 0 };
-    p.here = queued("den-here", () => nav.findPathAsync(null, target, ether));
+    p.here = queued("den-here", denPlan(null, p.target));
   }
 
   function cancelPlans() {

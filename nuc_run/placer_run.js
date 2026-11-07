@@ -201,9 +201,9 @@ const inSlotBox = (blk, s) => !!blk && inBox(s.box, blk.x, blk.y, blk.z);
 // the user's own clicks). anything else is fine, the user said, a terminator shooting included
 const TELEPORT = /aspect of the (void|end)|etherwarp|ether transmission|instant transmission/i;
 function harmlessSlot() {
-  for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) return i;
+  for (let i = 0; i < 8; i++) if (!player.itemInfo(i)) return i;
   const ether = player.etherwarpSlot();
-  for (let i = 0; i < 9; i++) {
+  for (let i = 0; i < 8; i++) {
     const it = player.itemInfo(i);
     if (i === ether || !it) continue;
     const text = [it.id || "", util.stripColor(it.name || ""), ...Array.from(it.lore || []).map((l) => util.stripColor(l))].join(" | ");

@@ -193,6 +193,7 @@ module.exports = function createTracer() {
         case packet.CLIENTBOUND_ADD_ENTITY:
         case packet.CLIENTBOUND_SOUND:
           if (NOISE_ADDS.test(d.type || "") || d.source === "WEATHER" || d.source === "AMBIENT") break;
+          if (d.source === "RECORDS" && !(script.traceMusic && script.traceMusic())) break;
           if (d && typeof d.x === "number" && Math.hypot(d.x - player.x(), d.y - player.y(), d.z - player.z()) <= NEAR_EVENT_RANGE) {
             queue.push({ ms: Date.now(), kind: "RECV", msg: `${ev.name} ${JSON.stringify(d)}` });
           }

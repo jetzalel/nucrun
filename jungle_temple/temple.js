@@ -65,6 +65,7 @@ module.exports = {
   inside(since = Infinity) {
     return inside !== null || enteredAt !== handledAt || refusedAt >= since;
   },
+  enteredAt: () => enteredAt,
   attach(fn) {
     log = fn;
   },

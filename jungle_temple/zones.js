@@ -117,7 +117,7 @@ function forTrip(goal, opts) {
     for (const st of queenPoints()) den.push({ kind: "cyl", name: "the Goblin Queen's crystal", noWalk: true, noLand: true, x: st.x, z: st.z, r: AVOID_RADIUS, ...(Number.isFinite(st.y) ? { y: st.y, dy: AVOID_DY } : {}) });
     for (const zn of den) if (!contains(zn, goal)) out.push(zn);
   }
-  out.push(...templeBoxes(o.log, o.templeFallback));
+  for (const zn of templeBoxes(o.log, o.templeFallback)) out.push(contains(zn, goal) ? zn : { ...zn, name: "the Jungle Temple", noWalk: true });
   for (const r of G.refused) {
     out.push({ kind: "cyl", name: "a refused teleport spot", noCast: true, x: r.at.x, z: r.at.z, r: REFUSED_CAST_RADIUS });
     if (r.landing) out.push({ kind: "cyl", name: "a refused landing", noLand: true, x: r.landing.x + 0.5, z: r.landing.z + 0.5, r: REFUSED_LAND_RADIUS });
@@ -136,11 +136,12 @@ function vet(nodes, zs, from, partWay) {
   let prev = from;
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i];
-    if (n.type === "ETHERWARP") {
+    if (n.type === "ETHERWARP" || n.type === "IT") {
+      const what = n.type === "IT" ? "teleport" : "warp";
       const c = blocking(zs, prev, "noCast");
-      if (c) return { i, zone: c, why: `warp ${i} would be cast from inside ${c.name}` };
+      if (c) return { i, zone: c, why: `${what} ${i} would be cast from inside ${c.name}` };
       const l = blocking(zs, n, "noLand") || blocking(zs, n, "noWalk");
-      if (l) return { i, zone: l, why: `warp ${i} would land inside ${l.name}` };
+      if (l) return { i, zone: l, why: `${what} ${i} would land inside ${l.name}` };
       inside.clear();
     } else {
       for (const zn of zs) {

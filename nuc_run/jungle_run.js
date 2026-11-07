@@ -9,6 +9,7 @@ const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
 const temple = require("./temple");
+const createGrapple = require("./grapple");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
 const GUARDIAN_NAME = /door guardian/i;
@@ -20,7 +21,14 @@ const KEY_ACCEPTED = /jungle key!? ?i will open the door|i will open the door/i;
 // the key was already handed in this lobby: "[NPC] Kalhuiki Door Guardian: The door is open, go in!" (chat mods
 // may append "(x3)"); counts as accepted, and is the only way through without a key in the hotbar
 const DOOR_OPEN = /the door is open,? go in/i;
+const NOT_EARNED = /you haven't earned this crystal/i;
+const AMETHYST_CLAIMED = /^\s*amethyst crystal\s*$/i;
 const GUARDIAN_REACH = 2.8;
+const DOOR_BLOCK = "minecraft:emerald_block";
+const DOOR_FACE = { x0: -5, x1: -1, y0: 1, y1: 7, z: -2 };
+const DOOR_SETTLE_MS = 1000;
+const ORANGE_CORRIDOR = 25;
+const ORANGE_CORRIDOR_ABOVE = 12;
 const GUARDIAN_WALK_TIMEOUT_MS = 20000;
 const KEY_TRIES = 3;
 const KEY_CONFIRM_MS = 1500;
@@ -40,6 +48,7 @@ const WALK_TIMEOUT_MS = 30000;
 // a waypoint every warp missed and the walk reached is walked to at once for the rest of the lobby (11-04: orange
 // built over, 3 failed warps ~4s each run before the same 27 block walk down)
 const WALKED_KEEP_MS = 60 * 60 * 1000;
+const WALKED_NEAR = 8;
 // green/orange not landable (not open, or the planner can't get onto it): a block nearby instead. z is never nearer
 // the keeper than green (orange may be 1 nearer, user); x and y are free within the spread
 const LANDING_SPREAD = 3;
@@ -76,9 +85,33 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
   temple.attach(tracer.log);
   let run = null;
+  let doorOpenedAt = 0;
+  on("chatReceive", (message) => {
+    const text = util.stripColor(message || "");
+    if (KEY_ACCEPTED.test(text) || DOOR_OPEN.test(text)) doorOpenedAt = Date.now();
+    else if (AMETHYST_CLAIMED.test(text) || NOT_EARNED.test(text)) doorOpenedAt = 0;
+  });
+  on("worldLoad", () => {
+    doorOpenedAt = 0;
+    walkedTo.clear();
+  });
   const walkedTo = new Map();
   // flat only: a retry after a failed skip read orange a block higher (575, 82, 440 for 81) and warped 3 times again
   const walkKey = (name, b) => `${name}@${b.x},${b.z}`;
+  function walkedFrom(name, b, from) {
+    return (walkedTo.get(walkKey(name, b)) || []).some((e) => flatDist(e.from, from) <= WALKED_NEAR && Date.now() - e.at < WALKED_KEEP_MS);
+  }
+  function forgetWalk(name, b, from) {
+    const key = walkKey(name, b);
+    const kept = (walkedTo.get(key) || []).filter((e) => flatDist(e.from, from) > WALKED_NEAR);
+    if (kept.length) walkedTo.set(key, kept);
+    else walkedTo.delete(key);
+  }
+  function rememberWalk(name, b, from) {
+    forgetWalk(name, b, from);
+    const key = walkKey(name, b);
+    walkedTo.set(key, [...(walkedTo.get(key) || []), { from, at: Date.now() }]);
+  }
   // started before the guardians were logged: travelling to the structure scanner's temple until they are
   let locating = null;
   // the item grabber at the nucleus, before the run (or its locating trip) starts
@@ -137,6 +170,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
+    stopHops();
     Object.assign(run, r.reset());
     enter(r.to);
     return true;
@@ -146,6 +180,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     if (!run) return;
     if (!ok && recover(reason)) return;
     if (run.trip) run.trip.stop();
+    stopHops();
     walker.stop();
     walker.ether.stop();
     rotation.generalStopRotation();
@@ -155,6 +190,16 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     stats.end(ok, reason);
     run = null;
     onEnd(ok);
+  }
+
+  function canGrapple() {
+    const r = templeRange(run.origin), p = player.pos();
+    return temple.inside() || (p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1);
+  }
+
+  function stopHops() {
+    if (run.hops) run.hops.stop();
+    run.hops = null;
   }
 
   function enter(step) {
@@ -247,6 +292,49 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     return names.join(" ");
   }
 
+  function doorState(o) {
+    if (temple.enteredAt() < run.startedAt || Date.now() - temple.enteredAt() < DOOR_SETTLE_MS) return "unknown";
+    for (let dy = DOOR_FACE.y0; dy <= DOOR_FACE.y1; dy++) {
+      for (const dx of [DOOR_FACE.x0 - 1, DOOR_FACE.x1 + 1]) {
+        const b = { x: o.x + dx, y: o.y + dy, z: o.z + DOOR_FACE.z };
+        if (createTravel.unloaded(b) || !world.isSolid(b)) return "unknown";
+      }
+    }
+    let closed = false;
+    for (let dx = DOOR_FACE.x0; dx <= DOOR_FACE.x1; dx++) {
+      for (let dy = DOOR_FACE.y0; dy <= DOOR_FACE.y1; dy++) {
+        const b = { x: o.x + dx, y: o.y + dy, z: o.z + DOOR_FACE.z };
+        if (createTravel.unloaded(b)) return "unknown";
+        if (world.blockAt(b.x, b.y, b.z) === DOOR_BLOCK) closed = true;
+      }
+    }
+    return closed ? "closed" : "open";
+  }
+
+  function inOrangeCorridor(orange) {
+    const p = player.pos();
+    return flatDist(p, { x: orange.x + 0.5, z: orange.z + 0.5 }) <= ORANGE_CORRIDOR && p.y < orange.y + ORANGE_CORRIDOR_ABOVE;
+  }
+
+  function skipKeyIfDoorOpen(where) {
+    const seen = doorState(run.origin);
+    if (seen === "closed") doorOpenedAt = 0;
+    if (seen !== "open" && !doorOpenedAt) return false;
+    const why = seen === "open" ? `no ${DOOR_BLOCK} in its face, inside the temple ${((Date.now() - temple.enteredAt()) / 1000).toFixed(1)}s` : `key handed in ${((Date.now() - doorOpenedAt) / 1000).toFixed(0)}s ago, no Amethyst claimed since`;
+    tracer.log("KEY", `door already open (${why}) ${where}, skipping the guardian and the key`);
+    if (run.trip) run.trip.stop();
+    run.trip = null;
+    walker.stop();
+    if (inOrangeCorridor(run.orange)) {
+      run.warp = { name: "orange", tries: 0, phase: "warp", at: Date.now(), ticks: 0, tried: [], landing: run.orange, walkFirstChecked: true };
+      startWalk(run.warp, run.orange, "orange");
+      enter("warpOrange");
+      return true;
+    }
+    enter("warpGreen");
+    return true;
+  }
+
   function crosshairOnGuardian() {
     const e = entity.mouseOver();
     return e && (e.id === run.guardian.id || GUARDIAN_NAME.test(util.stripColor(e.name || "")));
@@ -265,8 +353,10 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           walker.stop();
           run.guardian = g;
           tracer.log("GUARDIAN", `spotted ${g.id} at ${fmt(g)} from ${fmt(player.pos())}`);
+          if (skipKeyIfDoorOpen("with the guardian in sight")) return;
           return enter("toGuardian");
         }
+        if (skipKeyIfDoorOpen("on the way")) return;
       }
       if (!run.trip) {
         const o = run.origin;
@@ -282,6 +372,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
           noWarpZone: templeRange(o),
+          grappleHere: canGrapple,
         });
         run.trip.begin();
       }
@@ -301,11 +392,23 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         const started = d <= GUARDIAN_REACH || walk(target, { arrivalRange: GUARDIAN_REACH - 0.5, endLook: { x: g.x, y: g.y + 1.5, z: g.z } });
         tracer.log("GUARDIAN", `${g.id}:"${util.stripColor(g.name || "")}" at ${fmt(g)}, walking from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return finish(false, "no path to the door guardian");
+        run.hops = createGrapple({ log: tracer.log });
         return;
+      }
+      if (run.hops && run.walk) {
+        const hop = run.hops.tick(walker.nodes(), player.pos(), canGrapple());
+        if (hop === "busy") return void walker.release();
+        if (hop) {
+          const started = walk(run.walk.target, run.walk.options);
+          tracer.log("GUARDIAN", `grapple hop ${hop}, walking on from ${fmt(player.pos())}, ${d.toFixed(1)} from the guardian, started=${started}`);
+          if (!started) return finish(false, `no path to the door guardian after the grapple hop`);
+          return;
+        }
       }
       if (d <= GUARDIAN_REACH && (walkDone() || run.stepTicks > 2)) {
         walker.stop();
         player.resetWASD();
+        stopHops();
         return enter("giveKey");
       }
       if (walkFailed()) return finish(false, `path to the guardian failed, ${d.toFixed(1)} blocks away`);
@@ -440,9 +543,9 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     }
     if (w.phase !== "walk" && !w.walkFirstChecked) {
       w.walkFirstChecked = true;
-      const at = walkedTo.get(walkKey(name, block));
-      if (at && Date.now() - at < WALKED_KEEP_MS) {
-        tracer.log("WARP", `${name}: no warp landed on it earlier this lobby and the walk did, walking straight there`);
+      w.startedFrom = { x: p.x, z: p.z };
+      if (walkedFrom(name, block, p)) {
+        tracer.log("WARP", `${name}: warps from within ${WALKED_NEAR} of here missed it earlier this lobby and the walk made it, walking straight there`);
         return startWalk(w, block, name);
       }
     }
@@ -454,7 +557,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       walker.stop();
       if (run.trip) run.trip.stop();
       run.trip = null;
-      if (w.phase === "walk" && w.allMissed && !w.refusedAny) walkedTo.set(walkKey(name, block), Date.now());
+      if (w.startedFrom && w.phase !== "walk") forgetWalk(name, block, w.startedFrom);
+      if (w.startedFrom && w.phase === "walk" && w.allMissed && !w.refusedAny) rememberWalk(name, block, w.startedFrom);
       const alt = w.landing !== block ? `, on ${fmt(w.landing)} instead of ${fmt(block)}` : "";
       tracer.log("WARP", `${name}: arrived at ${fmt(player.pos())} (${how}${alt}) after ${(elapsed() / 1000).toFixed(2)}s`);
       run.skipAt = Date.now() + rand(WARP_GAP_MS[0], WARP_GAP_MS[1]);
@@ -560,13 +664,14 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         tracer.log("SETUP", `hotbar: ${hotbarNames()}`);
         if (key.inventory >= 0) {
           const rodSlot = player.fishingRodSlot();
+          const hookSlot = player.itemBySkyblockId(["GRAPPLING_HOOK"]);
           let slot = -1;
-          for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) { slot = i; break; }
+          for (let i = 0; i < 8; i++) if (!player.itemInfo(i)) { slot = i; break; }
           if (slot < 0) {
             const preferred = opts.grab ? opts.grab.slot() - 1 : 6;
-            slot = preferred !== etherSlot && preferred !== rodSlot ? preferred : -1;
+            slot = preferred !== etherSlot && preferred !== rodSlot && preferred !== hookSlot ? preferred : -1;
           }
-          if (slot < 0) for (let i = 8; i >= 0; i--) if (i !== etherSlot && i !== rodSlot) { slot = i; break; }
+          if (slot < 0) for (let i = 7; i >= 0; i--) if (i !== etherSlot && i !== rodSlot && i !== hookSlot) { slot = i; break; }
           if (slot < 0) return finishEarly("move the Jungle Key into your hotbar");
           tracer.log("SETUP", `moving Jungle Key from inventory ${key.inventory} to hotbar ${slot}`);
           const move = { ok: null, from: key.inventory, slot, at: Date.now(), closedAt: 0, sentAt: 0 };
@@ -589,6 +694,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       };
       if (!stats.active()) stats.begin();
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
+      if (skipKeyIfDoorOpen("at the start")) return;
       enter(guardian ? "toGuardian" : "findGuardian");
     },
 

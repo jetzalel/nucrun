@@ -22,7 +22,9 @@ the first lobby re-learns them like the first run did.
    walking out of Precursor City's maze. Only the first leg, from wherever you start, can still be walked. After Jungle
    it would warp anyway: the temple blocks every teleport item. Starting the macro inside the temple warps first too.
 4. Bal goes first when he's up, or when he'll be fightable (respawn + ~25 s growth, `fightableAt()`) within the leg
-   to him + 5 s, so the run arrives as he can be fought instead of standing through his growth. Otherwise his wait is
+   to him + 5 s, so the run arrives as he can be fought instead of standing through his growth. In a contested lobby
+   he isn't forced first once the timer says others will have killed him before we'd arrive (18 s past his growth);
+   the plan fits him in at his next likely chance instead, and the timer shows `~Ns (likely killed)`. Otherwise his wait is
    part of the timing, so he's fitted in where the wait costs least. Already at his ledge, staying vs leaving still
    goes by his respawn (the run only leaves a dormant Bal when the rest clearly wins).
 5. A failed module warps to the nucleus and runs again once; missing items or a second failure skip it (said in chat).
@@ -55,17 +57,30 @@ Modules still do all their own travel; the governor only picks the order and the
 
 ## HUD
 
-The macro card shows one line: task, step, crystals left, Bal, run number. The **HUD Panel** (on by default,
+Polinex's **Macro HUD** has a Nuc Run section of six tiles: State (area and step, or what the governor is doing),
+Crystals (found this run), Bal (the timer), Run # (plan ETA, else run clock), Runs / hr (from this session's average
+run, else all time) and Profit / Run (average change in the tracked total per loot bundle, costs included; clears when
+the profit tracker starts a new session). Six keeps the V2 grid at two full rows of three; a tile with no data shows `—`.
+The **HUD Panel** (on by default,
 in the Nuc Run macro's settings; move it in the HUD editor) shows while the macro runs:
 
 - a header with the run number and run clock, and a bar with one segment per crystal in its colour: solid once
   done, faded if found or placed already per the tab list, pulsing while that area runs.
 - each area with its crystal: a solid dot and its time when done this run, faded `found`/`placed`, `✖ skipped`, a
   hollow dot still to do. The running area is highlighted with its step and time. A `Placing` row while the placer runs.
-- three cells: Bal (respawn countdown with a bar filling over the 60s, `up` and for how long, `due`, or `?`), the
+- three cells: Bal (respawn countdown with a bar filling over the 60s, `grows` while growing, `up` and for how long, `due`, or `?`), the
   plan's ETA, and the average run.
 - after a full run, a footer with best run, runs per hour and how many runs, this session's, or all time (`gov.runStats` in the
 store) until this session has one. Only runs that started with all five to do count; a `RUN` log line has each time.
+
+Polinex's **Macro HUD** profit section (Show Profit, on by default) tracks Nuc Run through `loot.js`. It credits every
+line the `CRYSTAL NUCLEUS LOOT BUNDLE` chat lists, by the name chat shows (`mac.addLoot` turns names into ids), so there
+is no loot table to keep up to date. Sack and inventory gains are off (`profit: { sacks: false, inventory: false }`):
+full gem sacks overflow into the stash, which no sack message reports. Powder isn't counted (no price). Your own Bal pet
+(`has obtained [Lvl 1] Bal`, Legendary or Epic by colour) and shard drops count too. Each claimed Amethyst, Sapphire and
+Amber crystal costs a Jungle Key, Precursor Apparatus and Goblin Egg at `skyblock.price`, subtracted only with the Macro
+HUD's **Count Costs** on. `LOOT` log lines list every credit and cost. A Polinex build without `addLoot` logs that once
+and tracks nothing.
 
 ## Bal timer
 
@@ -83,12 +98,23 @@ From the moment his cube loads (on the way in too) the Bal run reads his hp (siz
 - **dormant on arrival**: shrinking from full takes ~25 s, so he died between a respawn delay ago and `killBy`. A kill
   we already know of that fits wins; otherwise the middle of that window (the latest would leave a Bal about to grow).
 
-A first reading mid-size says nothing until his next step (~1 s). Every reading during travel, wait or grow (never mid
+A first reading mid-size says nothing until his next step (~1 s). Every reading during travel, wait, outside or grow (never mid
 loadout swap, its menu may be open) replans with his new fightable time and compares staying (Bal first from his ledge) with leaving the
 way the next plan would (warp, other crystals, back for him). Bal is pushed back only when leaving is quicker and that
-plan doesn't start with him anyway. With no reading at all for 15 s (his cube never loaded) it falls back to
-assuming he died as we got there. Growth seen after a real kill teaches the respawn delay (kill to growth start,
-60 s guess; one lobby measured 77 s) and his growth time (25 s guess).
+plan doesn't start with him anyway. Once the fight has started it never replans while he's up: a trip back to the
+ledge mid-fight (pushed more than 3 off) resumes the fight. Pushed under 3 off, the fight sneaks back to its stand
+while it keeps shooting (`FIGHT pushed ... walking back while shooting`). A Bal run restarted within 30 s of our last
+shot (a Polinex helper like Player Notifier, or a pause) keeps that run's holds, so a death seen right after the restart
+is still claimed (`BOSS dead right after the restart`) instead of waited past. While he's dormant (0.1 hp) the run
+waits outside Khazad-dûm, not on the ledge (the bal README's **outside** step). With no reading at all for 15 s (his cube never loaded) it falls back to
+assuming he died as we got there. His shake or growth seen after a real kill teaches the respawn delay (kill to
+shake, 60 s guess; 60.4-61.7 s measured, one lobby 77 s) and his growth time (25 s guess, 23.8-24.8 s measured).
+In a contested lobby the plan aims to be on his ledge 5 s before he's grown (not at his shake), since others need
+a while to kill a grown Bal. How long is learned: every kill by someone else after we saw him grown (died before we
+shot, seen shrinking) is a sample; the lobby's own quick (25th percentile) and typical (median) times are used from 3
+kills, else the last 40 saved across lobbies (`baltimer.otherKillsAfterGrown` in the store) from 5, else 18 s and
+38 s. `BAL others killed him ...` lines show each sample and the times in use; a dormant-on-arrival kill is already dated near its earliest, so that aim stays early.
+The HUD cell shows `grows` with his growth countdown between the shake and full size, `up` only once he's fightable.
 
 ## Timings it learns
 
@@ -96,8 +122,32 @@ Saved in the script store as `gov.model`, logged on every `LEARN` line: travel s
 travel step), `/warp nucleus` time, each module's work time, Bal's growth time. First guesses: 14 b/s, 3.5 s per
 nucleus warp, 2 s per leg.
 
+Travel prices an Instant Transmission route (Polinex's `transmission` planner) against walking and etherwarping and
+takes the quickest, mana waits included (`skyblock.mana()`), with no head start for walks or warps. IT is only priced
+within 40 of where it's headed or along an open straight line, so a longer trip etherwarps the big jumps and stops at the
+first landing within 40 of the goal (`the goal (big warps)`); the rest is priced again from there, IT included, and
+kept routes aren't replayed for the rest of that trip. Etherwarp routes (fresh and kept) are also broken up so no two
+warps come in a row where a hop of up to 60 flat can go by IT in 5 teleports with the mana to spare (`mixing` lines), and
+warps that double back or go up and down are cut to one warp or walked (`smoothing` lines). This looks more like a
+player and is slower; an IT hop that won't start or gives up is etherwarped instead. When the planner finds no IT route to the goal (it can't
+see unloaded chunks), the whole trip goes to `transmission.travelTo` as one `the goal (whole trip)` route, priced from
+the straight line, as long as that line keeps 12 blocks clear of every zone and beats walking it; otherwise travel goes
+leg by leg. An IT route that fails or won't start leaves IT out of that trip for 15 s. Planned and whole-trip pace (time
+taken over time planned) are learned for the session (`LEARN instant transmission` lines). Kept routes and the Bal timer reset go by the lobby's server id (`skyblock.lobby()`), so a new lobby shows as
+`LOBBY server mXX -> mYY`.
+
 ## Not yet checked in game
 
+- Line of fire: the fight aims at a spot on Bal's near side whose path misses every player (hitbox padded 0.45 for
+  arrows) and every block, and holds fire while the actual look would pass through a player. With no clear spot from
+  here for 0.6 s it checks every roof stand (11 per edge) from that stand's eye height, skipping ones a player stands
+  in, and walks to the nearest clear one; its own edge first, another edge only for 6+ blocks less walking, then
+  4 s before it moves again. Nowhere clear: it holds fire and checks again in 4 s. Watch `FIGHT no clear shot from
+  ... moving to ...`, the `line blocked` share in `FIGHTSUM`, and whether arrows still hit players (a Terminator's
+  side arrows spread wider than the check).
+- Profit tracking: after a placement the Macro HUD lists the bundle's items with prices, `[LOOT] +N <item>` lines match
+  the bundle, and an Amethyst/Sapphire/Amber claim logs its cost. Names the NEU table doesn't know show as a made-up id
+  with no price.
 - Everything. First things to look for in the log: the macro shows under MACROS without `macro.export` (the gate has
   to be the watchers module), the `TAB` line (crystal widget lines: `Jade: ✖ Not Found`, `Sapphire: ✖ Not Placed` = found, seen in game 2026-10-20; the placed line is still a guess),
   the scanner names in `PLAN` (a `WARN ... quadrant` line means a name didn't match), and whether `/warp nucleus`

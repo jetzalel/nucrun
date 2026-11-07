@@ -15,14 +15,19 @@ const EMA = 0.3;
 // steps that are the trip to the area, not the work there (their time teaches the travel speed)
 const TRAVEL_STEPS = /^(travel|toGuardian|settle|climb)$/;
 // bal's time on the ledge before his fight: the planner adds it from the timer, so it's kept out of his work time
-const BAL_IDLE_STEPS = /^(wait|grow)$/;
+const BAL_IDLE_STEPS = /^(wait|grow|outside)$/;
 // done standing where the module started (divan taking its tools out of storage): kept out of the leg's travel speed
 const PREP_STEPS = /^fetch$/;
+const CYCLE_CATS = [["travel", /^(travel|findGuardian|toGuardian|settle|climb|toDen|toKeeper|toClaim)$/], ["fetch", /^(fetch|moveDetector)$/],
+  ["bal wait", BAL_IDLE_STEPS], ["fight", /^fight$/], ["dig", /^(detector|hunt)$/]];
+const cycleCat = (step) => (CYCLE_CATS.find(([, re]) => re.test(step)) || ["work"])[0];
+const cycleSecs = (ms) => `${(ms / 1000).toFixed(1)}s`;
+const tripTotals = () => (globalThis.__nucTrips ? JSON.parse(JSON.stringify(globalThis.__nucTrips)) : null);
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
 // no reading of bal at all after this long at his ledge (his cube never loaded): assume he died as we got there
 const BAL_IDLE_MS = 15000;
-const BAL_RETHINK_STEPS = /^(travel|wait|grow)$/;
+const BAL_RETHINK_STEPS = /^(travel|wait|grow|outside)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
@@ -250,8 +255,9 @@ module.exports = function createGovernor(env) {
     const balLegMs = !bal ? 0 : (directFirst ? lootLeg(model, env.pos(), bal).seconds
       : forceWarp ? chooseLeg(model, NUCLEUS, bal.start, "bal").viaNuc : chooseLeg(model, env.pos(), bal.start, "bal").seconds) * 1000;
     const fightableInMs = env.balTimer.fightableAt() - Date.now();
-    const balSoon = balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
-      : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS);
+    const goneBeforeWeArrive = !!bal && bal.missAtS !== undefined && balLegMs / 1000 > bal.missAtS;
+    const balSoon = !goneBeforeWeArrive && (balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
+      : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS));
     return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon) });
   }
 
@@ -294,8 +300,45 @@ module.exports = function createGovernor(env) {
     return !!j && dist(env.pos(), j) < JUNGLE_ZONE;
   }
 
+  function newCycle() {
+    return { at: Date.now(), cats: {}, failedMs: 0, failedN: 0, pausedMs: 0, pauseAt: 0, trips: tripTotals() };
+  }
+
+  function cycleRun(ev) {
+    const c = g.cyc;
+    if (!ev.ok) {
+      c.failedMs += ev.totalMs || 0;
+      c.failedN++;
+      return;
+    }
+    for (const s of ev.steps || []) c.cats[cycleCat(s.name)] = (c.cats[cycleCat(s.name)] || 0) + s.ms;
+  }
+
+  function tripsSince(before) {
+    const now = tripTotals();
+    if (!now) return "";
+    const b = before || { trips: 0, ms: {}, warps: 0, warpMs: 0, noRoute: 0 };
+    const parts = Object.entries(now.ms).map(([k, ms]) => [k, ms - (b.ms[k] || 0)]).filter(([, ms]) => ms >= 50).sort((x, y) => y[1] - x[1]);
+    const warps = now.warps - b.warps;
+    const avg = warps ? `, ${warps} warp(s) avg ${((now.warpMs - b.warpMs) / warps / 1000).toFixed(2)}s` : "";
+    return `; ${now.trips - b.trips} trip(s): ${parts.map(([k, ms]) => `${k} ${cycleSecs(ms)}`).join(", ") || "no time"}${avg}, ${now.noRoute - b.noRoute} no-route round(s)`;
+  }
+
+  function cycleLine(kind) {
+    const c = g.cyc, now = Date.now();
+    if (c.pauseAt) {
+      c.pausedMs += now - c.pauseAt;
+      c.pauseAt = now;
+    }
+    const wall = now - c.at;
+    const work = Object.values(c.cats).reduce((a, b) => a + b, 0);
+    const cats = Object.entries(c.cats).sort((x, y) => y[1] - x[1]).map(([k, ms]) => `${k} ${cycleSecs(ms)}`).join(", ");
+    log("CYCLE", `${kind} ${g.runs + 1} in ${cycleSecs(wall)}: ${cats || "no module finished"}; failed or dropped ${cycleSecs(c.failedMs)} (${c.failedN}), between modules ${cycleSecs(wall - work - c.failedMs - c.pausedMs)}, paused ${cycleSecs(c.pausedMs)}${tripsSince(c.trips)}`);
+  }
+
   function stop(ok, reason) {
     if (!g) return;
+    cycleLine("partial");
     const live = g.task && env.modules[g.task] && env.modules[g.task].enabled();
     if (g.state === "store") env.deposit.stop();
     g.expectAbort = true;
@@ -312,7 +355,8 @@ module.exports = function createGovernor(env) {
     const key = g.task;
     g.attempts[key] = (g.attempts[key] || 0) + 1;
     if (key === "placer") return stop(false, `placing failed: ${reason}`);
-    if (HOPELESS.test(reason) || g.attempts[key] >= MAX_ATTEMPTS) {
+    const doorWasShut = key === "jungle" && /crystal not earned yet/.test(reason);
+    if ((HOPELESS.test(reason) && !doorWasShut) || g.attempts[key] >= MAX_ATTEMPTS) {
       g.skipped[key] = reason;
       log("SKIP", `${key} skipped after ${g.attempts[key]} attempt(s): ${reason}`);
       env.say(`§e${key} skipped: ${reason}`);
@@ -381,12 +425,14 @@ module.exports = function createGovernor(env) {
         g.legAt = Date.now();
       }
       g.lastStep = ev.step;
+      if (key === "bal" && ev.step === "fight") g.balFought = true;
       if (!TRAVEL_STEPS.test(ev.step) && !PREP_STEPS.test(ev.step) && !g.arrivedAt) {
         g.arrivedAt = Date.now();
         if (key === "bal") balArrival();
       }
     }
     if (ev.type !== "end") return;
+    cycleRun(ev);
     g.live = Math.max(0, g.live - 1);
     const mod = env.modules[key];
     if (g.expectAbort) return;
@@ -557,6 +603,7 @@ module.exports = function createGovernor(env) {
       g.balRead = false;
       g.balRethink = false;
       g.balStayLogged = false;
+      g.balFought = false;
       g.balIdleS = 0;
       g.balIdleAt = 0;
       g.balAimAt = g.task === "bal" && env.balTimer.state() !== "unknown" ? env.balTimer.fightableAt() : 0;
@@ -591,7 +638,8 @@ module.exports = function createGovernor(env) {
       } else g.silentAt = 0;
       // on the way to bal or waiting on him with other crystals left: every reading of him (and the no-reading
       // fallback) replans. never mid loadout swap: its menu may be open, the reading waits for the wait step
-      if (key === "bal" && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
+      const balFightOn = g.balFought && env.balTimer.state() === "up";
+      if (key === "bal" && !balFightOn && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
         if (!g.balRead && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS && env.balTimer.state() !== "up") {
           env.balTimer.dormantSince(g.balWaitAt);
           g.balRead = true;
@@ -618,6 +666,8 @@ module.exports = function createGovernor(env) {
 
   function placed(reason) {
     recordRun();
+    cycleLine("done");
+    g.cyc = newCycle();
     log("LOOP", `placed (${reason}); done ${Object.keys(g.done).join(", ") || "none"}; starting the next run`);
     g.done = {};
     g.attempts = {};
@@ -677,7 +727,7 @@ module.exports = function createGovernor(env) {
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
-        deaths: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0 };
+        deaths: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },
@@ -695,12 +745,17 @@ module.exports = function createGovernor(env) {
       }
       // storing is left for the next due run, the menu it had open is closed
       if (g.state === "store") env.deposit.stop();
+      if (!g.cyc.pauseAt) g.cyc.pauseAt = Date.now();
       g.paused = true;
     },
 
     resume() {
       if (!g || !g.paused) return;
       g.paused = false;
+      if (g.cyc.pauseAt) {
+        g.cyc.pausedMs += Date.now() - g.cyc.pauseAt;
+        g.cyc.pauseAt = 0;
+      }
       const key = g.task;
       if (key && (g.deaths[key] || 0) >= MAX_DEATHS) {
         g.skipped[key] = `died ${g.deaths[key]} times`;
@@ -754,7 +809,7 @@ module.exports = function createGovernor(env) {
         step: g.lastStep || g.state,
         taskS: g.task && g.taskAt ? (now - g.taskAt) / 1000 : 0,
         crystals,
-        bal: { state: env.balTimer.state(), text: env.balTimer.describe(), upS: env.balTimer.upForS(), leftS: env.balTimer.respawnLeftS() },
+        bal: { state: env.balTimer.state(), text: env.balTimer.describe(), upS: env.balTimer.upForS(), growLeftS: env.balTimer.growLeftS(), growS: env.balTimer.growS(), leftS: env.balTimer.respawnLeftS() },
         run: g.runs + 1,
         runS: (now - g.runStartedAt) / 1000,
         etaS: g.planAt ? Math.max(0, g.planTotalS - (now - g.planAt) / 1000) : 0,

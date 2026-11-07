@@ -364,6 +364,7 @@ module.exports = {
     return W.state === "failed" || (W.state === "legacy" && nav.failed());
   },
   awaitingPath: () => (idle() || W.state === "legacy" ? navHas("awaitingPath") && nav.awaitingPath() : W.state === "planning"),
+  nodes: () => (W.state === "following" ? W.nodes : null),
   remainingNodes: () => (idle() || W.state === "following" || W.state === "legacy" ? (navHas("remainingNodes") ? nav.remainingNodes() : 0) : W.state === "planning" ? 1 : 0),
   // stops our walk and nav's own movement; a planner warp under way is stopped with ether.stop() only, like polinex's
   stop() {

@@ -3,6 +3,7 @@ module.exports = function (script, require, module, exports) {
 // jungle temple skip waypoints, ported from Mado's Nucleus Utilities (TempleAutoPlace + MadoBrickWaypoints).
 // offsets are from the feet block of whichever Kalhuiki Door Guardian sits higher on X
 const createTracer = require("./trace");
+const grappleSampler = require("./grapple").createSampler((m) => script.log(`[JTS] GRAPPLE ${m}`));
 const createSkip = require("./skip");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
@@ -37,7 +38,7 @@ const tracer = createTracer();
 const skip = createSkip(tracer, () => runModule.toggle(false));
 const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
-const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-9) the Jungle Key is moved to", 1, 9, 7, 1);
+const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-8) the Jungle Key is moved to", 1, 8, 7, 1);
 const grab = { item: { label: "Jungle Key", id: "JUNGLE_KEY", name: "Jungle Key" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
 const runner = createRunner(tracer, skip, () => { checkLobby(); return waypoints(); }, (ok) => { if (!ok) runModule.toggle(false); }, { grab });
@@ -144,6 +145,7 @@ on("chatReceive", (message) => tracer.onChat(message));
 on("actionBar", (message) => tracer.onActionBar(message));
 
 on("tick", () => {
+  grappleSampler.tick();
   tracer.onTick();
   runner.tick();
   skip.tick();

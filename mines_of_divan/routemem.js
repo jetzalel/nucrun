@@ -13,11 +13,8 @@ const FAR_JOIN_BACK = 5;
 // getting onto a route that far off: planner query plus the way there
 const JOIN_BPS = 8;
 const FAR_JOIN_EXTRA_S = 1;
-// a warp's price on top of its time when routes are weighed (travel's WARP_PENALTY_S): mana runs the loop out
 const WARP_COST_S = 4;
 const SAME_GOAL = 2.5;
-// a scanner point that moved this far since the route was kept means another lobby
-const WITNESS_SLACK = 3;
 const MIN_LENGTH = 12;
 const LEADS_SOMEWHERE = 3;
 
@@ -28,7 +25,7 @@ const G = globalThis.__nucRoutes || (globalThis.__nucRoutes = { routes: [], owne
 G.owners = G.owners || [];
 
 // kept across a script reload (15:35 divan: the reload took the only routes into the mines, then 4 trips failed). each
-// copy has its own store in the bundle, so each saves and restores the routes it kept; witness still checks the lobby
+// copy has its own store in the bundle, so each saves and restores the routes it kept
 const STORE_KEY = "keptRoutes";
 const MAX_SAVED = 15;
 const OWNER = { save: () => {} };
@@ -39,7 +36,7 @@ function save() {
   if (!store) return;
   try {
     const mine = G.routes.filter((r) => r.owner === OWNER).slice(-MAX_SAVED);
-    const slim = mine.map((r) => ({ goal: r.goal, witness: r.witness, ms: r.ms, keptAt: r.keptAt, explored: !!r.explored,
+    const slim = mine.map((r) => ({ goal: r.goal, lobby: r.lobby, ms: r.ms, keptAt: r.keptAt, explored: !!r.explored,
       nodes: r.nodes.map((n) => ({ x: round2(n.x), y: round2(n.y), z: round2(n.z), block: n.block, type: n.type })) }));
     store.set(STORE_KEY, JSON.stringify(slim));
   } catch (e) {}
@@ -54,7 +51,7 @@ const saveFor = (r) => r && r.owner && r.owner.save();
   } catch (e) {}
   if (!Array.isArray(saved)) return;
   for (const r of saved) {
-    if (!r || !Array.isArray(r.nodes) || r.nodes.length < 2 || !Array.isArray(r.witness)) continue;
+    if (!r || !Array.isArray(r.nodes) || r.nodes.length < 2 || typeof r.lobby !== "string") continue;
     if (G.routes.some((q) => q.keptAt === r.keptAt && d3(q.goal, r.goal) < 0.01)) continue;
     G.routes.push({ ...r, uses: 0, owner: OWNER });
   }
@@ -63,22 +60,9 @@ const saveFor = (r) => r && r.owner && r.owner.save();
 OWNER.save = save;
 G.owners.push(OWNER);
 
-function points() {
-  return Array.from(skyblock.chStructures() || []).map((s) => ({ name: s.name, x: s.x, y: s.y, z: s.z }));
-}
-
-// same lobby: most structure names both lists share still have a point where they were. scanner estimates firm up
-// as chunks load (goblin queen "not loaded yet"), so one point moving doesn't mean a new lobby
-function sameLobby(witness) {
-  const now = points();
-  let shared = 0, moved = 0;
-  for (const w of witness) {
-    const same = now.filter((s) => s.name === w.name);
-    if (!same.length) continue;
-    shared++;
-    if (!same.some((s) => d3(s, w) <= WITNESS_SLACK)) moved++;
-  }
-  return shared > 0 && moved * 2 < shared;
+function lobbyId() {
+  const l = skyblock.lobby();
+  return l && l.serverId ? l.serverId : null;
 }
 
 const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && nodes[i].type !== "ETHERWARP" ? d3(nodes[i - 1], n) : 0), 0);
@@ -151,17 +135,23 @@ function cutRepeats(nodes) {
 }
 
 // nodes: the run's executed route from start to arrival
+function skip(why) {
+  G.skipped = why;
+  return null;
+}
+
 function record(goal, nodes, ms) {
   nodes = cutBacktracks(cutLoops(cutRepeats(nodes)));
-  if (nodes.length < 2 || d3(nodes[0], nodes[nodes.length - 1]) < MIN_LENGTH) return null;
-  const witness = points();
-  if (!witness.length) return null;
-  const route = { goal: { x: goal.x, y: goal.y, z: goal.z }, nodes: nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y), z: Math.floor(n.z) }, type: n.type })), witness, ms, uses: 0, keptAt: Date.now(), owner: OWNER };
+  if (nodes.length < 2 || d3(nodes[0], nodes[nodes.length - 1]) < MIN_LENGTH) return skip(`${nodes.length} node(s) left after cutting loops, under ${MIN_LENGTH} from start to end`);
+  const lobby = lobbyId();
+  if (!lobby) return skip("no lobby id yet");
+  const route = { goal: { x: goal.x, y: goal.y, z: goal.z }, nodes: nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y), z: Math.floor(n.z) }, type: n.type })), lobby, ms, uses: 0, keptAt: Date.now(), owner: OWNER };
   // one kept route per start spot and goal: the cheaper one stays (time, plus each warp's price)
   const same = G.routes.findIndex((r) => d3(r.goal, goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE);
   if (same >= 0) {
-    if (cost(G.routes[same], 0, 0) <= cost(route, 0, 0)) return null;
-    const old = G.routes.splice(same, 1)[0];
+    const old = G.routes[same];
+    if (cost(old, 0, 0) <= cost(route, 0, 0)) return skip(`one kept in ${old.lobby} from the same start is cheaper (${cost(old, 0, 0).toFixed(1)}s against ${cost(route, 0, 0).toFixed(1)}s)`);
+    G.routes.splice(same, 1);
     // the one that replaces a looked-past slow route is what looking found: not looked past again (01:41 bal: every
     // trip re-planned, 21-25s each, as each new route came in just under 12 b/s too)
     route.explored = !!old.explored;
@@ -207,9 +197,11 @@ function find(goal, from, landable, log, slack, o) {
   }
   if (!best) return null;
   const say = (why) => log && log("PLAN", `kept route forgotten: ${why}`);
-  if (!sameLobby(best.route.witness)) {
+  const here = lobbyId();
+  if (!here) return null;
+  if (best.route.lobby !== here) {
     forget(best.route);
-    say("the scanner's structures moved since it was kept (another lobby)");
+    say(`kept in ${best.route.lobby}, this lobby is ${here}`);
     return null;
   }
   const nodes = cutBacktracks(cutRepeats(best.route.nodes.slice(best.at)));
@@ -237,4 +229,4 @@ function clearLobby() {
   G.owners.forEach((o) => o.save());
 }
 
-module.exports = { cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, JOIN_RANGE };
+module.exports = { cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, JOIN_RANGE, WARP_COST_S };

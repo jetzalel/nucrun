@@ -491,7 +491,8 @@ module.exports = function createSkip(tracer, onEnd) {
       }
       // never walk off an edge: the corridor has an 8-block drop on its west side
       const ahead = { x: p.x - Math.sin(normYaw(player.yaw()) * Math.PI / 180) * 0.6, y: p.y, z: p.z + Math.cos(normYaw(player.yaw()) * Math.PI / 180) * 0.6 };
-      if (!world.isSolid({ x: Math.floor(ahead.x), y: Math.floor(p.y) - 1, z: Math.floor(ahead.z) })) {
+      const floorY = Math.floor(p.y) - 1;
+      if (!world.isSolid({ x: Math.floor(ahead.x), y: floorY, z: Math.floor(ahead.z) }) && !world.isSolid({ x: Math.floor(ahead.x), y: floorY - 1, z: Math.floor(ahead.z) })) {
         player.setKey("forward", false);
         return finish(false, `manual walk stopped at an edge at ${relRed(p)}`);
       }
@@ -825,7 +826,15 @@ module.exports = function createSkip(tracer, onEnd) {
 
     start(wp) {
       if (run) return;
-      const rodSlot = player.fishingRodSlot();
+      const firstRod = player.fishingRodSlot();
+      let rodSlot = firstRod;
+      if (firstRod >= 0 && player.itemId(firstRod) === "GRAPPLING_HOOK") {
+        rodSlot = -1;
+        for (let i = 0; i < 9 && rodSlot < 0; i++) {
+          const it = player.itemInfo(i);
+          if (it && it.id !== "GRAPPLING_HOOK" && /\brod\b/i.test(util.stripColor(it.name || ""))) rodSlot = i;
+        }
+      }
       const red = wp.red;
       // the waypoint may be the floor block itself or the air above it
       const redSolid = world.isSolid(red);

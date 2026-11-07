@@ -6,6 +6,7 @@ const createBalTimer = require("./baltimer");
 const { createDeposit, stateRows, itemCategories } = require("./deposit");
 const createDepositEditor = require("./deposit_editor");
 const { createArrowRefill } = require("./arrows");
+const createLoot = require("./loot");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -18,6 +19,7 @@ function toggleNucRun() {
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
+const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
 // one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
@@ -86,14 +88,14 @@ function storeFor(ns) {
     every: (t, fn) => script.every(t, fn),
     clearTimer: (id) => script.clearTimer(id),
     detailedTrace: () => detailedTrace.value,
+    traceMusic: () => traceMusic.value,
     macroStartedAt: () => macroStartedAt,
     handoff: (h) => { handoff = h || null; },
   };
 }
 
-const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab", "grapple"];
 const handles = {};
-// every module's settings go on the macro's page instead of their own cards, one section shown at a time
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
 const movedSettings = [];
 const runEvents = [];
@@ -178,24 +180,13 @@ const modules = {
   placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer") },
 };
 
-const balTimer = createBalTimer(log);
+const balTimer = createBalTimer(log, { store: storeFor("baltimer") });
 
-const GENERAL = "Nuc Run";
-const sectionNames = [GENERAL, ...new Set(movedSettings.map((m) => m.section))];
-const section = DropdownSetting("Section", "Which part of Nuc Run's settings to show", sectionNames, GENERAL);
-const shownIn = (name) => () => section.value === name;
-showPanel.visibleWhen(shownIn(GENERAL));
-betweenEvery.visibleWhen(shownIn(GENERAL));
-storageEdit.visibleWhen(shownIn(GENERAL));
-autoSell.visibleWhen(shownIn(GENERAL));
-storeItems.visibleWhen(shownIn(GENERAL));
-refillArrows.visibleWhen(shownIn(GENERAL));
-detailedTrace.visibleWhen(shownIn(GENERAL));
-// a setting's own dependsOn would override this check (Tool Storages showed in every section), so modules hand
-// their dependencies over as shownWith and both go in one predicate
+for (const setting of [showPanel, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, detailedTrace, traceMusic]) setting.tab("Settings");
+traceMusic.visibleWhen(detailedTrace);
 for (const m of movedSettings) {
-  const inSection = shownIn(m.section);
-  m.setting.visibleWhen(m.dep ? () => inSection() && !!m.dep.value : inSection);
+  m.setting.tab(`Areas/${m.section}`);
+  if (m.dep) m.setting.visibleWhen(m.dep);
 }
 
 const mac = macro.create({
@@ -203,8 +194,10 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [section, showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, ...movedSettings.map((m) => m.setting)],
+  settings: [showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting)],
+  profit: { sacks: false, inventory: false },
 });
+const loot = createLoot(mac, log, () => !!governor && governor.running());
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
 keybind.create("Toggle Nuc Run", 0, () => {
@@ -327,7 +320,23 @@ mac.onDisable(() => {
 });
 mac.onResume(() => governor.resume());
 mac.onState("NUC_RUN", () => {});
-mac.hud(() => governor.hud() || "Nuc Run idle");
+function hudLine(label, value) {
+  mac.hud(() => {
+    const st = governor.status();
+    const v = st ? value(st) : label === "State" ? "Idle" : null;
+    return `${typeof label === "function" ? (st ? label(st) : "Run") : label}: ${v === null ? "—" : v}`;
+  });
+}
+const GOV_STATES = { plan: "Planning", warp: "Warping", start: "Starting", confirm: "Confirming", store: "Storing" };
+const words = (s) => s.replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, (c) => c.toUpperCase());
+const crystalsFound = (st) => st.crystals.filter((c) => c.state === "done" || c.state === "found" || c.state === "placed").length;
+const runStats = (st) => (st.session.runs ? st.session : st.allTime.runs ? st.allTime : null);
+hudLine("State", (st) => (st.task ? `${words(st.task)} · ${words(st.step)}` : GOV_STATES[st.step] || words(st.step)));
+hudLine("Crystals", (st) => `${crystalsFound(st)}/5`);
+hudLine("Bal", (st) => (st.bal.state === "unknown" ? "Unknown" : st.bal.text.replace(/^Bal /, "")));
+hudLine((st) => `Run #${st.run}`, (st) => (st.etaS ? `ETA ${clock(st.etaS)}` : clock(st.runS)));
+hudLine("Runs / hr", (st) => { const r = runStats(st); return r && r.avgS > 0 ? (3600 / r.avgS).toFixed(1) : null; });
+hudLine("Profit / Run", () => { const n = loot.perRun(); return n === null ? null : `${n < 0 ? "-" : ""}${util.formatNumber(Math.abs(n))}`; });
 
 const arrows = createArrowRefill({
   log,
@@ -337,58 +346,18 @@ const arrows = createArrowRefill({
 });
 const chat = [];
 on("chatReceive", (text) => {
-  chat.push(strip(text));
+  chat.push(text);
   arrows.onChat(strip(text));
 });
 
-// a lobby change shows as structures seen before turning up far away (the scanner adds structures as you explore,
-// and some points jump a few blocks in the same lobby: divan's moved 7, the queen's 6). bal's point drifts, so it's out.
-// one name can stand for several structures in a lobby (two fairy grottos 531 apart; "Pete" kept reading "moved 153
-// blocks" near king yolkar, 2026-10-21, and ended runs), so every point seen under a name is kept, a name only counts
-// as moved when none of its points is near any it had, and it takes two names moving to call a new lobby. a world
-// load in the hollows is a new lobby on its own (the scanner check is for a script that missed the warp)
-const LOBBY_MOVE = 40;
-const LOBBY_NAMES = 2;
-let lobbySeen = new Map();
-let worldLoaded = false;
-on("worldLoad", () => {
-  worldLoaded = true;
-});
-const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= LOBBY_MOVE;
+let lobbyServer = null;
 function lobbyChanged() {
-  const now = new Map();
-  for (const st of Array.from(skyblock.chStructures())) {
-    if (st.name === "Bal") continue;
-    const pts = now.get(st.name) || [];
-    if (!pts.some((q) => near(q, st))) pts.push({ x: st.x, z: st.z });
-    now.set(st.name, pts);
-  }
-  if (worldLoaded) {
-    worldLoaded = false;
-    const had = lobbySeen.size;
-    lobbySeen = now;
-    if (had) return "the world reloaded in the hollows";
-  }
-  const moved = [];
-  for (const [name, pts] of now) {
-    const was = lobbySeen.get(name);
-    if (was && !pts.some((p) => was.some((q) => near(p, q)))) {
-      const d = Math.min(...pts.map((p) => Math.min(...was.map((q) => Math.hypot(p.x - q.x, p.z - q.z)))));
-      moved.push(`${name} moved ${d.toFixed(0)} blocks`);
-    }
-  }
-  if (moved.length >= LOBBY_NAMES) {
-    lobbySeen = now;
-    return moved.join(", ");
-  }
-  if (moved.length) log("LOBBY", `${moved[0]}, but no other structure moved: same lobby (a second spot under that name)`);
-  // keep every point seen under each name this lobby
-  for (const [name, pts] of now) {
-    const was = lobbySeen.get(name) || [];
-    for (const p of pts) if (!was.some((q) => near(p, q))) was.push(p);
-    lobbySeen.set(name, was);
-  }
-  return null;
+  const l = skyblock.lobby();
+  const id = l && l.serverId;
+  if (!id) return null;
+  const was = lobbyServer;
+  lobbyServer = id;
+  return was && was !== id ? `server ${was} -> ${id}` : null;
 }
 
 // tps probe (user, 11-04): the server is said to slow while bal is fought. a sample every second, a line every 5s
@@ -411,12 +380,17 @@ function tpsProbe() {
 
 let tickNo = 0;
 let wasPaused = false;
+const HELPER_PAUSE_TICKS = 5;
+let otherHelperTicks = 0;
 on("tick", () => {
   if (tickNo % 20 === 0 && governor.running()) tpsProbe();
+  if (tickNo % 20 === 0 && governor.running()) loot.tick();
   while (chat.length) {
-    const line = chat.shift();
+    const raw = chat.shift();
+    const line = strip(raw);
     balTimer.onChat(line);
     governor.onChat(line);
+    loot.onChat(raw, line);
   }
   while (runEvents.length) {
     const e = runEvents.shift();
@@ -443,7 +417,8 @@ on("tick", () => {
     sellHelper = true;
   }
   // the auto sell helper is a pause the governor asked for; others (auto soulflow) need the run off the menus they drive
-  const otherHelper = helper && !sellHelper;
+  otherHelperTicks = helper && !sellHelper ? otherHelperTicks + 1 : 0;
+  const otherHelper = otherHelperTicks >= HELPER_PAUSE_TICKS;
   const paused = otherHelper || (!!ref && ref.isPaused() && !helper);
   if (paused && !wasPaused) governor.interrupt(otherHelper ? `polinex helper running (${mac.currentState()})` : "macro paused (failsafe or break)");
   if (!paused && wasPaused) governor.resume();
@@ -504,6 +479,7 @@ function rowRight(c, st) {
 
 function balCell(bal) {
   if (bal.state === "unknown") return { value: "?", color: COLORS.dim, frac: 0 };
+  if (bal.state === "up" && bal.growLeftS > 0) return { value: `grows ${clock(bal.growLeftS)}`, color: COLORS.due, frac: 1 - bal.growLeftS / bal.growS };
   if (bal.state === "up") return { value: `up ${clock(bal.upS)}`, color: COLORS.done, frac: 1 };
   if (bal.leftS > 0) return { value: clock(bal.leftS), color: COLORS.text, frac: 1 - bal.leftS / 60 };
   return { value: "due", color: COLORS.due, frac: 1 };

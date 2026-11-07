@@ -27,7 +27,7 @@ module.export(module.create({
 const tracer = createTracer();
 const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the run: /gfs the Precursor Apparatus, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuss to take from sacks or buy when you carry none", 1, 10, 1, 1);
-const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-9) the Precursor Apparatus is moved to", 1, 9, 9, 1);
+const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-8) the Precursor Apparatus is moved to", 1, 8, 6, 1);
 const grab = { item: { label: "Precursor Apparatus", id: "PRECURSOR_APPARATUS", name: "Precursor Apparatus" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
 const runner = createRunner(tracer, () => { checkLobby(); return origin; }, () => crystalBox(), () => runModule.toggle(false), { grab });

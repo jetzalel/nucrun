@@ -101,6 +101,8 @@ const CLAIM_WAIT_MS = 4000;
 // reply to an earlier click still counts
 const CLAIM_CLICKS = 3;
 const CLAIM_RETRY_MS = 2500;
+const NOT_EARNED_RETRY_MS = 15000;
+const NOT_EARNED_RECLICK_MS = 2500;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 // someone else did most of the damage: no claim this spawn (11-03 15:17, 9 more clicks and a trip back after it)
@@ -133,19 +135,36 @@ const CLOAK_SWAP_MS = 120;
 const CLOAK_AFTER_CLICK_MS = 120;
 // nothing seen this long after a use: taken as on (no way to check), recast on the 10s cycle
 const CLOAK_CONFIRM_MS = 1500;
-// on for 10s at most, 10s cooldown from switching it on: cast again just after it runs out
 const VEIL_MAX_MS = 10000;
-const CLOAK_RECAST_MS = 10400;
-const CLOAK_COOLDOWN_MS = 10000;
+const CLOAK_COOLDOWN_MS = 10250;
+const CLOAK_RECAST_MS = VEIL_MAX_MS + CLOAK_COOLDOWN_MS;
 const CLOAK_COOLDOWN_WAIT_MS = 2000;
 const CLICK_REACH = 4.5;
 const MIN_HEALTH = 10;
+const FIGHT_PLAYERS_RADIUS = 48;
+const ARROW_CLEARANCE = 0.45;
+const LINE_REPOSITION_MS = 600;
+const LINE_MOVE_COOLDOWN_MS = 4000;
+const OTHER_EDGE_COST = 6;
+const AIM_SPOTS = [[0, 0.5], [0.4, 0.5], [-0.4, 0.5], [0, 0.3], [0, 0.7], [0.75, 0.5], [-0.75, 0.5], [0.4, 0.25], [-0.4, 0.25], [0.4, 0.75], [-0.4, 0.75]];
 // polinex's bal detection drifts with the boss, but his barrier cage is 11x11 and fixed (dev's anchor until bal gets a fixed loc)
 const CAGE_REACH = 12;
 const CAGE_BELOW = 2;
 const CAGE_ABOVE = 16;
 const CAGE_MIN_BARRIERS = 100;
 const CAGE_SPAN = 10;
+const KHAZAD_LINE = /khazad/i;
+const OUTSIDE_RANGE = 80;
+const OUTSIDE_BETTER = 3;
+const OUTSIDE_BLIND_MS = 10000;
+const OUTSIDE_CHECK_MS = 3000;
+const OUTSIDE_MAX_MS = 120000;
+const OUTSIDE_BELOW_CAGE = 5;
+const DIG_HALF_WIDTH = 1;
+const HOLE_REACH = 3;
+const HOLE_DEPTH = 12;
+const DIG_OUTLINE = 0xFFFF8800 | 0;
+const DIG_FILL = 0x40FF8800 | 0;
 
 // main module: hooks only run while it's on, so it stays on to catch the first sighting before Bal moves
 const watcher = module.create({
@@ -155,7 +174,7 @@ const watcher = module.create({
 });
 module.export(watcher);
 
-const weaponSlot = SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 9, 1);
+const weaponSlot = SliderSetting("Weapon Slot", "Hotbar slot of your shortbow (Terminator, Juju). Falls back to the first bow in the hotbar", 1, 8, 1);
 const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while fighting Bal to skip his hit cooldown. Needs the Wither Cloak", true);
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
@@ -184,6 +203,13 @@ let cage = null;
 let lastCageMiss = null;
 let balSpawn = null;
 let balCubeId = -1;
+let outsideSpot = null;
+let hole = null;
+let dig = [];
+let digSaid = false;
+const badHoles = new Set();
+const SHOT_CARRY_MS = 30000;
+let lastShot = { at: 0, shots: 0, fightHp: 0 };
 // damage events: on his cube (network thread pushes, the tick reads), and when one on him was ever seen
 const balHits = [];
 let balHitSeenAt = 0;
@@ -401,7 +427,7 @@ function cloakTick() {
   }
   if (c.active && off && off.at > c.onAt) {
     c.active = false;
-    c.nextUse = Math.max(now, c.onAt + CLOAK_COOLDOWN_MS);
+    c.nextUse = Math.max(now, off.at + CLOAK_COOLDOWN_MS);
     log("CLOAK", `creeper veil off ("${off.text}")`);
   }
   // it runs out after 10s at most: off by then whatever was seen
@@ -425,7 +451,7 @@ function cloakTick() {
     c.nextUse = c.usedAt + CLOAK_RECAST_MS;
     if (!c.assumedLogged) {
       c.assumedLogged = true;
-      log("CLOAK", veilSign ? `no sign of the veil after ${c.tries} clicks: taking it as on and casting again every 10.4s` : "no chat, action bar or creepers for the veil: taking it as on and casting again every 10.4s");
+      log("CLOAK", veilSign ? `no sign of the veil after ${c.tries} clicks: taking it as on and casting again every ${CLOAK_RECAST_MS / 1000}s` : `no chat, action bar or creepers for the veil: taking it as on and casting again every ${CLOAK_RECAST_MS / 1000}s`);
     }
   }
   // a cooldown reply means the use did nothing: wait it out without counting it as a try
@@ -458,11 +484,10 @@ function cloakDue() {
   return Date.now() >= c.nextUse;
 }
 
-// from the ledge on: switching it on costs no mana, so it's up before he is and the first arrow
 function cloakWant() {
   if (!run.cloak || run.cloak.wanted) return;
   run.cloak.wanted = true;
-  log("CLOAK", `on the ledge: switching the creeper veil on before the fight (slot ${run.cloak.slot + 1})`);
+  log("CLOAK", `fight started: switching the creeper veil on (slot ${run.cloak.slot + 1})`);
 }
 
 // set up at the start of a run; null when the option is off or there's no cloak in the hotbar
@@ -535,6 +560,25 @@ function checkLedge() {
   return true;
 }
 
+const FIGHT_DRIFT = 0.8;
+function keepToStand() {
+  const p = player.pos();
+  const d = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
+  if (!run.drifting) {
+    if (d <= FIGHT_DRIFT || !player.onGround()) return;
+    run.drifting = true;
+    log("FIGHT", `pushed ${d.toFixed(1)} off the stand to ${fmt(p)}: walking back while shooting`);
+  }
+  if (d > SETTLE_DIST) return player.setKeysTo(run.stand.x, run.stand.y, run.stand.z, true);
+  stopDriftWalk();
+}
+
+function stopDriftWalk() {
+  run.drifting = false;
+  player.resetWASD();
+  player.setKey("sneak", false);
+}
+
 function toTravel(resume) {
   run.resumeStep = resume;
   hold(false);
@@ -545,6 +589,98 @@ function toTravel(resume) {
   }
   Object.assign(run, { aim: null, lookAt: 0, drop: null });
   enter("travel");
+}
+
+const inKhazad = () => Array.from(skyblock.scoreboard()).some((l) => KHAZAD_LINE.test(l));
+
+function noteOutside() {
+  if (!balSpawn || !player.onGround() || player.inLava() || player.inWater()) return;
+  const p = player.pos();
+  const d = Math.hypot(p.x - balSpawn.x, p.z - balSpawn.z);
+  if (d > OUTSIDE_RANGE || (outsideSpot && d > outsideSpot.d - OUTSIDE_BETTER)) return;
+  const bounds = run.bal.bounds;
+  if ((bounds && skyblock.inArea(Array.from(bounds))) || inKhazad()) return;
+  const landing = { x: Math.floor(p.x), y: Math.floor(p.y - 0.1), z: Math.floor(p.z) };
+  outsideSpot = { x: landing.x + 0.5, y: p.y, z: landing.z + 0.5, d, landing };
+  log("OUTSIDE", `spot outside Khazad-dûm at ${fmt(outsideSpot)}, ${d.toFixed(0)} from his spawn`);
+}
+
+const openAt = (x, y, z) => !world.isSolid({ x, y, z }) && world.blockAt(x, y, z) !== "minecraft:lava";
+const holeKey = (spot) => `${spot.landing.x} ${spot.landing.y} ${spot.landing.z}`;
+
+function findHole() {
+  const sx = Math.floor(balSpawn.x), sz = Math.floor(balSpawn.z);
+  let best = null;
+  for (let x = sx - HOLE_REACH; x <= sx + HOLE_REACH; x++)
+    for (let z = sz - HOLE_REACH; z <= sz + HOLE_REACH; z++)
+      for (let y = cage.y - OUTSIDE_BELOW_CAGE - 1; y >= cage.y - HOLE_DEPTH; y--) {
+        if (!world.isSolid({ x, y, z })) continue;
+        let open = true;
+        for (let k = y + 1; k < cage.y && open; k++) open = openAt(x, k, z);
+        const d = Math.hypot(x + 0.5 - balSpawn.x, z + 0.5 - balSpawn.z);
+        if (open && (!best || d < best.d)) best = { x: x + 0.5, y: y + 1, z: z + 0.5, d, landing: { x, y, z }, hole: true };
+        break;
+      }
+  return best;
+}
+
+function holeRim(spot) {
+  const out = [], y = cage.y - 1;
+  for (let x = spot.landing.x - HOLE_REACH; x <= spot.landing.x + HOLE_REACH; x++)
+    for (let z = spot.landing.z - HOLE_REACH; z <= spot.landing.z + HOLE_REACH; z++) if (standable({ x, y, z })) out.push({ x, y, z });
+  return out.sort((a, b) => Math.hypot(a.x - spot.landing.x, a.z - spot.landing.z) - Math.hypot(b.x - spot.landing.x, b.z - spot.landing.z));
+}
+
+function digArea() {
+  const sx = Math.floor(balSpawn.x), sz = Math.floor(balSpawn.z), out = [];
+  for (let y = cage.y - 1; y >= cage.y - OUTSIDE_BELOW_CAGE; y--)
+    for (let x = sx - DIG_HALF_WIDTH; x <= sx + DIG_HALF_WIDTH; x++)
+      for (let z = sz - DIG_HALF_WIDTH; z <= sz + DIG_HALF_WIDTH; z++) if (world.isSolid({ x, y, z })) out.push({ x, y, z });
+  return out;
+}
+
+function watchHole() {
+  if (!cage || !balSpawn || skyblock.location() !== "CRYSTAL_HOLLOWS") {
+    hole = null;
+    dig = [];
+    return;
+  }
+  hole = findHole();
+  dig = hole ? [] : digArea();
+  if (!dig.length || digSaid) return;
+  digSaid = true;
+  const x = Math.floor(balSpawn.x), z = Math.floor(balSpawn.z), top = cage.y - 1, low = cage.y - OUTSIDE_BELOW_CAGE;
+  script.chat(`§cBal: §fno hole under his spawn in this lobby: dig out the outlined 3x3 at ${x} ${z}, y ${top} down to ${low}, so the run waits out his spawn below Khazad-dûm`);
+  log("OUTSIDE", `no hole under his spawn: asked for the 3x3 at ${x} ${z} y ${top}..${low} (${dig.length} block(s)) to be dug`);
+}
+
+function waitSpot() {
+  if (hole && !badHoles.has(holeKey(hole))) return hole;
+  return outsideSpot && !outsideSpot.dropped ? outsideSpot : null;
+}
+
+function goOutside(cube, spot) {
+  hold(false);
+  releaseControls();
+  Object.assign(run, { aim: null, lookAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
+  log("OUTSIDE", `Bal dormant (hp ${cube.health}): waiting out his spawn ${spot.hole ? "in the hole under his spawn" : "outside Khazad-dûm"} at ${fmt(spot)}, ${spot.d.toFixed(0)} from his spawn`);
+  enter("outside");
+}
+
+function backIn(why, forget) {
+  if (run.trip) run.trip.stop();
+  run.trip = null;
+  if (forget && run.outside.hole) badHoles.add(holeKey(run.outside));
+  else if (forget) run.outside.dropped = true;
+  log("OUTSIDE", `back to the ledge after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s: ${why}${forget ? ", spot dropped" : ""}`);
+  toTravel("wait");
+}
+
+function spawnSign(cube) {
+  if (cube && run.roseAt >= run.outsideAt) return `he's growing (hp ${cube.health})`;
+  if (chat.some((c) => c.at >= run.outsideAt && SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text))) return "the ground shook";
+  if (tauntSince(run.outsideAt)) return "he's taunting";
+  return null;
 }
 
 // the cage anchor is the middle of the box's bottom layer
@@ -605,8 +741,7 @@ function climbTargets() {
       const b = edgeSpot(e, o).landing, k = `${b.x},${b.z}`;
       if (seen.has(k)) continue;
       seen.add(k);
-      const solidAt = (dy) => world.isSolid({ x: b.x, y: b.y + dy, z: b.z });
-      if (!(world.blockAt(b.x, b.y, b.z) === "minecraft:barrier" || solidAt(0)) || solidAt(1) || solidAt(2)) continue;
+      if (!standable(b)) continue;
       out.push({ ...b, own: e === run.edge, d: Math.hypot(b.x + 0.5 - run.stand.x, b.z + 0.5 - run.stand.z) });
     }
   }
@@ -675,6 +810,17 @@ function noHitCheck(cube) {
   return true;
 }
 
+function diedAfterRestart(cube, dying) {
+  const c = run.carried;
+  if (!c || Date.now() - c.at > SHOT_CARRY_MS) return false;
+  const shrunk = c.fightHp && hpIsSize(cube) && isSizeSquare(cube.health) && sizeOf(cube.health) <= sizeOf(c.fightHp) - 2;
+  if (!dying && !shrunk) return false;
+  log("BOSS", `dead right after the restart (${dying ? "snapped onto his spawn" : `hp ${c.fightHp} -> ${cube.health}`}): claiming with ${run.shots} hold(s) from the run before`);
+  fullSize = sizeOf(c.fightHp) || fullSize;
+  run.fightHp = c.fightHp;
+  return true;
+}
+
 function toClaim() {
   rotation.generalStopRotation();
   hold(false);
@@ -698,6 +844,7 @@ function hold(on) {
   run.holding = on;
   if (on) {
     run.shots++;
+    lastShot = { at: Date.now(), shots: run.shots, fightHp: run.fightHp || 0 };
     if (run.shots % 10 === 1) log("SHOOT", `holding right click (#${run.shots})`);
   } else run.releasedAt = Date.now();
 }
@@ -714,7 +861,9 @@ function releaseControls() {
   rotation.generalStopRotation();
   rotation.pathFindStopRotation();
   player.resetWASD();
+  player.setKey("sneak", false);
   player.setKey("use", false);
+  if (run) run.drifting = false;
   if (run && run.holding) {
     run.holding = false;
     run.releasedAt = Date.now();
@@ -725,7 +874,7 @@ function releaseControls() {
 // or the game caused, and a missing bow, never retry
 const RECOVER = {
   travel: { to: "travel", reset: () => ({}) },
-  claim: { to: "claim", reset: () => ({ claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0, claimRounds: 0 }) },
+  claim: { to: "claim", reset: () => ({ claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0, claimRounds: 0, deniedAt: 0 }) },
   fight: { to: "wait", reset: () => ({ cubeId: -1, hp: null, hpAt: Date.now(), fightHp: 0, gone: 0, aim: null }) },
 };
 
@@ -745,6 +894,7 @@ function recover(reason) {
 function finish(ok, reason) {
   if (!run) return;
   if (!ok && recover(reason)) return;
+  if (run.step === "fight") fightSummary(ok ? "run done" : `run ended: ${reason}`);
   if (run.ld) loadout.reset();
   if (run.ld && inventory.isOpen()) inventory.close();
   cloakOff();
@@ -752,6 +902,7 @@ function finish(ok, reason) {
   releaseControls();
   player.setKey("sprint", false);
   say(ok ? `§a${reason}` : `§cstopped: ${reason}`);
+  if (ok) lastShot = { at: 0, shots: 0, fightHp: 0 };
   stats.end(ok, reason);
   run = null;
   if (mod.enabled()) mod.toggle(false);
@@ -806,7 +957,27 @@ function watchBal() {
   }
 }
 
+function fightSample() {
+  const f = run.fs || (run.fs = { ticks: 0, holding: 0, blocked: 0, veil: 0, swap: 0, players: 0, shots: run.shots || 0, at: Date.now() });
+  f.ticks++;
+  if (run.holding) f.holding++;
+  if (run.lineBlocked) f.blocked++;
+  if (run.cloak && run.cloak.active) f.veil++;
+  if (run.cloak && run.cloak.seq) f.swap++;
+  if (f.ticks % 20 === 1) f.players = Math.max(f.players, entity.players(FIGHT_PLAYERS_RADIUS).length);
+}
+
+function fightSummary(end) {
+  const f = run.fs;
+  run.fs = null;
+  if (!f || !f.ticks) return;
+  const pct = (n) => `${Math.round((100 * n) / f.ticks)}%`;
+  log("FIGHTSUM", `${((Date.now() - f.at) / 1000).toFixed(1)}s: firing ${pct(f.holding)} (${(run.shots || 0) - f.shots} holds), line blocked ${pct(f.blocked)}, veil up ${pct(f.veil)}, cloak swap ${pct(f.swap)}, up to ${f.players} other player(s) within ${FIGHT_PLAYERS_RADIUS}; ${end}`);
+}
+
 function enter(step) {
+  if (run.step === "fight" && step !== "fight") fightSummary(`then ${step}`);
+  if (run.drifting) stopDriftWalk();
   stats.step(step);
   run.step = step;
   run.stepAt = Date.now();
@@ -1023,6 +1194,114 @@ function lookError(p) {
 }
 
 // one fight tick: tracks his hp and aims; true when the aim is on him (the caller holds right click then)
+const lerp = (a, b, t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, z: a.z + (b.z - a.z) * t });
+
+function entryAt(a, b, box) {
+  let lo = 0, hi = 1;
+  for (const [k, min, max] of [["x", box.minX, box.maxX], ["y", box.minY, box.maxY], ["z", box.minZ, box.maxZ]]) {
+    const d = b[k] - a[k];
+    if (Math.abs(d) < 1e-9) {
+      if (a[k] < min || a[k] > max) return null;
+      continue;
+    }
+    let t1 = (min - a[k]) / d, t2 = (max - a[k]) / d;
+    if (t1 > t2) [t1, t2] = [t2, t1];
+    lo = Math.max(lo, t1);
+    hi = Math.min(hi, t2);
+    if (lo > hi) return null;
+  }
+  return lo;
+}
+
+function playerBoxes() {
+  const c = ARROW_CLEARANCE;
+  return entity.players(FIGHT_PLAYERS_RADIUS).map((pl) => ({
+    name: pl.name, minX: pl.x - 0.3 - c, maxX: pl.x + 0.3 + c, minY: pl.y - c, maxY: pl.y + 1.8 + c, minZ: pl.z - 0.3 - c, maxZ: pl.z + 0.3 + c,
+  }));
+}
+
+const blockerOf = (from, to, boxes) => boxes.find((b) => entryAt(from, to, b) !== null) || null;
+
+function clearShot(cube, eye = world.eyePos(), spots = AIM_SPOTS) {
+  const w = 0.52 * sizeOf(cube.health || run.fightHp);
+  const box = { minX: cube.x - w / 2, maxX: cube.x + w / 2, minY: cube.y, maxY: cube.y + w, minZ: cube.z - w / 2, maxZ: cube.z + w / 2 };
+  const dx = cube.x - eye.x, dz = cube.z - eye.z, len = Math.hypot(dx, dz) || 1;
+  const boxes = playerBoxes();
+  let why = null;
+  for (const [side, up] of spots) {
+    const spot = { x: cube.x - (dz / len) * side * w / 2, y: cube.y + up * w, z: cube.z + (dx / len) * side * w / 2 };
+    const enter = entryAt(eye, spot, box);
+    if (enter === null) continue;
+    const reach = Math.hypot(spot.x - eye.x, spot.y - eye.y, spot.z - eye.z);
+    const hit = lerp(eye, spot, Math.min(1, enter + 0.3 / reach));
+    const blocker = blockerOf(eye, hit, boxes);
+    if (blocker) {
+      why = why || `${blocker.name} in the way`;
+      continue;
+    }
+    const r = world.raytraceFrom(eye, hit);
+    if (r && r.type === "BLOCK") {
+      why = why || "blocks in the way";
+      continue;
+    }
+    return { p: hit, why: null };
+  }
+  return { p: null, why: why || "no aim spot on him" };
+}
+
+function lookBlocker(reach) {
+  const eye = world.eyePos();
+  const yaw = player.yaw() * Math.PI / 180, pitch = player.pitch() * Math.PI / 180;
+  const end = { x: eye.x - Math.sin(yaw) * Math.cos(pitch) * reach, y: eye.y - Math.sin(pitch) * reach, z: eye.z + Math.cos(yaw) * Math.cos(pitch) * reach };
+  return blockerOf(eye, end, playerBoxes());
+}
+
+function standable(b) {
+  const solidAt = (dy) => world.isSolid({ x: b.x, y: b.y + dy, z: b.z });
+  return (world.blockAt(b.x, b.y, b.z) === "minecraft:barrier" || solidAt(0)) && !solidAt(1) && !solidAt(2);
+}
+
+function clearStand(cube) {
+  const me = player.pos();
+  const eyeUp = world.eyePos().y - me.y;
+  let best = null;
+  for (const e of [run.edge].concat(EDGES.filter((x) => x !== run.edge))) {
+    for (let o = -STAND_HALF_WIDTH; o <= STAND_HALF_WIDTH; o++) {
+      if (e === run.edge && o === run.off) continue;
+      const spot = edgeSpot(e, o);
+      const cost = Math.hypot(spot.stand.x - me.x, spot.stand.z - me.z) + (e === run.edge ? 0 : OTHER_EDGE_COST);
+      if ((best && cost >= best.cost) || !standable(spot.landing)) continue;
+      if (clearShot(cube, { x: spot.stand.x, y: spot.stand.y + eyeUp, z: spot.stand.z }, AIM_SPOTS.slice(0, 5)).p) best = { spot, cost };
+    }
+  }
+  return best && best.spot;
+}
+
+function lineBlockedCheck(why, cube) {
+  const now = Date.now();
+  if (!why) {
+    if (run.lineBlockedSince) log("FIGHT", `line of fire clear again after ${((now - run.lineBlockedSince) / 1000).toFixed(1)}s`);
+    run.lineBlockedSince = 0;
+    return false;
+  }
+  if (!run.lineBlockedSince) {
+    run.lineBlockedSince = now;
+    log("FIGHT", `holding fire: ${why}`);
+  }
+  if (run.shot.p || now - run.lineBlockedSince < LINE_REPOSITION_MS || now - (run.lineMovedAt || 0) < LINE_MOVE_COOLDOWN_MS) return false;
+  run.lineMovedAt = now;
+  const spot = clearStand(cube);
+  if (!spot) {
+    log("FIGHT", `no spot on the roof has a clear shot (${why}), holding fire`);
+    return false;
+  }
+  const from = fmt(run.stand), otherEdge = spot.edge !== run.edge;
+  Object.assign(run, spot, { lineBlockedSince: 0, shiftedAt: otherEdge ? now : run.shiftedAt });
+  log("FIGHT", `no clear shot from ${from} (${why}): moving to ${fmt(run.stand)} on the ${run.edge.name} edge, clear from there`);
+  toTravel("fight");
+  return true;
+}
+
 function fightTick() {
   if (!holdBow()) return false;
   const killed = run.shots && run.fightAt ? chat.find((c) => c.at >= run.fightAt && BAL_KILLED.test(c.text) && !PLAYER_LINE.test(c.text)) : null;
@@ -1098,11 +1377,16 @@ function fightTick() {
   if (run.stepTicks % 5 === 0 && shiftCheck(cube)) return false;
   probe(cube, tag);
   if (noHitCheck(cube)) return false;
-  const p = run.visibleAim ? entity.visiblePointOn(cube.id) || aimPoint(cube) : aimPoint(cube);
+  if (!run.shot || run.stepTicks % 2 === 0) run.shot = clearShot(cube);
+  const p = run.shot.p || (run.visibleAim ? entity.visiblePointOn(cube.id) : null) || aimPoint(cube);
   aimAt(p);
   const err = lookError(p);
-  if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} holds, ${run.holding ? "holding" : "not holding"}, aim error ${err.toFixed(1)}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
-  return err <= AIM_TOLERANCE;
+  const inLine = run.shot.p ? lookBlocker(Math.hypot(p.x - world.eyePos().x, p.y - world.eyePos().y, p.z - world.eyePos().z)) : null;
+  const why = run.shot.why || (inLine ? `${inLine.name} in front of the aim` : null);
+  run.lineBlocked = !!why;
+  if (lineBlockedCheck(why, cube)) return false;
+  if (run.stepTicks % 20 === 0) log("FIGHT", `${run.shots} holds, ${run.holding ? "holding" : "not holding"}, aim error ${err.toFixed(1)}${why ? `, ${why}` : ""}, tag=${!!tag} cube ${cube.id} at ${fmt(cube)} hp=${cube.health}`);
+  return !why && err <= AIM_TOLERANCE;
 }
 
 // a shake that brings no growing cube: the governor hears the next shake is the one that spawns him
@@ -1244,8 +1528,8 @@ const STEPS = {
 
   // lock onto the magma cube under his "Bal" tag and aim at it, holding fire while he's dormant, growing or shrinking
   wait() {
+    if (run.cloak) run.cloak.wanted = false;
     if (!holdBow()) return;
-    cloakWant();
     const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
     if (c) aimAt(aimPoint(c));
     else if (balSpawn) aimAt(aimPoint(balSpawn));
@@ -1259,6 +1543,9 @@ const STEPS = {
       const full = sizeOf(cube.health) >= fullSize;
       const bigEnough = sizeOf(cube.health) >= Math.min(START_SIZE, fullSize);
       let dying = run.snapAt && Date.now() - run.snapAt < SNAP_HOLD_MS;
+      if (diedAfterRestart(cube, dying)) return toClaim();
+      const spot = run.step === "wait" && !run.outsideGaveUp && hpIsSize(cube) && cube.health < DORMANT_HP ? waitSpot() : null;
+      if (spot) return goOutside(cube, spot);
       if (!hpIsSize(cube)) {
         if (dying && tauntSince(run.snapAt)) {
           log("BOSS", `taunting after the snap onto his spawn: still up, not a death`);
@@ -1306,8 +1593,50 @@ const STEPS = {
     STEPS.wait();
   },
 
+  outside() {
+    if (run.cloak) run.cloak.wanted = false;
+    if (!run.outsideThereAt) {
+      if (!run.trip) {
+        const spot = run.outside;
+        run.trip = createTravel({
+          log,
+          walk: spot,
+          walkRange: ARRIVED - 0.4,
+          landing: () => spot.landing,
+          landings: spot.hole ? () => holeRim(spot) : undefined,
+          distance: () => Math.hypot(player.x() - spot.x, player.y() - spot.y, player.z() - spot.z),
+          arrived: () => Math.hypot(player.x() - spot.x, player.y() - spot.y, player.z() - spot.z) <= ARRIVED && player.onGround(),
+        });
+        run.trip.begin();
+      }
+      const res = run.trip.tick();
+      if (res !== "moving") {
+        run.trip.stop();
+        run.trip = null;
+        if (res !== "arrived") return backIn(`couldn't get there: ${res}`, true);
+        run.outsideThereAt = Date.now();
+        player.resetWASD();
+        log("OUTSIDE", `there after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s at ${fmt(player.pos())}`);
+      }
+    }
+    if (run.stepTicks % 5 !== 1) return;
+    const { cube } = trackBal();
+    if (cube) run.outsideSeenAt = Date.now();
+    const sign = spawnSign(cube);
+    if (sign) return backIn(sign, false);
+    if (Date.now() - run.outsideAt > OUTSIDE_MAX_MS) {
+      run.outsideGaveUp = true;
+      return backIn(`no spawn in ${OUTSIDE_MAX_MS / 1000}s, waiting on the ledge from now on`, false);
+    }
+    if (!run.outsideThereAt) return;
+    if (Date.now() - run.outsideSeenAt > OUTSIDE_BLIND_MS) return backIn("his cube doesn't load from here", true);
+    if (Date.now() - run.outsideThereAt > OUTSIDE_CHECK_MS && inKhazad()) return backIn("the sidebar still says Khazad-dûm here", true);
+  },
+
   fight() {
+    cloakWant();
     const aimed = fightTick();
+    if (run && run.step === "fight") keepToStand();
     // fightTick may have moved on (claim, wait) or ended the run: only hold while still fighting and on target
     hold(!!run && run.step === "fight" && aimed === true && Date.now() >= (run.holdAfter || 0) && !cloakDue());
   },
@@ -1341,9 +1670,17 @@ const STEPS = {
       if (got) return finish(true, `crystal claimed ("${got.text}") after ${run.claimClicks} click(s), in ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s`);
       const denied = chatSince(run.firstClickAt, NOT_EARNED);
       if (denied) {
+        if (!run.deniedAt) {
+          run.deniedAt = Date.now();
+          log("CLAIM", `"${denied.text}": clicking again every ${NOT_EARNED_RECLICK_MS / 1000}s for up to ${NOT_EARNED_RETRY_MS / 1000}s, the credit can land seconds after the kill`);
+        }
+        if (Date.now() - run.deniedAt < NOT_EARNED_RETRY_MS) {
+          if (Date.now() - run.clickedAt >= NOT_EARNED_RECLICK_MS) Object.assign(run, { claimClicks: 0, firstClickAt: 0, clickedAt: 0, lookAt: 0 });
+          return;
+        }
         const reason = "kill not credited to us (\"haven't earned this Crystal\")";
         if (run.noRetry || !stats.canRecover(reason)) return finish(false, reason);
-        log("CLAIM", `"${denied.text}": someone else did the damage, back to the fight loadout to wait for his next spawn`);
+        log("CLAIM", `"${denied.text}" for ${NOT_EARNED_RETRY_MS / 1000}s: someone else did the damage, back to the fight loadout to wait for his next spawn`);
         stats.recover("claim", "fightLoadout", reason);
         say(`§e${reason}; waiting for Bal's next spawn (${stats.recoveries()}/${stats.max})`);
         Object.assign(run, RECOVER.claim.reset(), RECOVER.fight.reset());
@@ -1427,6 +1764,10 @@ function start() {
     gone: 0, aim: null, shots: 0, holding: false, releasedAt: 0, holdAfter: 0, lookAt: 0, clickedAt: 0, firstClickAt: 0, claimClicks: 0,
     petTags: [], dudShakeAt: 0,
   };
+  if (Date.now() - lastShot.at <= SHOT_CARRY_MS) {
+    Object.assign(run, { shots: lastShot.shots, carried: lastShot });
+    log("SHOOT", `${run.shots} hold(s) from the run before, ${((Date.now() - lastShot.at) / 1000).toFixed(1)}s ago: a death now still counts as ours`);
+  }
   run.cloak = cloakSetup();
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
@@ -1445,12 +1786,18 @@ function stopEarly(reason) {
 }
 
 on("worldLoad", () => {
+  lastShot = { at: 0, shots: 0, fightHp: 0 };
   firstBal = null;
   lastBal = null;
   setCage(null);
   lastCageMiss = null;
   setSpawn(null);
   balCubeId = -1;
+  outsideSpot = null;
+  hole = null;
+  dig = [];
+  digSaid = false;
+  badHoles.clear();
   notBal.clear();
   if (run) {
     run.noRetry = true;
@@ -1460,8 +1807,18 @@ on("worldLoad", () => {
 
 on("render2d", () => stats.draw());
 
+on("render3d", () => {
+  for (const b of dig) {
+    esp.blockFill(b.x, b.y, b.z, DIG_FILL);
+    esp.blockOutline(b.x, b.y, b.z, DIG_OUTLINE);
+  }
+});
+
 on("tick", () => {
-  if (++tickNo % 20 === 0) watchBal();
+  if (++tickNo % 20 === 0) {
+    watchBal();
+    watchHole();
+  }
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
@@ -1469,5 +1826,7 @@ on("tick", () => {
   if (!run) return;
   cloakTick();
   if (!run) return;
+  if (run.step === "fight") fightSample();
+  if (run.step === "travel" && run.stepTicks % 2 === 0) noteOutside();
   STEPS[run.step]();
 });

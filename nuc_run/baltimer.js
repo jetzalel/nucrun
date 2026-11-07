@@ -22,9 +22,9 @@ const PLAYER_CHAT = /^(\[[^\]]{1,24}\]\s*)*[a-z0-9_]{3,16}:\s/i;
 const CHANNEL_CHAT = /^(guild|party|officer|co-op)\s*>/i;
 const DM_CHAT = /^(from|to)\b/i;
 // a lobby where other players keep killing him: they finish a grown bal in a median 38s (18s at the quick quarter,
-// 11-04 logs), so arriving when he's grown finds him freshly dead. there, aim to be on the ledge by his shake
-// (kill + respawn) and wait out the growth. this many kills not ours within the window turn it on
+// 11-04 logs). this many kills not ours within the window turn it on
 const CONTEST_KILLS = 2;
+const CONTEST_EARLY_MS = 5000;
 const CONTEST_WINDOW_MS = 20 * 60 * 1000;
 // dormant on arrival in a contested lobby: date the kill this much after the earliest it can have been, so the next
 // visit comes early (waiting at the ledge) rather than late (him dead again)
@@ -33,6 +33,9 @@ const CONTEST_DORMANT_SLACK_MS = 5000;
 // is a median kill and a respawn after that
 const CONTEST_QUICK_KILL_MS = 18000;
 const CONTEST_MEDIAN_KILL_MS = 38000;
+const LOBBY_KILLS_TO_TRUST = 3;
+const SAVED_KILLS_TO_TRUST = 5;
+const SAVED_KILLS_KEPT = 40;
 
 function isPlayerChat(line) {
   const s = line.trim();
@@ -59,19 +62,66 @@ module.exports = function createBalTimer(log, opts = {}) {
   // when kills by someone else were seen (shrinking or dormant on arrival, died before we shot, kill not credited)
   let others = [];
   let contestedLogged = false;
+  let lobbyKills = [];
+  const store = opts.store || null;
+  let savedKills = (() => {
+    try {
+      return JSON.parse((store && store.get("otherKillsAfterGrown")) || "[]");
+    } catch (e) {
+      return [];
+    }
+  })();
+
+  function quantile(xs, q) {
+    const s = [...xs].sort((a, b) => a - b);
+    return s[Math.min(s.length - 1, Math.round(q * (s.length - 1)))];
+  }
+
+  function killSpeed() {
+    const xs = lobbyKills.length >= LOBBY_KILLS_TO_TRUST ? lobbyKills : savedKills.length >= SAVED_KILLS_TO_TRUST ? savedKills : null;
+    if (!xs) return { quick: CONTEST_QUICK_KILL_MS, median: CONTEST_MEDIAN_KILL_MS, from: "default" };
+    return { quick: quantile(xs, 0.25), median: quantile(xs, 0.5), from: xs === lobbyKills ? `this lobby, ${xs.length} kills` : `saved, ${xs.length} kills` };
+  }
+
+  function learnOtherKill(at) {
+    if (state !== "up" || !fullAt || at <= fullAt) return;
+    const ms = at - fullAt;
+    lobbyKills.push(ms);
+    savedKills = [...savedKills, ms].slice(-SAVED_KILLS_KEPT);
+    if (store) store.set("otherKillsAfterGrown", JSON.stringify(savedKills));
+    const k = killSpeed();
+    log("BAL", `others killed him ${(ms / 1000).toFixed(1)}s after he was grown; kill speed now quick ~${(k.quick / 1000).toFixed(0)}s, typical ~${(k.median / 1000).toFixed(0)}s (${k.from})`);
+  }
 
   function contested() {
     others = others.filter((t) => Date.now() - t < CONTEST_WINDOW_MS);
     const on = others.length >= CONTEST_KILLS;
     if (on !== contestedLogged) {
       contestedLogged = on;
-      log("BAL", on ? `${others.length} kills by other players in ${CONTEST_WINDOW_MS / 60000} min: contested lobby, aiming to be at his ledge by the shake` : "no recent kills by other players: aiming for when he's grown again");
+      log("BAL", on ? `${others.length} kills by other players in ${CONTEST_WINDOW_MS / 60000} min: contested lobby, aiming to be at his ledge just before he's grown` : "no recent kills by other players: aiming for when he's grown again");
     }
     return on;
   }
 
-  function otherKill() {
+  function missWindow() {
+    if (!contested() || state === "unknown") return null;
+    const grownAt = state === "up" ? fullAt || upAt + growMs : killAt + respawnMs + growMs;
+    const k = killSpeed();
+    const missAt = grownAt + k.quick;
+    return { missAt, nextAt: grownAt + k.median + respawnMs + growMs - CONTEST_EARLY_MS };
+  }
+
+  function nextChanceAfterMiss() {
+    const w = missWindow();
+    if (!w || Date.now() <= w.missAt) return 0;
+    let next = w.nextAt;
+    while (next < Date.now()) next += killSpeed().median + respawnMs + growMs;
+    return next;
+  }
+
+  function otherKill(at = Date.now()) {
     others.push(Date.now());
+    learnOtherKill(at);
     contested();
   }
 
@@ -84,6 +134,12 @@ module.exports = function createBalTimer(log, opts = {}) {
     fullAt = 0;
     dudAt = 0;
     log("BAL", `kill (${how}), respawn due in ${((killAt + respawnMs - Date.now()) / 1000).toFixed(0)}s${tpsNote()}`);
+  }
+
+  function learnRespawn(ms, what) {
+    const learnt = killExact && ms >= 40000 && ms <= 100000;
+    if (learnt) respawnMs = respawnMs * 0.7 + ms * 0.3;
+    log("BAL", `${what} ${(ms / 1000).toFixed(1)}s after the kill${learnt ? `, respawn delay now ~${(respawnMs / 1000).toFixed(1)}s` : ""}`);
   }
 
   function up(how, full = 0) {
@@ -103,7 +159,7 @@ module.exports = function createBalTimer(log, opts = {}) {
         shakeAt = Date.now();
         // the shake is the respawn: measure how long after the kill it came, for the log
         if (state === "dead" && dudAt) log("BAL", `shake again ${((shakeAt - dudAt) / 1000).toFixed(1)}s after the dud`);
-        else if (state === "dead") log("BAL", `respawn shake ${((shakeAt - killAt) / 1000).toFixed(1)}s after the kill`);
+        else if (state === "dead") learnRespawn(shakeAt - killAt, "respawn shake");
         return up("ground shake", shakeAt + growMs);
       }
       if (TOPAZ_LINE.test(line) && !PLACED_LINE.test(line) && state !== "dead") kill(`topaz line "${line.trim()}"`);
@@ -127,18 +183,12 @@ module.exports = function createBalTimer(log, opts = {}) {
     onBalSignal(sig) {
       if (sig.bal === "grow") {
         // his growth started at startAt: with a kill we really saw, that's the respawn delay
-        if (state === "dead" && killExact) {
-          const ms = sig.startAt - killAt;
-          if (ms >= 40000 && ms <= 100000) {
-            respawnMs = respawnMs * 0.7 + ms * 0.3;
-            log("BAL", `growing ${(ms / 1000).toFixed(1)}s after the kill, respawn delay now ~${(respawnMs / 1000).toFixed(1)}s`);
-          }
-        }
+        if (state === "dead") learnRespawn(sig.startAt - killAt, "growing");
         if (!fullAt && sig.fullAt - sig.startAt >= 3000) growMs = growMs * 0.7 + (sig.fullAt - sig.startAt) * 0.3;
         return up(`growing, full in ${Math.max(0, (sig.fullAt - Date.now()) / 1000).toFixed(0)}s`, sig.fullAt);
       }
       if (sig.bal === "dead") {
-        otherKill();
+        otherKill(sig.killAt);
         return kill("seen shrinking", sig.killAt);
       }
       // he never came out of that shake: back to waiting for the next one, timed like a respawn due then
@@ -184,31 +234,28 @@ module.exports = function createBalTimer(log, opts = {}) {
     due: (leadMs) => state === "up" || (state === "dead" && Date.now() >= killAt + respawnMs - leadMs),
 
     // when the bal run could start fighting: when he's grown while up, now when unknown, else kill + respawn + growth
-    // contested: when to be there is his shake, the growth is spent on the ledge (others kill him soon after it)
     fightableAt() {
       if (state === "up") return Math.max(Date.now(), fullAt);
       if (state !== "dead") return Date.now();
-      return killAt + respawnMs + (contested() ? 0 : growMs);
+      return killAt + respawnMs + growMs - (contested() ? CONTEST_EARLY_MS : 0);
     },
 
     contested,
 
-    // contested only: when we'd most likely find him dead again, and his next shake after that; null otherwise
-    missWindow() {
-      if (!contested() || state === "unknown") return null;
-      const grownAt = state === "up" ? fullAt || upAt + growMs : killAt + respawnMs + growMs;
-      const missAt = grownAt + CONTEST_QUICK_KILL_MS;
-      return { missAt, nextAt: grownAt + CONTEST_MEDIAN_KILL_MS + respawnMs };
-    },
+    missWindow,
 
     upForS: () => (state === "up" ? (Date.now() - upAt) / 1000 : 0),
+    growLeftS: () => (state === "up" ? Math.max(0, (fullAt - Date.now()) / 1000) : 0),
+    growS: () => growMs / 1000,
     respawnLeftS: () => (state === "dead" ? (killAt + respawnMs - Date.now()) / 1000 : 0),
 
     describe() {
       if (state === "unknown") return "Bal ???";
       if (state === "up") return fullAt > Date.now() ? `Bal grown in ${Math.ceil((fullAt - Date.now()) / 1000)}s` : `Bal up ${((Date.now() - upAt) / 1000).toFixed(0)}s`;
       const left = killAt + respawnMs - Date.now();
-      return left > 0 ? `Bal ${Math.ceil(left / 1000)}s` : `Bal due (+${Math.floor(-left / 1000)}s)`;
+      if (left > 0) return `Bal ${Math.ceil(left / 1000)}s`;
+      const next = nextChanceAfterMiss();
+      return next ? `Bal ~${Math.ceil((next - Date.now()) / 1000)}s (likely killed)` : `Bal due (+${Math.floor(-left / 1000)}s)`;
     },
 
     reset() {
@@ -221,6 +268,7 @@ module.exports = function createBalTimer(log, opts = {}) {
       dudAt = 0;
       others = [];
       contestedLogged = false;
+      lobbyKills = [];
     },
   };
 };

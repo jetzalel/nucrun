@@ -122,7 +122,6 @@ const FREE_SOLVE_KEEP = 12;
 const VANISH_LIMIT = 3;
 // no chest anywhere near the spot means the guess was wrong, so re-read quickly instead of waiting out DIG_WAIT_MS
 const NO_CHEST_WAIT_MS = 700;
-// with all four items carried the keepers (and then the claim spot) are reached by the etherwarp planner
 const WARP_MIN_DIST = 8;
 const WARP_LEG_TIMEOUT_MS = 20000;
 const WARP_QUICK_FAIL_MS = 1500;
@@ -332,7 +331,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (run.travel) run.travel.stop();
     run.travel = null;
     walker.stop();
-    walker.ether.stop();
+    stopWarps();
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
@@ -356,7 +355,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     if (run.travel) run.travel.stop();
     releaseControls();
-    walker.ether.stop();
+    stopWarps();
     player.setKey("sprint", false);
     player.setKey("sneak", false);
     player.setKey("jump", false);
@@ -414,6 +413,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     rotation.generalStopRotation();
     rotation.pathFindStopRotation();
     player.resetWASD();
+  }
+
+  function stopWarps() {
+    walker.ether.stop();
+    transmission.stop();
   }
 
   function findItem(match) {
@@ -500,7 +504,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (!casts.length) return false;
     run.escaped = key;
     walker.stop();
-    walker.ether.stop();
+    stopWarps();
     releaseControls();
     run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: player.pos() };
     tracer.log("KEEPER", `${why}: casting straight out, onto ${casts.map(fmtB).join(", then ")}`);
@@ -795,7 +799,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (!offKeeperFloor(below) && player.onGround()) {
       tracer.log("KEEPER", `back on the Keeper of ${type}'s floor at ${fmt(player.pos())} (${c.mode})`);
       walker.stop();
-      walker.ether.stop();
+      stopWarps();
       run.climb = null;
       return;
     }
@@ -907,10 +911,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!run.detectorMove) {
         const det = detector();
         let slot = -1;
-        for (let i = 0; i < 9; i++) if (!player.itemInfo(i)) { slot = i; break; }
+        for (let i = 0; i < 8; i++) if (!player.itemInfo(i)) { slot = i; break; }
         if (slot < 0) {
           const needed = [player.etherwarpSlot(), ...TYPES.map((t) => findItem(ITEMS[t]).hotbar)];
-          for (let i = 8; i >= 0; i--) if (!needed.includes(i)) { slot = i; break; }
+          for (let i = 7; i >= 0; i--) if (!needed.includes(i)) { slot = i; break; }
         }
         if (det.inventory < 0 || slot < 0) return finish(false, "move the Metal Detector into your hotbar");
         tracer.log("SETUP", `moving Metal Detector from inventory ${det.inventory} to hotbar ${slot}`);
@@ -1129,12 +1133,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         } else if (offKeeperFloor(below)) {
           tracer.log("KEEPER", `in reach of the Keeper of ${type} but ${offFloorWhere(below)} his floor at ${fmt(player.pos())}, ${below > 0 ? "climbing back up" : "walking off the roof"}`);
           walker.stop();
-          walker.ether.stop();
+          stopWarps();
           run.climb = { mode: "walk", at: 0 };
           return climbToKeeper(type, spot, below);
         }
         walker.stop();
-        walker.ether.stop();
+        stopWarps();
         player.resetWASD();
         run.keeperEntity = k;
         return enter("give");
@@ -1179,7 +1183,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           const here = player.pos();
           if (!trappedHere(here)) lobbyTraps().push({ x: here.x, y: here.y, z: here.z, at: Date.now() });
           walker.stop();
-          walker.ether.stop();
+          stopWarps();
           const rim = boxedIn(player.pos()) && player.etherwarpSlot() >= 0 ? rimOut(player.pos()) : null;
           if (rim) {
             releaseControls();
@@ -1196,7 +1200,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         if (casts.length) {
           run.escaped = type;
           walker.stop();
-          walker.ether.stop();
+          stopWarps();
           releaseControls();
           run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: player.pos() };
           tracer.log("KEEPER", `still no way to the Keeper of ${type} from ${fmt(player.pos())}: casting straight out, onto ${casts.map(fmtB).join(", then ")}`);
@@ -1300,7 +1304,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         run.sidebarOff = false;
         run.nativeOff = false;
         walker.stop();
-        walker.ether.stop();
+        stopWarps();
         releaseControls();
         return enter("detector");
       }
@@ -1550,7 +1554,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       // on top of the chest it's always "in reach", so this shortcut re-dug before the side step took a single step
       if (h.kind === "treasure" && offChest && moved && openableChest(h.goal, h.reach)) {
         releaseControls();
-        walker.ether.stop();
+        stopWarps();
         return startDig(h, "chest in reach and sight on the way");
       }
       // several candidates: stop partway and re-read, the next reading usually leaves one
@@ -1587,7 +1591,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!arrived && !failed && Date.now() - h.goAt > GO_TIMEOUT_MS) failed = "timed out";
       if (failed) {
         releaseControls();
-        walker.ether.stop();
+        stopWarps();
         tracer.log("WARN", `${h.kind} move to ${fmtB(s)} for ${fmtB(h.goal)} ${failed} at ${fmt(p)}`);
         // a long walk nav never set off on (75 out, three tries, 10-21 19:26): the planner's warps get there instead
         const k = solver.key(h.goal);
@@ -1600,7 +1604,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       if (!arrived) return;
       releaseControls();
-      walker.ether.stop();
+      stopWarps();
       const at = player.pos();
       tracer.log("HUNT", `reached ${fmtB(s)} (${h.how}) at ${fmt(at)}, ${flatDist(at, { x: h.goal.x + 0.5, z: h.goal.z + 0.5 }).toFixed(2)} from ${fmtB(h.goal)}`);
       if (h.kind !== "treasure") {
@@ -1839,16 +1843,17 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const w = run.warp;
     const t = w.via || run.warpTarget;
     if (closeEnough()) {
-      walker.ether.stop();
+      stopWarps();
       return true;
     }
+    if (w.it) return itLeg(w, t);
     if (!w.started) {
       releaseControls();
       w.started = Date.now();
       tracer.log("WARP", `etherwarp planner to ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)}${w.via ? ` (via the Keeper of ${w.via.type}'s floor, on the way to ${fmtB(run.warpTarget)})` : ""} from ${fmt(player.pos())}`);
     }
     if (walker.ether.pathfindTo(t.x, t.y, t.z)) {
-      walker.ether.stop();
+      stopWarps();
       tracer.log("WARP", `arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
       if (!w.via) return true;
       w.via = null;
@@ -1858,7 +1863,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     // read before stop(), which clears both flags
     const ef = walker.ether.failed(), pf = walker.ether.pathfindFailed();
     if (ef || pf || Date.now() - w.started > WARP_LEG_TIMEOUT_MS) {
-      walker.ether.stop();
+      stopWarps();
       const took = Date.now() - w.started;
       const why = `(failed=${ef}, pathfindFailed=${pf}) after ${took}ms`;
       // "route keeps stalling" can end a fresh route on its first tick; gold -> diamond walked 47 blocks out of the mines that way
@@ -1879,6 +1884,28 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, walking instead`);
       return null;
     }
+    return false;
+  }
+
+  function itLeg(w, t) {
+    if (!w.started) {
+      releaseControls();
+      w.started = Date.now();
+      if (!transmission.travelTo(t.x, t.y, t.z)) return itLegFailed(w, "wouldn't start");
+      tracer.log("WARP", `instant transmission onto ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)} from ${fmt(player.pos())}`);
+      return false;
+    }
+    if (transmission.failed()) return itLegFailed(w, "gave up");
+    if (!transmission.finished()) return Date.now() - w.started > WARP_LEG_TIMEOUT_MS ? itLegFailed(w, "timed out") : false;
+    tracer.log("WARP", `instant transmission arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
+    return true;
+  }
+
+  function itLegFailed(w, why) {
+    transmission.stop();
+    tracer.log("WARN", `instant transmission ${why} at ${fmt(player.pos())} after ${Date.now() - w.started}ms, etherwarp planner instead`);
+    w.it = false;
+    w.started = 0;
     return false;
   }
 
@@ -1905,7 +1932,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
-    run.warp = { started: 0 };
+    run.warp = { started: 0, it: transmission.range() > 0 };
     return true;
   }
 

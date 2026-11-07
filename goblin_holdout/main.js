@@ -52,7 +52,7 @@ const tracer = createTracer();
 const nucleusShortcut = BooleanSetting("Nucleus Shortcut", "Take /warp nucleus to the den when the planned route from there is faster than from the king", true);
 const grabOn = BooleanSetting("Goblin Grabber", "At the nucleus before the run: /gfs the Goblin Egg, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Egg Amount", "How many Goblin Eggs to take from sacks or buy when you carry none", 1, 10, 1, 1);
-const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-9) the Goblin Egg is moved to", 1, 9, 8, 1);
+const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-8) the Goblin Egg is moved to", 1, 8, 8, 1);
 const grab = { item: { label: "Goblin Egg", id: "GOBLIN_EGG", name: "Goblin Egg" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
 // the crystal's barrier box: scanner point + offset, or searched for around the throne this script found

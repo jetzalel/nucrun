@@ -52,7 +52,7 @@ function keep(log) {
       tables();
       G.saved = world.blank({ name: "nucrun_travel", minY: MIN_Y, maxY: MAX_Y, blocks: false });
     }
-    if (!G.saved.recording()) G.saved.record(RECORD_CHUNKS, 0);
+    if (!G.saved.recording()) G.saved.record(RECORD_CHUNKS, 2147483647);
     if (log && !G.logged) {
       G.logged = true;
       log("TERRAIN", `recording the hollows around us (${RECORD_CHUNKS} chunks, y ${MIN_Y}..${MAX_Y}) for route search`);
@@ -76,34 +76,40 @@ function clearLobby() {
   }
 }
 
-// one chunk column, full height, x-fastest then z then y; copied once and kept (copying was most of a search's time)
-function column(cx, cz) {
-  const key = cx * 100000 + cz;
-  let c = G.cols.get(key);
-  if (c && !(c.unknown && Date.now() - c.at > STALE_COLUMN_MS)) {
-    // most recently used last, so the oldest goes first at the cap
-    G.cols.delete(key);
-    G.cols.set(key, c);
-    return c.codes;
-  }
-  const w = Array.from(G.saved.window(cx * 16, MIN_Y, cz * 16, 16, HEIGHT, 16));
-  const codes = new Int8Array(16 * 16 * HEIGHT);
+function fillRows(c, cx, cz, lo, hi) {
+  const rows = hi - lo + 1;
+  const w = G.saved.window(cx * 16, lo, cz * 16, 16, rows, 16);
   const yFirst = G.order === "yzx";
-  let unknown = false;
-  for (let y = 0; y < HEIGHT; y++) {
+  const codes = c.codes;
+  for (let y = 0; y < rows; y++) {
     for (let z = 0; z < 16; z++) {
-      const src = (yFirst ? y * 16 + z : z * HEIGHT + y) * 16, dst = (y * 16 + z) * 16;
+      const src = (yFirst ? y * 16 + z : z * rows + y) * 16, dst = ((lo - MIN_Y + y) * 16 + z) * 16;
       for (let x = 0; x < 16; x++) {
         const v = w[src + x];
         codes[dst + x] = v;
-        if (v < 0) unknown = true;
+        if (v < 0) c.unknown = true;
       }
     }
   }
+  c.lo = Math.min(c.lo, lo);
+  c.hi = Math.max(c.hi, hi);
+}
+
+function column(cx, cz, y0, y1) {
+  const key = cx * 100000 + cz;
+  let c = G.cols.get(key);
+  if (c && c.unknown && Date.now() - c.at > STALE_COLUMN_MS) c = null;
+  if (!c) c = { codes: new Int8Array(16 * 16 * HEIGHT).fill(-1), lo: Infinity, hi: -Infinity, unknown: false, at: Date.now() };
+  const lo = Math.max(MIN_Y, y0), hi = Math.min(MAX_Y, y1);
+  if (c.lo === Infinity) fillRows(c, cx, cz, lo, hi);
+  else {
+    if (lo < c.lo) fillRows(c, cx, cz, lo, c.lo - 1);
+    if (hi > c.hi) fillRows(c, cx, cz, c.hi + 1, hi);
+  }
   G.cols.delete(key);
-  G.cols.set(key, { codes, unknown, at: Date.now() });
+  G.cols.set(key, c);
   if (G.cols.size > MAX_COLUMNS) G.cols.delete(G.cols.keys().next().value);
-  return codes;
+  return c.codes;
 }
 
 const chunks = () => (G.saved && !G.failed ? G.saved.chunkCount() : 0);
@@ -209,7 +215,7 @@ function searchBox(from, goal, avoid, deep) {
     const cx = Math.floor(wx / 16), cz = Math.floor(wz / 16);
     const key = cx * 100000 + cz;
     if (key !== lastKey) {
-      lastCodes = column(cx, cz);
+      lastCodes = column(cx, cz, y0, y0 + sy - 1);
       lastKey = key;
     }
     return lastCodes[((wy - MIN_Y) * 16 + (wz - cz * 16)) * 16 + (wx - cx * 16)];

@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-11: instant transmission through free tunnels on climbs, grapple hops on the whole jungle trip, the guardian by its NPC
+
+- **Walker instant transmission on a climb goes through when its tunnel is free and lands on the walk**
+  (`tunnelOntoWalk` in travel.js), instead of every use being dropped while a climb or drop is within 20. Jungle 21:07:
+  the 182-block walk from the nucleus dropped all 10 casts; replayed against that lobby's capture, 8 now go through.
+  A hop onto a ledge above the walk (11-03) is still dropped. Harness `tunnel_dry.js`.
+- **The Door Guardian is the NPC player standing on the origin**, not the "Kalhuiki Door Guardian" nametag stand: the
+  trip to its spot runs to the end instead of stopping and replanning a walk when the stand loads (21:07 and 21:12 both
+  stopped ~23 blocks out, then walked 6.6 s), and the key click lands on the NPC itself instead of falling back to
+  `entity.interact` on the stand. Harness `door_dry.js trip`.
+- **Jungle grapple hops run on the whole trip and the guardian walk**, not only within the temple box: the 21:07 trip
+  walked 22 s with the hook in the hotbar and never hopped.
+
 ## 2026-11-11: shortcuts by line of sight, a pool of kept routes
 
 - **A walk's warp shortcut is picked by what can be cast from where we stand** (`etherwarp.canReach` on the 8 furthest

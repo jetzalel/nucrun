@@ -10,10 +10,9 @@ const temple = require("./temple");
 const createGrapple = require("./grapple");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
-const GUARDIAN_NAME = /door guardian/i;
 const GUARDIAN_SEARCH = 96;
-// guardian mob and its nametag stand both match by name; 4 blocks apart counts as the same guardian
-const SAME_GUARDIAN_DIST_SQ = 16;
+const GUARDIAN_SPOT = 2;
+const GUARDIAN_WALK_RANGE = 24;
 const KEY_MATCH = /jungle[ _]key/i;
 const KEY_ACCEPTED = /jungle key!? ?i will open the door|i will open the door/i;
 // the key was already handed in this lobby: "[NPC] Kalhuiki Door Guardian: The door is open, go in!" (chat mods
@@ -190,11 +189,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     onEnd(ok);
   }
 
-  function canGrapple() {
-    const r = templeRange(run.origin), p = player.pos();
-    return temple.inside() || (p.x >= r.x0 && p.x <= r.x1 && p.z >= r.z0 && p.z <= r.z1);
-  }
-
   function stopHops() {
     if (run.hops) run.hops.stop();
     run.hops = null;
@@ -260,13 +254,15 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     return spots.sort((a, c) => low(a) - low(c) || a.d - c.d).map((s) => s.b);
   }
 
-  // the mob itself, not its nametag stand: lowest match near the guardian the waypoints were measured from
   function findGuardian(origin) {
     let best = null;
-    for (const e of entity.near(GUARDIAN_SEARCH)) {
-      if (e.player || !GUARDIAN_NAME.test(util.stripColor(e.name || ""))) continue;
-      if ((e.x - (origin.x + 0.5)) ** 2 + (e.z - (origin.z + 0.5)) ** 2 >= SAME_GUARDIAN_DIST_SQ) continue;
-      if (!best || e.y < best.y) best = e;
+    let bestD = GUARDIAN_SPOT;
+    for (const e of entity.players(GUARDIAN_SEARCH)) {
+      const d = Math.hypot(e.x - (origin.x + 0.5), e.z - (origin.z + 0.5));
+      if (d < bestD && Math.abs(e.y - origin.y) < 1) {
+        best = e;
+        bestD = d;
+      }
     }
     return best;
   }
@@ -335,31 +331,16 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
 
   function crosshairOnGuardian() {
     const e = entity.mouseOver();
-    return e && (e.id === run.guardian.id || GUARDIAN_NAME.test(util.stripColor(e.name || "")));
+    return !!e && e.id === run.guardian.id;
   }
 
   const STEPS = {
-    // 1. walk next to the guardian
-    // 0. guardian out of sight (entities only load nearby): shared nuc run travel (travel.js) toward where it stands
-    // until it shows up, which also covers starting from the nucleus
     findGuardian() {
-      if (run.stepTicks % 5 === 1) {
-        const g = findGuardian(run.origin);
-        if (g) {
-          if (run.trip) run.trip.stop();
-          run.trip = null;
-          walker.stop();
-          run.guardian = g;
-          tracer.log("GUARDIAN", `spotted ${g.id} at ${fmt(g)} from ${fmt(player.pos())}`);
-          if (skipKeyIfDoorOpen("with the guardian in sight")) return;
-          return enter("toGuardian");
-        }
-        if (skipKeyIfDoorOpen("on the way")) return;
-      }
+      if (run.stepTicks % 5 === 1 && skipKeyIfDoorOpen("on the way")) return;
       if (!run.trip) {
         const o = run.origin;
         const target = { x: o.x + 0.5, y: o.y, z: o.z + 0.5 };
-        tracer.log("GUARDIAN", `not in sight, travelling toward its spot ${fmt(target)}`);
+        tracer.log("GUARDIAN", `travelling to its spot ${fmt(target)}`);
         run.trip = createTravel({
           log: tracer.log,
           walk: target,
@@ -371,7 +352,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
           noWarpZone: templeRange(o),
           grapple: createGrapple,
-          grappleHere: canGrapple,
         });
         run.trip.begin();
       }
@@ -379,7 +359,12 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (res === "moving") return;
       run.trip.stop();
       run.trip = null;
-      finish(false, res === "arrived" ? "reached the guardian's spot but no guardian there" : `couldn't get to the guardian's spot: ${res}`);
+      if (res !== "arrived") return finish(false, `couldn't get to the guardian's spot: ${res}`);
+      const g = findGuardian(run.origin);
+      if (!g) return finish(false, "reached the guardian's spot but no guardian there");
+      run.guardian = g;
+      tracer.log("GUARDIAN", `${g.id} stands at ${fmt(g)}, reached from ${fmt(player.pos())}`);
+      enter("toGuardian");
     },
 
     toGuardian() {
@@ -395,7 +380,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         return;
       }
       if (run.hops && run.walk) {
-        const hop = run.hops.tick(walker.nodes(), player.pos(), canGrapple());
+        const hop = run.hops.tick(walker.nodes(), player.pos());
         if (hop === "busy") return void walker.release();
         if (hop) {
           const started = walk(run.walk.target, run.walk.options);
@@ -694,7 +679,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (!stats.active()) stats.begin();
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
       if (skipKeyIfDoorOpen("at the start")) return;
-      enter(guardian ? "toGuardian" : "findGuardian");
+      enter(guardian && guardian.dist <= GUARDIAN_WALK_RANGE ? "toGuardian" : "findGuardian");
     },
 
     abort(reason) {

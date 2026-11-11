@@ -163,7 +163,14 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
 - Inside a no-cast zone the trip walks only, drops every item use it sends and keeps teleport items out of hand.
   Within 20 of any zone it switches the **Pathfinding Engine's Instant Transmission** off (`module.get(...)`
   `.getSetting(...)`) and back on past 30 or when the trip ends; a run that dies with it off gets it switched back
-  on by the next load (store key `travelInstantTransmissionOff`).
+  on by the next load (store key `travelInstantTransmissionOff`). `module.get` only finds toggle modules, so the switch
+  never finds the Pathfinding Engine and the zone guard falls back to dropping item uses.
+- Polinex's walker casts its own instant transmission along a walk. With a climb or drop of 2.5 within 20 ahead, a cast
+  goes through only on a **free tunnel onto the walk** (`tunnelOntoWalk`): no block in the full range, feet at most
+  0.5 into a slope or 3 above the floor, that floor within 1.5 of the walk's level and 1.75 of it flat, 4 on along it.
+  Anything else on a climb is dropped (a hop onto a ledge above the walk walks into the cliff).
+- Jungle's trip passes `grapple` (`jungle_temple/grapple.js`): hops run on every walk stretch of the trip and the
+  guardian walk, wherever a hop saves 1 s or more. A refused hook stops hops within 5 of that spot for the lobby.
 - **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
   time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
   lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.

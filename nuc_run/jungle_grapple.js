@@ -537,7 +537,7 @@ module.exports = function createGrapple(opts) {
   return {
     active: () => hop !== null,
 
-    tick(nodes, p, here) {
+    tick(nodes, p) {
       const now = Date.now();
       if (hop) {
         if (nodes) hop.nodes = nodes;
@@ -545,7 +545,7 @@ module.exports = function createGrapple(opts) {
         hopPhase = hop ? hop.phase : null;
         return res;
       }
-      if (!here || lobbyOff || now < nextAt || !nodes || nodes.length < 2) {
+      if (lobbyOff || now < nextAt || !nodes || nodes.length < 2) {
         search = null;
         return null;
       }

@@ -259,11 +259,15 @@ const EDGE_REACHED = 6;
 // instant transmission (pathfinding engine setting) is switched off this close to a zone and back on past IT_RELEASE
 const IT_GUARD = 20;
 const IT_RELEASE = 30;
-// polinex's walker casts instant transmission along the walk, landing ~12 out wherever it looks, not on the path:
-// jungle 11-03 hopped 3x off a climb to y109 under a y116 ledge, walked into the cliff and fell to 75. the setting
-// can't be reached from scripts, so its item uses are dropped while the walk has a climb or a drop this close ahead
 const CLIMB_AHEAD = 20;
 const CLIMB_DY = 2.5;
+const IT_EYE = 1.62;
+const TUNNEL_OFF_WALK = 1.75;
+const TUNNEL_DY = 1.5;
+const TUNNEL_SINK = 0.5;
+const TUNNEL_FALL = 3;
+const TUNNEL_MIN_GAIN = 4;
+const IT_ITEM = /ASPECT_OF_THE_(VOID|END)|aspect of the (void|end)/i;
 const ZONE_REFRESH_MS = 1000;
 const AREA_CHECK_TICKS = 10;
 // a teleport item in hand inside a no-cast zone is swapped for this kind of slot, and every item use there is dropped
@@ -294,6 +298,55 @@ function openLine(fromFeet, toFeet) {
     for (const c of [{ x, y, z }, { x, y: y + 1, z }]) if (unloaded(c) || world.isSolid(c)) return false;
   }
   return true;
+}
+
+const blocked = (c) => unloaded(c) || world.isSolid(c);
+
+function tunnelLanding(p, yaw, pitch, range) {
+  const ry = (yaw * Math.PI) / 180, rp = (pitch * Math.PI) / 180;
+  const d = { x: -Math.sin(ry) * Math.cos(rp), y: -Math.sin(rp), z: Math.cos(ry) * Math.cos(rp) };
+  const eye = { x: p.x, y: p.y + IT_EYE, z: p.z };
+  for (let k = 1; k <= range; k++) {
+    const x = Math.floor(eye.x + d.x * k), y = Math.floor(eye.y + d.y * k), z = Math.floor(eye.z + d.z * k);
+    if (blocked({ x, y, z }) || blocked({ x, y: y + 1, z })) return null;
+  }
+  return { x: eye.x + d.x * range, y: eye.y + d.y * range - IT_EYE, z: eye.z + d.z * range };
+}
+
+function floorTopUnder(f) {
+  const x = Math.floor(f.x), z = Math.floor(f.z);
+  for (let y = Math.floor(f.y + TUNNEL_SINK); y >= Math.floor(f.y - TUNNEL_FALL) - 1; y--) if (blocked({ x, y, z })) return blocked({ x, y: y + 1, z }) ? null : y + 1;
+  return null;
+}
+
+function along(nodes, q) {
+  let best = null, walked = 0;
+  for (let k = 1; k < nodes.length; k++) {
+    const a = nodes[k - 1], b = nodes[k];
+    const dx = b.x - a.x, dz = b.z - a.z, len2 = dx * dx + dz * dz, len = d3(a, b);
+    const s = len2 > 0 ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.z - a.z) * dz) / len2)) : 1;
+    const at = { x: a.x + dx * s, y: a.y + (b.y - a.y) * s, z: a.z + dz * s };
+    const off = flat(q, at);
+    if (!best || off < best.off) best = { off, y: at.y, dist: walked + len * s };
+    walked += len;
+  }
+  return best;
+}
+
+function tunnelOntoWalk(p, yaw, pitch, range, nodes) {
+  const land = range > 0 && nodes.length > 1 ? tunnelLanding(p, yaw, pitch, range) : null;
+  if (!land) return null;
+  const floor = floorTopUnder(land);
+  if (floor === null || land.y - floor < -TUNNEL_SINK || land.y - floor > TUNNEL_FALL) return null;
+  const here = along(nodes, p), there = along(nodes, land);
+  if (there.off > TUNNEL_OFF_WALK || Math.abs(floor - there.y) > TUNNEL_DY || there.dist - here.dist < TUNNEL_MIN_GAIN) return null;
+  return land;
+}
+
+function heldTunnelOntoWalk(nodes) {
+  const it = player.itemInfo(player.heldItemSlot());
+  if (!it || player.sneaking() || !IT_ITEM.test(`${it.id || ""} ${util.stripColor(it.name || "")}`)) return null;
+  return tunnelOntoWalk(player.pos(), player.yaw(), player.pitch(), transmission.range(), nodes);
 }
 
 const floorAt = (x, y, z) => isFloor(world.blockAt(x, y, z)) && isAir(world.blockAt(x, y + 1, z)) && isAir(world.blockAt(x, y + 2, z));
@@ -427,18 +480,21 @@ const manaLeft = () => (mana ? mana.now : Infinity);
 
 // set from a trip's tick while it's inside a no-cast zone; the send hook only reads it
 let dropUses = false;
+let climbWalk = null;
 let droppedUses = 0;
+let tunnelUses = 0;
 let warpTickAt = 0;
 let uncrouchedUses = 0;
 on("packetSend", (ev) => {
   if (ev.name !== packet.SERVERBOUND_USE_ITEM) return;
-  if (dropUses) {
+  const tunnel = dropUses && climbWalk && heldTunnelOntoWalk(climbWalk);
+  if (dropUses && !tunnel) {
     ev.cancel();
     droppedUses++;
   } else if (Date.now() - warpTickAt < WARP_GUARD_MS && !player.sneaking()) {
     ev.cancel();
     uncrouchedUses++;
-  }
+  } else if (tunnel) tunnelUses++;
 });
 
 // everything kept for a lobby goes with it (hooks only fire while the main module is on, so routemem also checks
@@ -1086,21 +1142,23 @@ module.exports = function createTravel(opts) {
 
   // inside a no-cast zone: drop every item use and keep teleport items out of hand. the slot we swapped from comes
   // back once we're out, unless something else changed it since
-  // a walk under way with a node CLIMB_AHEAD out (flat) that's CLIMB_DY above or below us
   function climbAhead() {
     const sg = t && t.mode === "run" && t.route && t.route.segs[t.seg];
-    if (!sg || sg.kind !== "walk" || !sg.startedAt) return false;
+    if (!sg || sg.kind !== "walk" || !sg.startedAt) return null;
     const p = player.pos();
-    return sg.nodes.some((n) => flat(n, p) <= CLIMB_AHEAD && Math.abs(n.y - p.y) > CLIMB_DY);
+    return sg.nodes.some((n) => flat(n, p) <= CLIMB_AHEAD && Math.abs(n.y - p.y) > CLIMB_DY) ? sg.nodes : null;
   }
 
   function guardZone() {
     const zn = t ? castBlocked(player.pos()) : null;
-    const climb = !zn && climbAhead();
-    if (climb && !t.climbDrop) t.climbFrom = droppedUses;
-    if (!climb && t && t.climbDrop && droppedUses > t.climbFrom) log("TRAVEL", `dropped ${droppedUses - t.climbFrom} instant transmission use(s) on a climb`);
-    if (t) t.climbDrop = climb;
-    dropUses = (!!zn || climb) && !(hops && hops.active());
+    const climb = zn ? null : climbAhead();
+    if (climb && !t.climbDrop) Object.assign(t, { climbFrom: droppedUses, tunnelFrom: tunnelUses });
+    if (!climb && t && t.climbDrop && (droppedUses > t.climbFrom || tunnelUses > t.tunnelFrom)) {
+      log("TRAVEL", `on a climb: ${tunnelUses - t.tunnelFrom} instant transmission use(s) through a free tunnel onto the walk, ${droppedUses - t.climbFrom} dropped`);
+    }
+    if (t) t.climbDrop = !!climb;
+    climbWalk = climb;
+    dropUses = (!!zn || !!climb) && !(hops && hops.active());
     if (!zn) {
       if (t && t.handFrom !== undefined && player.heldItemSlot() === t.handSlot) player.setHeldItemSlot(t.handFrom);
       if (t) t.handFrom = undefined;
@@ -2193,7 +2251,7 @@ module.exports = function createTravel(opts) {
       if (!ok) return fail("nav.followPath wouldn't take the walk");
       return "moving";
     }
-    const hop = hops ? hops.tick(sg.nodes, p, !!(opts.grappleHere && opts.grappleHere())) : null;
+    const hop = hops ? hops.tick(sg.nodes, p) : null;
     if (hop === "busy") return "moving";
     if (hop) return walkOnAfterHop(sg, hop === "landed" ? "grapple hop landed" : "grapple hop abandoned");
     if (dl <= (more ? NODE_REACHED : END_REACHED) || toWarp) {
@@ -2761,5 +2819,6 @@ module.exports = function createTravel(opts) {
 // for a module picking its own warp spots: is (x, y, z) a floor block with room to stand on it, is b not loaded yet
 module.exports.floorAt = floorAt;
 module.exports.unloaded = unloaded;
+module.exports.tunnelOntoWalk = tunnelOntoWalk;
 return module.exports;
 };

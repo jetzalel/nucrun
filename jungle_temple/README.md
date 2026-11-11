@@ -95,7 +95,8 @@ Clicks must be rapid (150–260 ms gaps). Never turn to chase the pet; yaw stays
 Key search matches name or SkyBlock id `jungle key` in all 36 slots. A key in the main inventory is moved into the
 hotbar before travel. No key at all is
 fine if the door is already open (key handed in earlier this lobby): the run clicks the guardian once to check.
-Guardian often isn't loaded (entity render limit) — shared travel (`travel.js`) heads toward where it stands until it appears.
+The guardian is the NPC player standing on the origin, picked by position (its nametag stand only loads within ~24 and
+any name can be on it): unless it is within 24 at the start, shared travel (`travel.js`) goes all the way to its spot first.
 The trip to the guardian uses the full planner (walk + etherwarp + IT) up to a range around the temple, and only a
 plain walk inside it (`noWarpZone`, `TEMPLE_BOX` + `NO_WARP_RANGE` in `run.js`). The server refuses teleports *into*
 the temple, not out of it: warps from inside out to the east went through, every one aiming inside was refused. So

@@ -405,6 +405,10 @@ function createClaimClick({ log, box }) {
   function choose() {
     pick = reachNow(box);
     if (!pick) return false;
+    if (!pick.jump && onBox() && rotation.generalIsDone()) {
+      log("CLAIM", "crosshair already on the box, no second aim");
+      return true;
+    }
     // the jitter goes on now, once per aim
     const eye = world.eyePos();
     const peak = { x: eye.x, y: eye.y + JUMP_RISE, z: eye.z };

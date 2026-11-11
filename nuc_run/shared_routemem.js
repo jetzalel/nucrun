@@ -18,6 +18,9 @@ const FAR_JOIN_EXTRA_S = 1;
 const WARP_COST_S = 4;
 const SAME_GOAL = 2.5;
 const MIN_LENGTH = 12;
+const POOL_MAX = 3;
+const POOL_RATIO = 1.1;
+const TIME_BLEND = 0.3;
 const LEADS_SOMEWHERE = 3;
 
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
@@ -136,6 +139,21 @@ function cutRepeats(nodes) {
   return out;
 }
 
+function drop(route) {
+  const i = G.routes.indexOf(route);
+  if (i < 0) return;
+  G.routes.splice(i, 1);
+  if (route.owner !== OWNER) saveFor(route);
+}
+
+function sameWay(a, b) {
+  const wa = a.filter((n) => n.type === "ETHERWARP"), wb = b.filter((n) => n.type === "ETHERWARP");
+  if (wa.length !== wb.length) return false;
+  if (wa.length) return wa.every((n, i) => d3(n.block || n, wb[i].block || wb[i]) <= 1.5);
+  const la = span(a), lb = span(b);
+  return Math.abs(la - lb) <= Math.max(la, lb) * (POOL_RATIO - 1) && d3(a[a.length >> 1], b[b.length >> 1]) <= JOIN_RANGE * 2;
+}
+
 // nodes: the run's executed route from start to arrival
 function skip(why) {
   G.skipped = why;
@@ -148,17 +166,21 @@ function record(goal, nodes, ms) {
   const lobby = lobbyId();
   if (!lobby) return skip("no lobby id yet");
   const route = { goal: { x: goal.x, y: goal.y, z: goal.z }, nodes: nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y), z: Math.floor(n.z) }, type: n.type })), lobby, ms, uses: 0, keptAt: Date.now(), owner: OWNER };
-  // one kept route per start spot and goal: the cheaper one stays (time, plus each warp's price)
-  const same = G.routes.findIndex((r) => d3(r.goal, goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE);
-  if (same >= 0) {
-    const old = G.routes[same];
-    if (cost(old, 0, 0) <= cost(route, 0, 0)) return skip(`one kept in ${old.lobby} from the same start is cheaper (${cost(old, 0, 0).toFixed(1)}s against ${cost(route, 0, 0).toFixed(1)}s)`);
-    G.routes.splice(same, 1);
-    // the one that replaces a looked-past slow route is what looking found: not looked past again (01:41 bal: every
-    // trip re-planned, 21-25s each, as each new route came in just under 12 b/s too)
-    route.explored = !!old.explored;
-    if (old.owner !== OWNER) saveFor(old);
+  const pool = G.routes.filter((r) => d3(r.goal, goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE);
+  for (const old of pool.filter((r) => r.lobby !== lobby)) drop(old);
+  const here = pool.filter((r) => r.lobby === lobby);
+  const twin = here.find((r) => sameWay(r.nodes, route.nodes));
+  if (twin) {
+    twin.ms = Math.round(twin.ms * (1 - TIME_BLEND) + ms * TIME_BLEND);
+    saveFor(twin);
+    return twin;
   }
+  const best = here.reduce((b, r) => (!b || cost(r, 0, 0) < cost(b, 0, 0) ? r : b), null);
+  if (best && cost(route, 0, 0) > cost(best, 0, 0) * POOL_RATIO) return skip(`one kept in ${best.lobby} from the same start is cheaper (${cost(best, 0, 0).toFixed(1)}s against ${cost(route, 0, 0).toFixed(1)}s)`);
+  route.explored = here.some((r) => r.explored);
+  const cap = Math.min(cost(route, 0, 0), best ? cost(best, 0, 0) : Infinity) * POOL_RATIO;
+  const stay = here.filter((r) => cost(r, 0, 0) <= cap).sort((a, b) => cost(a, 0, 0) - cost(b, 0, 0)).slice(0, POOL_MAX - 1);
+  for (const old of here.filter((r) => !stay.includes(r))) drop(old);
   G.routes.push(route);
   const dropped = G.routes.length > MAX_ROUTES ? G.routes.shift() : null;
   if (dropped && dropped.owner !== OWNER) saveFor(dropped);
@@ -176,6 +198,7 @@ function find(goal, from, landable, log, slack, o) {
   const reach = opt.far ? FAR_JOIN : JOIN_RANGE;
   const fromGoal = d3(from, goal);
   let best = null;
+  const picks = [];
   for (const r of G.routes) {
     const off = d3(r.goal, goal);
     if (off > Math.max(SAME_GOAL, slack || 0)) continue;
@@ -195,12 +218,18 @@ function find(goal, from, landable, log, slack, o) {
       if (better) pick = { route: r, at: i, d, off, cost: c, near };
     }
     // across routes: nearest goal, then the cheapest (time, warps priced up, getting onto it)
+    if (pick) picks.push(pick);
     if (pick && (!best || off < best.off - 1 || (Math.abs(off - best.off) <= 1 && (pick.cost < best.cost || (pick.cost === best.cost && pick.d < best.d))))) best = pick;
   }
   if (!best) return null;
   const say = (why) => log && log("PLAN", `kept route forgotten: ${why}`);
   const here = lobbyId();
   if (!here) return null;
+  if (best.near) {
+    const alike = picks.filter((c) => c.near && c.route.lobby === here && Math.abs(c.off - best.off) <= 1 && c.cost <= best.cost * POOL_RATIO);
+    const fresh = alike.filter((c) => c.route !== G.lastUsed);
+    if (alike.length > 1 && fresh.length) best = fresh[Math.floor(Math.random() * fresh.length)];
+  }
   if (best.route.lobby !== here) {
     forget(best.route);
     say(`kept in ${best.route.lobby}, this lobby is ${here}`);
@@ -216,6 +245,7 @@ function find(goal, from, landable, log, slack, o) {
     return null;
   }
   best.route.uses++;
+  G.lastUsed = best.route;
   return { route: best.route, nodes, at: best.at, gap: best.d, cost: best.cost };
 }
 
@@ -231,6 +261,8 @@ function clearLobby() {
   G.owners.forEach((o) => o.save());
 }
 
-module.exports = { cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, JOIN_RANGE, WARP_COST_S };
+const poolSize = (route) => G.routes.filter((r) => r.lobby === route.lobby && d3(r.goal, route.goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE).length;
+
+module.exports = { POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, JOIN_RANGE, WARP_COST_S };
 return module.exports;
 };

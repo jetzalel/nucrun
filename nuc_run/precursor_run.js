@@ -56,6 +56,7 @@ const CRYSTAL_CLAIMED = /crystal found/i;
 const MIN_HEALTH = 10;
 
 const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 function floorAlong(a, b) {
@@ -391,13 +392,13 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         const taken = tracer.chatSince(run.clickedAt, APPARATUS_TAKEN);
         if (taken) {
           tracer.log("GIVE", `accepted: "${taken.text}"`);
-          run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
         const done = tracer.chatSince(run.clickedAt, ALREADY_DONE);
         if (done) {
           tracer.log("GIVE", `already handed in, skipping the apparatus: "${done.text}"`);
-          run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
         const unplaced = tracer.chatSince(run.clickedAt, CRYSTAL_UNPLACED);
@@ -422,7 +423,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         return;
       }
       const r = entity.byId(run.robot.id) || run.robot;
-      if (!run.aimedAt) {
+      if (!run.aimedAt && !(crosshairOnRobot() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(r.id) || { x: run.origin.x + 0.5, y: run.origin.y + 1.4, z: run.origin.z + 0.5 };
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
@@ -546,7 +547,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       const b = res.block;
       tracer.log("CLAIM", `${res.jump ? "jump " : ""}left click #${run.clicks} on (${b.x},${b.y},${b.z}) from ${fmt(player.pos())}${refused ? " (after a refusal)" : ""}`);
       // a refusal usually means he's still talking, so wait longer before the next try
-      run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
+      run.nextClick = Date.now() + (refused ? skewed(900, 1200) : skewed(400, 550));
     },
   };
 

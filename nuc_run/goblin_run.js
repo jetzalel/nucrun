@@ -70,6 +70,7 @@ const CRYSTAL_ALREADY = /already placed this crystal/i;
 const MIN_HEALTH = 10;
 
 const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 function floorAlong(a, b) {
@@ -672,7 +673,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         const stench = tracer.chatSince(run.firstClickAt, STENCH) || tracer.chatSince(run.firstClickAt, STENCH_ACTIVE);
         if (stench) {
           tracer.log("GIVE", `accepted after ${run.clicks} click(s): "${stench.text}"`);
-          run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("findDen");
         }
         if (Date.now() < run.nextClickAt) return;
@@ -691,7 +692,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         return;
       }
       const k = entity.byId(run.king.id) || run.king;
-      if (!run.aimedAt) {
+      if (!run.aimedAt && !(crosshairOnKing() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(k.id) || { x: run.origin.x + 0.5, y: run.origin.y + 1.4, z: run.origin.z + 0.5 };
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
@@ -705,7 +706,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       run.clicks++;
       run.clickedAt = Date.now();
       if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
-      run.nextClickAt = run.clickedAt + rand(GIVE_GAP_MS[0], GIVE_GAP_MS[1]);
+      run.nextClickAt = run.clickedAt + skewed(GIVE_GAP_MS[0], GIVE_GAP_MS[1]);
       // stays aimed between clicks; only re-aims after a miss
       if (onIt) {
         tracer.log("GIVE", `right click #${run.clicks} on ${describeMouseOver()} held="${player.heldItemName()}"`);
@@ -969,7 +970,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (!run.claimedAt) run.claimedAt = Date.now();
       const b = res.block;
       tracer.log("CLAIM", `${res.jump ? `jump click (rise ${res.rise.toFixed(2)})` : "click"} #${run.clicks2} on (${b.x},${b.y},${b.z}) from ${fmt(player.pos())} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)}${refused ? " (after a refusal)" : ""}`);
-      run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
+      run.nextClick = Date.now() + (refused ? skewed(900, 1200) : skewed(400, 550));
     },
   };
 

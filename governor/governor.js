@@ -375,6 +375,7 @@ module.exports = function createGovernor(env) {
   function taskDone(key) {
     g.done[key] = true;
     g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
+    g.warpWaitUntil = Date.now() + 100 + Math.random() * 150;
     g.task = null;
     enter("plan");
   }

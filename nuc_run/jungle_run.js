@@ -73,7 +73,7 @@ const templeRange = (o) => ({
   x0: o.x + TEMPLE_BOX.x0 - NO_WARP_RANGE, x1: o.x + TEMPLE_BOX.x1 + NO_WARP_RANGE,
   z0: o.z + TEMPLE_BOX.z0 - NO_WARP_RANGE, z1: o.z + TEMPLE_BOX.z1 + NO_WARP_RANGE,
 });
-const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 // see walk() / walkFailed()
@@ -437,7 +437,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         return;
       }
       const g = entity.byId(run.guardian.id) || run.guardian;
-      if (!run.aimedAt) {
+      if (!run.aimedAt && !(crosshairOnGuardian() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(g.id) || { x: g.x, y: g.y + 1.4, z: g.z };
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
@@ -562,7 +562,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (w.startedFrom && w.phase === "walk" && w.allMissed && !w.refusedAny) rememberWalk(name, block, w.startedFrom);
       const alt = w.landing !== block ? `, on ${fmt(w.landing)} instead of ${fmt(block)}` : "";
       tracer.log("WARP", `${name}: arrived at ${fmt(player.pos())} (${how}${alt}) after ${(elapsed() / 1000).toFixed(2)}s`);
-      run.skipAt = Date.now() + rand(WARP_GAP_MS[0], WARP_GAP_MS[1]);
+      run.skipAt = Date.now() + skewed(WARP_GAP_MS[0], WARP_GAP_MS[1]);
       run.warp = null;
       return enter(next);
     };

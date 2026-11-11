@@ -205,7 +205,7 @@ const BOX_HINT_DY = 11;
 
 const MIN_HEALTH = 10;
 
-const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const fmtB = (p) => `(${p.x}, ${p.y}, ${p.z})`;
@@ -1253,7 +1253,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const gotDetector = run.purpose === "detector" && (tracer.chatSince(since, DETECTOR_GIVEN) || detector().anywhere > 0);
         if (returned || all || already || placed || gotDetector) {
           if (gotDetector) tracer.log("GIVE", "got the Metal Detector");
-          run.walkAt = Date.now() + rand(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return;
         }
         if (Date.now() - run.clickedAt < GIVE_CONFIRM_MS) return;
@@ -1272,7 +1272,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return;
       }
       const k = entity.byId(run.keeperEntity.id) || run.keeperEntity;
-      if (!run.aimedAt) {
+      if (!run.aimedAt && !(crosshairOnKeeper(k) && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(k.id) || nearestOnBody(k);
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
@@ -1317,7 +1317,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           tracer.log("HUNT", `treasure #${run.treasures}${h.lastMethod ? ` (answered ${h.lastMethod} after ${h.totalClicks} click(s))` : ""} after ${((Date.now() - h.startedAt) / 1000).toFixed(1)}s: "${found.text}"`);
           walker.stop();
           player.resetWASD();
-          run.walkAt = Date.now() + rand(AFTER_FIND_MS[0], AFTER_FIND_MS[1]);
+          run.walkAt = Date.now() + skewed(AFTER_FIND_MS[0], AFTER_FIND_MS[1]);
         }
         if (Date.now() < run.walkAt) return;
         run.walkAt = 0;
@@ -1467,7 +1467,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!run.claimedAt) run.claimedAt = Date.now();
       const b = res.block;
       tracer.log("CLAIM", `${res.jump ? `jump click (rise ${res.rise.toFixed(2)})` : "click"} #${run.clicks} on ${fmtB(b)} from ${fmt(player.pos())} look=${normYaw(player.yaw()).toFixed(1)}/${player.pitch().toFixed(1)}${refused ? " (after a refusal)" : ""}`);
-      run.nextClick = Date.now() + (refused ? rand(900, 1200) : rand(400, 550));
+      run.nextClick = Date.now() + (refused ? skewed(900, 1200) : skewed(400, 550));
     },
   };
 
@@ -1754,7 +1754,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           h.clicks++;
           h.chestAimedAt = 0;
           h.digAt = Date.now();
-          h.nextClick = Date.now() + rand(DIG_CLICK_GAP_MS[0], DIG_CLICK_GAP_MS[1]);
+          h.nextClick = Date.now() + skewed(DIG_CLICK_GAP_MS[0], DIG_CLICK_GAP_MS[1]);
           const rd = tracer.reading();
           tracer.log("HUNT", `click #${h.totalClicks} (${method}) on the chest at ${fmtB(chest)} ok=${ok} area "${areaLine()}" feet y ${player.y().toFixed(2)} detector ${rd ? rd.d : "?"}m crosshair ${mo ? `${fmtB(mo)} ${world.blockAt(mo.x, mo.y, mo.z)}` : "none"}, eye ${chest.dist.toFixed(2)} away`);
         }

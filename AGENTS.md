@@ -30,7 +30,9 @@ placer), wrapped in a function so `governor/main.js` hands each module its own `
 keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
 `governor/*` as is. Polinex uploads take at most 40 files per script folder and the build fails past that: a file
 that's the same in several modules goes in `SHARED` (build and `governor/main.js` both) instead of being copied per
-prefix. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
+prefix. Small per-module files named in the build's `PACKED` list (`trace`) are written into one `packed.js`
+keyed `<prefix>_<file>`, which the mount shim reads before falling back to `require`; add a name there when the count
+gets near 40 again. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
 The standalone module folders keep working on their own.
 
 - The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events, plus `signal` events for
@@ -165,6 +167,9 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
 - **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
   time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
   lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.
+  Up to three are kept per start and goal, each within 10% of the cheapest; a replay picks one at random (not the
+  last one used), a trip along the same warp landings updates that route's time, and every 5th replay steps a few
+  blocks aside and plans afresh while the pool isn't full.
 - **Recorded terrain** (`terrain.js`): `world.blank(...).record(6, 0)` keeps the Hollows we pass in memory (one
   byte per block, y 30-190), and a weighted A* over it (6 ms per tick, at most 1.5 s, 24 around start and goal
   flat and 12 above and below) picks where a leg part way should head. Chunk columns copied out with `window()` are

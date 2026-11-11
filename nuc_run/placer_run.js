@@ -73,6 +73,7 @@ const NOT_FOUND = /ha(ve|s)n'?t (found|obtained)|have not found this crystal|don
 const UNCOLLECTED = /find this crystal/i;
 
 const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -473,7 +474,7 @@ module.exports = function createRunner(tracer, onEnd) {
         if (placed) {
           run.placed.push(s.name);
           tracer.log("PLACE", `${s.name} placed after ${run.tries} click(s): "${placed.text}"`);
-          run.nextAt = Date.now() + rand(AFTER_PLACE_MS[0], AFTER_PLACE_MS[1]);
+          run.nextAt = Date.now() + skewed(AFTER_PLACE_MS[0], AFTER_PLACE_MS[1]);
           return enter("pause");
         }
         const already = tracer.chatSince(run.clickedAt, ALREADY);

@@ -1083,6 +1083,26 @@ function aimAt(p) {
   }
 }
 
+function waitLook(c) {
+  const bal = aimPoint(c || balSpawn);
+  const now = Date.now();
+  const calm = !c || sizeOf(c.health) < fullSize - 4;
+  if (!run.glanceAt) run.glanceAt = now + rand(4000, 12000);
+  if (calm && !run.glance && now >= run.glanceAt) {
+    const others = entity.players(FIGHT_PLAYERS_RADIUS);
+    const other = others.length && Math.random() < 0.6 ? others[Math.floor(Math.random() * others.length)] : null;
+    run.glance = {
+      p: other ? { x: other.x, y: other.y + 1.5, z: other.z } : { x: bal.x + rand(-7, 7), y: bal.y + rand(-1, 3), z: bal.z + rand(-7, 7) },
+      until: now + rand(500, 1400),
+    };
+    log("WAIT", `glancing at ${other ? other.name : "the cave"}`);
+  } else if (run.glance && (!calm || now >= run.glance.until)) {
+    run.glance = null;
+    run.glanceAt = now + rand(4000, 12000);
+  }
+  aimAt(run.glance ? run.glance.p : bal);
+}
+
 // bal's hp is always size^2 up to 784; anything bigger, or ruled out before, is another magma cube (a yog)
 function couldBeBal(e) {
   if (notBal.has(e.id)) return false;
@@ -1531,8 +1551,7 @@ const STEPS = {
     if (run.cloak) run.cloak.wanted = false;
     if (!holdBow()) return;
     const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
-    if (c) aimAt(aimPoint(c));
-    else if (balSpawn) aimAt(aimPoint(balSpawn));
+    if (c || balSpawn) waitLook(c);
     if (run.stepTicks % 5 !== 1) return;
     const { tag, cube } = trackBal();
     checkDud(cube);

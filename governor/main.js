@@ -95,6 +95,7 @@ function storeFor(ns) {
 }
 
 const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
+const PACKED = require("./packed");
 const handles = {};
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
 const movedSettings = [];
@@ -128,7 +129,8 @@ function mount(prefix, key) {
   function req(path) {
     const name = path.replace(/^\.\//, "").replace(/\.js$/, "");
     if (cache[name]) return cache[name].exports;
-    const factory = require(`./${SHARED.includes(name) ? "shared" : prefix}_${name}`);
+    const file = `${SHARED.includes(name) ? "shared" : prefix}_${name}`;
+    const factory = PACKED[file] || require(`./${file}`);
     const m = {
       exports: {},
       create: (cfg) => {

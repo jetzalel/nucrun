@@ -1,5 +1,37 @@
 # Changelog
 
+## 2026-11-11: shortcuts by line of sight, a pool of kept routes
+
+- **A walk's warp shortcut is picked by what can be cast from where we stand** (`etherwarp.canReach` on the 8 furthest
+  candidates), not just the furthest node in range. 11-07: 84 shortcuts asked, none taken, 77 of them because a node
+  30-55 out needed 2-6 warps. Without one in sight the furthest is still asked as before.
+- **One shortcut per route, and none within 3 s of a cast**, so a shortcut never turns a walk into a warp chain.
+- **Up to three kept routes per start and goal** (`routemem.js`), each within 10% of the cheapest (time plus each warp's
+  4 s price). A replay picks among them at random, never the one used last. A cheaper new way still drops the dear ones.
+- **A trip along the same warp landings as a kept route updates that route's time** (70% old, 30% new) instead of being
+  compared and thrown away; the kept time used to be the best ever seen and never went up.
+- **Kept routes from another lobby with the same start and goal are dropped when a new one is recorded.** They used to
+  block the new route as "cheaper" and were then forgotten at the next replay, so nothing was kept.
+- **A replay starts at once.** The fresh etherwarp plan it was compared with first (taken 5 times in 37, 0.7 s each)
+  is gone; the pool is where another way comes from now.
+- **Every 5th replay from a route's start, while its pool isn't full, walks 3.5-5.5 blocks aside and plans afresh**
+  (`PLAN kept route used Nx: a few steps aside ...`), since the planner gives the same route from the same block.
+  Unverified in game: whether a few blocks is enough to change the plan.
+
+## 2026-11-11: less clockwork between steps
+
+- **`/warp nucleus` goes out 100-250 ms after a claim**, not on the same tick (68 of 75 warps on 11-07 were sent in
+  the second of `CRYSTAL FOUND`).
+- **A hand-in or claim click no longer aims a second time when the crosshair is already on the npc or the box and the
+  turn has finished** (Professor Robot, King Yolkar, the Door Guardian, the Keepers, `crystal.js`'s claim click). The
+  walk's end look usually leaves it there; the second aim made every click land 0.14-0.55 s after "facing".
+- **Hand-in, claim, dig and place gaps are skewed toward the short end of their ranges** (`skewed` in each `run.js`:
+  the second lowest of four draws, mean 0.40 of the range against 0.50). The ranges are unchanged; the Jungle skip's
+  timings are untouched.
+- **Bal's wait looks around.** While he is dormant or more than 4 sizes from full, every 4-12 s the run looks at
+  another player or a spot in the cave for 0.5-1.4 s, then back at him (`WAIT glancing at ...`). Never once he is near
+  full size or in the fight.
+
 ## 2026-11-06: Bal found while roaming with no tag, the last block of a walk finished
 
 - **Bal roaming at his flat 200 hp with his tag out of range is now locked.** We reached the ledge while he was 26

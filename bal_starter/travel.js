@@ -39,7 +39,10 @@ const FRONTIER_MIN = 20;
 // while walking with warps allowed, ask this often whether warping the rest is quicker, and switch only for this much
 const BETTER_EVERY_MS = 1500;
 const BETTER_SAVES_S = 1.5;
-const VARIETY_S = 1;
+const EXPLORE_EVERY = 5;
+const ASIDE_MIN = 3.5;
+const ASIDE_MAX = 5.5;
+const ASIDE_TRIES = 6;
 const WARP_PENALTY_S = routemem.WARP_COST_S;
 // a walk dipping this far under both its ends goes through the caves (11-03: goblin from the nucleus y109 down to 68,
 // jungle 106 down to 74 and 59, both lost there 20-30s): turned down by a strict round, never taken without a warp to
@@ -61,6 +64,8 @@ const EXPLORE_BPS = 12;
 // one-warp plan; taken when it's exactly one warp. a node it couldn't reach isn't asked again this trip
 const SHORTCUT_RANGE = 55;
 const SHORTCUT_MIN = 20;
+const SHORTCUT_SIGHT_CHECKS = 8;
+const SHORTCUT_AFTER_CAST_MS = 3000;
 const MIN_WARP_HOP = 20;
 const SHORTCUT_EVERY_MS = 1000;
 // hop spots a walk reaches at most this cost per block gained (straight prices ~1.3) are tried before the warps
@@ -1432,8 +1437,15 @@ module.exports = function createTravel(opts) {
       log("PLAN", `kept route took ${(hit.route.ms / 1000).toFixed(1)}s for ${straight.toFixed(0)} blocks, slower than ${EXPLORE_BPS} b/s: planning afresh once to look for a faster one`);
       return null;
     }
+    if (!from && purpose === "main" && t.rounds === 0 && hit.at === 0 && hit.route.uses % EXPLORE_EVERY === 0 && routemem.poolSize(hit.route) < routemem.POOL_MAX) {
+      const aside = yield* stepAside(p);
+      if (aside) {
+        t.exploring = true;
+        log("PLAN", `kept route used ${hit.route.uses}x: a few steps aside, then planning afresh for another way to keep`);
+        return aside;
+      }
+    }
     const route = makeRoute(hit.nodes, { kind: "replay", label: "kept route", final: true, mem: hit.route }, from);
-    route.keptCost = hit.cost;
     const bad = zones.vet(route.nodes, t.zones, p);
     if (bad) {
       routemem.forget(hit.route);
@@ -1441,9 +1453,20 @@ module.exports = function createTravel(opts) {
       return null;
     }
     log("PLAN", `replaying a kept route from its node ${hit.at} (${describe(route)}, used ${hit.route.uses}x, arrived in ${(hit.route.ms / 1000).toFixed(1)}s when kept)`);
-    const walked = yield* walkShortWarps(route, { label: "kept route", final: true, mem: hit.route }, from);
-    walked.keptCost = hit.cost;
-    return walked;
+    return yield* walkShortWarps(route, { label: "kept route", final: true, mem: hit.route }, from);
+  }
+
+  function* stepAside(p) {
+    const turn = Math.random() * Math.PI * 2;
+    for (let k = 0; k < ASIDE_TRIES; k++) {
+      const angle = turn + (k * Math.PI * 2) / ASIDE_TRIES, out = ASIDE_MIN + Math.random() * (ASIDE_MAX - ASIDE_MIN);
+      const q = { x: p.x + Math.cos(angle) * out, y: p.y, z: p.z + Math.sin(angle) * out };
+      const b = supportAt(q);
+      if (!world.isSolid(b) || world.isSolid({ x: b.x, y: b.y + 1, z: b.z }) || world.isSolid({ x: b.x, y: b.y + 2, z: b.z })) continue;
+      if (walkOnlyAt(q) || zones.blocking(t.zones, q, "noVia")) continue;
+      return yield* ask("main", "walk", q, { final: false, label: "a few steps aside" });
+    }
+    return null;
   }
 
   // where along the way the next leg should head, from the recorded terrain: the furthest point of the search's path
@@ -1689,14 +1712,7 @@ module.exports = function createTravel(opts) {
     };
     if (purpose !== "better" && !t.finishByIt && !(t.route && t.route.kind === "replay" && !from)) {
       const r = yield* replay(purpose, from);
-      if (r) {
-        const fresh = warps && !from && purpose === "main" && t.rounds === 0 && r.keptCost !== undefined ? yield* warpGoal() : null;
-        if (fresh && fresh.final && routeCost(fresh) <= r.keptCost + VARIETY_S) {
-          log("PLAN", `${describe(fresh)} taken over the kept route (~${routeCost(fresh).toFixed(1)}s against ~${r.keptCost.toFixed(1)}s, warps priced up)`);
-          return fresh;
-        }
-        return yield* mixInIt(yield* smoothDetours(r, from), from);
-      }
+      if (r) return r.kind === "replay" ? yield* mixInIt(yield* smoothDetours(r, from), from) : r;
     }
     if (purpose === "better") return warps ? yield* warpGoal() : null;
     const walkable = d <= WALK_PLAN_RANGE && !unloaded(s) && !missed("walk", s, from);
@@ -1777,15 +1793,16 @@ module.exports = function createTravel(opts) {
     const ahead = [{ x: p.x, y: p.y, z: p.z, type: "WALK" }, ...sg.nodes.slice(i0 + 1)];
     const cost = walkCosts(ahead);
     t.shortcutTried = t.shortcutTried || {};
-    let best = null;
+    const open = [];
     for (let k = 2; k < ahead.length; k++) {
       const n = ahead[k], straight = d3(p, n), cut = cost[k] - straight;
       if (straight > SHORTCUT_RANGE || straight < MIN_WARP_HOP || cut < SHORTCUT_MIN) continue;
       const b = supportOf(n);
       if (t.shortcutTried[`${b.x},${b.y},${b.z}`] || unloaded(b) || walkOnlyAt(n) || zones.blocking(t.zones, n, "noLand") || zones.blocking(t.zones, n, "noVia")) continue;
-      best = { k: i0 + k, node: n, block: b, cut, straight, walked: cost[k] };
+      open.push({ k: i0 + k, node: n, block: b, cut, straight, walked: cost[k] });
     }
-    return best;
+    const inSight = typeof etherwarp.canReach === "function" ? open.slice(-SHORTCUT_SIGHT_CHECKS).reverse().find((c) => etherwarp.canReach(c.block.x, c.block.y, c.block.z)) : null;
+    return inSight || open[open.length - 1] || null;
   }
 
   // a warp landing within NEAR_LANDING of a node of the walk ahead that cuts SHORTCUT_MIN: { k, node, cut, ... }
@@ -2525,7 +2542,7 @@ module.exports = function createTravel(opts) {
     if (!r.final && r.kind !== "bare" && !t.next && due) {
       t.nextTries++;
       startPlanner("next", { x: end.x, y: end.y, z: end.z });
-    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && Date.now() - (t.shortcutAt || 0) > SHORTCUT_EVERY_MS && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
+    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && !r.cutNote && Date.now() - lastCastAt > SHORTCUT_AFTER_CAST_MS && Date.now() - (t.shortcutAt || 0) > SHORTCUT_EVERY_MS && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
       startPlanner("shortcut");
     } else if (r.kind !== "replay" && r.kind !== "it" && !r.manaWalk && r.segs.slice(t.seg).every((x) => x.kind !== "warp") && !walkOnly() && Date.now() - t.betterAt > BETTER_EVERY_MS) {
       t.betterAt = Date.now();

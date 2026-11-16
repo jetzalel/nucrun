@@ -52,7 +52,7 @@ const RETRY_MS = 1000;
 const NO_PULLS_TO_STOP = 2;
 const EYE = 1.62;
 const SIDE = 0.16;
-const MOTION = "CLIENTBOUND_SET_ENTITY_MOTION";
+const MOTION = packet.CLIENTBOUND_SET_ENTITY_MOTION;
 const REFUSED = /^(A magical force surrounding this area prevents you from using your grappling hook!|You cannot use this item here!)/;
 const TOO_SOON = /^Whoa! Slow down there!/;
 

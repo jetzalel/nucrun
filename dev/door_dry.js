@@ -4,6 +4,7 @@ const dir = path.resolve(process.argv[2]);
 const mode = process.argv[3];
 const hasKey = ["key", "trip", "inventory", "clickgui", "movefail", "fullhotbar"].includes(mode);
 global.on = () => {};
+global.packet = new Proxy({}, { get: (_, key) => String(key) });
 global.scan = { codes: () => ({ air: 0, solid: 1, unknown: -1 }), isPassable: (c) => c === 0, isSolid: (c) => c === 1 };
 let now = 1e6; Date.now = () => now;
 const logs = [], chat = [];

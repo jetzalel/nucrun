@@ -1,5 +1,6 @@
 // bal dry run: standing on the ledge, a yog (1024 max hp) sits near bal's spawn; bal grows on his spawn block,
 // takes arrows, then shrinks (dies). usage: node bal_dry.js <bal_starter dir>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 let now = 1e6; Date.now = () => now;
@@ -23,9 +24,20 @@ const barrier = (x, y, z) => x >= 695 && x <= 705 && z >= 461 && z <= 471 && y >
 // LAVA=1: knocked off the ledge into lava 5 shots into the fight, back on the ledge the next tick
 let fellAt = 0;
 global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51 || barrier(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
+// HOLE=1 (or late): an open shaft beside his spawn down to a floor at 39, below Khazad-dûm (the sidebar reads it under y 46);
+// HOLE=khazad: the same shaft, but the sidebar says Khazad-dûm everywhere
+const shaft = (x, y, z) => !!process.env.HOLE && x === 702 && z === 484 && y >= 40 && y <= 50;
+if (process.env.HOLE) {
+  const { blockAt, isSolid } = global.world;
+  Object.assign(global.world, { blockAt: (x, y, z) => (shaft(x, y, z) ? "minecraft:air" : blockAt(x, y, z)), isSolid: (p) => !shaft(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) && isSolid(p) });
+  global.skyblock.scoreboard = () => [process.env.HOLE === "khazad" || P.y >= 46 ? " ⏣ Khazad-dûm" : " ⏣ Magma Fields"];
+}
 const P = process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, setKeysTo: (x, y, z) => { P.x += (x - P.x) * 0.5; P.z += (z - P.z) * 0.5; }, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : 40, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
+// MOB=1 (with HOLE): out of Khazad-dûm a zombie turns up 4 off and hits for 4 a second until 15 ticks of shots kill it
+// (11-17: stood still outside while a mob took us to 9.8); MOB=behind: it's out of sight
+let hp = 40, mob = null, mobShots = 0;
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, setKeysTo: (x, y, z) => { P.x += (x - P.x) * 0.5; P.z += (z - P.z) * 0.5; }, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : hp, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
   // CLOAK=1: a wither cloak in slot 4; a right click with it in hand toggles the creeper veil, which runs out after
   // 10s. CLOAK=lag: the first click does nothing; CLOAK=cd: the first is refused with a 3s cooldown line;
@@ -43,7 +55,7 @@ global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.
     veil = true; veilOnAt = now;
     if (process.env.CLOAK !== "creepers" && process.env.CLOAK !== "silent") setTimeout0(() => emit("chatReceive", "Creeper Veil Activated!"));
     return true;
-  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if (++leftClicks === 1 && process.env.NOTEARNED) setTimeout0(() => emit("chatReceive", "You haven't earned this Crystal! Come back when you have! >:-)")); else if (leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => (aimedAt && aimedAt.y > 60 ? aimedAt : null) };
+  }, leftClick: () => { if (useDown) logs.push("VIOLATION right click held during the claim"); logs.push("LEFTCLICK"); if ((++leftClicks === 1 && process.env.NOTEARNED) || process.env.NOTEARNED === "1") setTimeout0(() => emit("chatReceive", "You haven't earned this Crystal! Come back when you have! >:-)")); else if (leftClicks > IGNORED_CLICKS) setTimeout0(() => emit("chatReceive", "✦ CRYSTAL FOUND (3/5)")); return true; }, mouseOverBlock: () => (aimedAt && aimedAt.y > 60 ? aimedAt : null) };
 // the crosshair is on whatever block the last rotation aimed at (the claim block on the roof)
 let aimedAt = null;
 const later = []; const setTimeout0 = (f) => later.push(f);
@@ -51,7 +63,7 @@ const later = []; const setTimeout0 = (f) => later.push(f);
 let shots = 0, useDown = false, heldTicks = 0;
 const uses = [];
 let veil = false, veilDropped = false, shotsBare = 0, veilOnAt = 0;
-// LAG=n: the server ignores the first n claim clicks (skyblock lag); NOTEARNED=1: the first claim click is answered
+// LAG=n: the server ignores the first n claim clicks (skyblock lag); NOTEARNED=1: every claim click is answered (late: only the first)
 // "You haven't earned this Crystal!" (someone else did the damage)
 const IGNORED_CLICKS = Number(process.env.LAG || 0);
 let leftClicks = 0;
@@ -63,16 +75,28 @@ if (process.env.TOPAZ === "done") global.skyblock.tablist = () => ["Crystals:", 
 const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 4, 5].map((i) => ({ id: 900 + i, type: "minecraft:creeper", x: P.x + 1, y: P.y, z: P.z, health: 20, maxHealth: 20, name: "" })) : []);
 // HITS=blocked (11-04 probe): damage events land on his cube for the first 1s of firing, then none, and he's out of
 // sight (entity.canSee false): the run aims at a visible point, then moves along the ledge. HITS=always: they keep coming
-global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT" });
+global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT", CLIENTBOUND_ADD_ENTITY: "CLIENTBOUND_ADD_ENTITY" });
+let arrowTicks = 0;
 let firstFireAt = 0;
 // blocked: out of sight only from the first stand; the stand moved to sees him (and the hits land again)
 let stubMoves = 0;
-global.entity = { canSee: () => !(process.env.HITS === "blocked" && stubMoves < 1), visiblePointOn: (i) => { const e = [yog, bal, tag].find((x) => x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? [] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => [yog, bal, tag].find((e) => e.id === i) || null };
+// SHAKE=pit: his cube stays out of sight (as from the ledge, 11-12) until we've stood down by his spawn once
+let pitSeen = false;
+// with HOLE set he only comes up once we've been out of Khazad-dûm (user 11-14), not for standing on his spawn
+// HOLE=late: his cube doesn't load down the shaft either, only once we're back up after being out
+const balHidden = () => process.env.SHAKE === "pit" && (!(pitSeen = pitSeen || (process.env.HOLE ? process.env.HOLE !== "khazad" && P.y < 46 : Math.hypot(P.x - 702.5, P.z - 482.5) < 3)) || (process.env.HOLE === "late" && P.y < 46));
+// OTHER=1: another script user already stands on the stand our pick lands on (11-17, dtSanta); OTHER=late: they
+// warp onto our exact spot 3s in, after we've settled, and stay
+const other = { name: "dtSanta", x: 700.5, y: 64, z: 471.5, player: true };
+const otherNow = () => { if (process.env.OTHER === "late" && !other.landed && now - 1e6 >= 3000) { other.landed = true; Object.assign(other, { x: P.x, y: P.y, z: P.z }); logs.push(`OTHER lands on us at ${P.x} ${P.z}`); } return process.env.OTHER === "1" || other.landed ? [{ ...other }] : []; };
+global.entity = { players: () => otherNow(), mobs: () => (mob && mob.health > 0 ? [{ ...mob, player: false, dist: Math.hypot(mob.x - P.x, mob.y - P.y, mob.z - P.z) }] : []), canSee: (i) => (mob && i === mob.id ? process.env.MOB !== "behind" : !(process.env.HITS === "blocked" && stubMoves < 1)), visiblePointOn: (i) => { const e = [yog, bal, tag, mob].find((x) => x && x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? [] : balHidden() ? [yog] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => (balHidden() && i !== yog.id ? null : [yog, bal, tag].find((e) => e.id === i) || null) };
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} };
 // PIT: the climb's cast lands on the rim block it aims at (PIT=blind: nothing in sight)
 let warpTo = null;
-global.etherwarp = { stop() { warpTo = null; }, failed: () => false, aimPoint: (x, y, z) => (process.env.PIT === "blind" ? null : { x: x + 0.5, y: y + 1, z: z + 0.5 }),
+global.etherwarp = { stop() { warpTo = null; }, failed: () => false, pathfindFailed: () => false, finished: () => true,
+  // polinex's own pathfindTo, for travel's last resort: straight onto the landing
+  pathfindTo: (x, y, z) => { Object.assign(P, { x: x + 0.5, y: y + 1, z: z + 0.5 }); logs.push(`WARPED (pathfindTo) onto ${x} ${y} ${z}`); return true; }, aimPoint: (x, y, z) => (process.env.PIT === "blind" ? null : { x: x + 0.5, y: y + 1, z: z + 0.5 }),
   etherwarpTo: (x, y, z) => { if (!warpTo) warpTo = { x, y, z, at: now }; if (now - warpTo.at < 200) return false; Object.assign(P, { x: x + 0.5, y: y + 1, z: z + 0.5 }); logs.push(`WARPED onto ${x} ${y} ${z}`); return true; } };
 // LOADOUT=1: Loadout Swap on (fight 3, return 1); LOADOUT=silent: native swap fails
 let menuOpen = false;
@@ -81,9 +105,16 @@ let loadoutStops = 0;
 global.helper = { loadout(n) {
   loadouts.push(n);
   logs.push(`FAKE helper.loadout ${n}`);
-  const doneAt = now + (process.env.LOADOUT === "lag" ? 1200 : 500);
-  let stopped = false;
-  return { running: () => !stopped && now < doneAt, successful: () => !stopped && process.env.LOADOUT !== "silent",
+  // LOADOUT=stale: polinex thinks the fight loadout is already on, so the first one "finishes" at once and hypixel says nothing
+  const stale = process.env.LOADOUT === "stale" && n === 3 && loadouts.filter((x) => x === 3).length === 1;
+  const doneAt = now + (stale ? 0 : process.env.LOADOUT === "lag" ? 1200 : 500);
+  let stopped = false, said = false;
+  const running = () => {
+    const on = !stopped && now < doneAt;
+    if (!on && !stopped && !stale && !said && process.env.LOADOUT !== "silent") { said = true; emit("chatReceive", `You equipped Loadout ${n}!`); }
+    return on;
+  };
+  return { running, successful: () => !stopped && process.env.LOADOUT !== "silent",
     error: () => stopped ? "Loadout stopped" : process.env.LOADOUT === "silent" ? "loadout never confirmed" : null,
     stop() { stopped = true; loadoutStops++; } };
 } };
@@ -93,7 +124,7 @@ function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs
 const cache = {};
 if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, tick: () => (P.y < 60 ? "the etherwarp planner couldn't get there" : (Object.assign(P, opts.walk), "arrived")), stop() {} }) };
 // ROAM set: travel lands straight on the stand spot it was given (only the roof shuffle is under test)
-if (process.env.ROAM || process.env.HITS) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
+if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
@@ -102,6 +133,11 @@ starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
   const t = (now - 1e6) / 1000;
+  if (process.env.MOB && P.y < 46) {
+    if (!mob) { mob = { id: 4242, type: "minecraft:zombie", name: "Goblin", x: P.x + 4, y: P.y, z: P.z, health: 20, maxHealth: 20, at: now }; logs.push(`MOB zombie turns up at ${mob.x} ${mob.y} ${mob.z}`); }
+    if (mob.health > 0 && (now - mob.at) % 1000 === 0) hp = Math.max(1, hp - 4);
+    if (mob.health > 0 && useDown && process.env.MOB !== "behind" && ++mobShots >= 15) { mob.health = 0; logs.push(`MOB zombie killed after ${mobShots} ticks of shots, health ${hp}`); }
+  }
   // GROW=1: he respawns on his spawn block one size a second (1 -> 625 over 25s) and only roams once grown;
   // GROW=26: grows to his usual full 676; SHRINK=1: someone else kills him as we arrive (676 down one size a second)
   if (process.env.GROW) { if (t > 4 && shots === 0) { const size = Math.min(process.env.GROW === "1" ? 25 : +process.env.GROW, Math.floor(t - 4) + 1); bal.health = bal.maxHealth = size * size; } }
@@ -142,6 +178,14 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     // ROAM=1: once fighting he wanders off the cage's -x side; ROAM=diag: out by the -x/+z corner, past -x by only 1
     if (process.env.ROAM && t > 7 && !bal.killed) Object.assign(bal, process.env.ROAM === "diag" ? { x: 690, z: 475 } : { x: 680, z: 470 });
   }
+  // SHAKE=particles (with NOBAL): a shake at 3s, then particles at his spawn from 4s on and no cube ever seen (11-12);
+  // SHAKE=quiet: the same shake, no particles (a dud); SHAKE=dust: only dust there (not his)
+  if (process.env.SHAKE && Math.abs(t - 3) < 0.026) emit("chatReceive", "The ground starts to shake and the lava bubbles...");
+  // his spawn's signature (11-12 log); SHAKE=dust: only the steady dust that sits there with nothing happening
+  if (["particles", "pit", "dust"].includes(process.env.SHAKE) && t > 4 && t < 30 && Math.round(t * 20) % 10 === 0) {
+    const sp = { x: 702, y: 51, z: 482 }, at = (type, count) => ({ type, x: sp.x + 0.5, y: sp.y + 1, z: sp.z + 0.5, xDist: 1, yDist: 1, zDist: 1, maxSpeed: 0, count });
+    emit("particle", process.env.SHAKE === "dust" ? [at("minecraft:dust", 25)] : [at("minecraft:cloud", 400), at("minecraft:flame", 400), at("minecraft:angry_villager", 400)]);
+  }
   if (veil && now - veilOnAt >= 10000) veil = false;
   if (process.env.PIT && logs.some((l) => /STEP wait/.test(l)) && !fellAt) { fellAt = now; Object.assign(P, { x: 700.5, y: 49, z: 473.5 }); }
   if (process.env.LAVA && shots >= 5 && !fellAt) { fellAt = now; P.y = 52; }
@@ -164,7 +208,10 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   later.splice(0).forEach((f) => f());
   emit("tick");
   if (useDown) { shots++; heldTicks++; }
+  // a held Terminator's first arrow spawns at our eyes a few ticks in (ARROWLAG ticks; NOARROW: none ever seen)
+  arrowTicks = useDown ? arrowTicks + 1 : 0;
+  if (useDown && !process.env.NOARROW && arrowTicks === Number(process.env.ARROWLAG || 3)) emit("packetReceive", { name: "CLIENTBOUND_ADD_ENTITY", data: () => ({ id: 9000 + shots, type: "minecraft:arrow", x: P.x, y: P.y + 1.5, z: P.z }) });
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /a dud spawn|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

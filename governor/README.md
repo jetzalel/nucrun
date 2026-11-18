@@ -5,8 +5,8 @@ One folder script with every crystal module in it, run by the **Nuc Run** macro.
 only runs a script's hooks while its gate module is on) and start the **Nuc Run** macro (Macros, under **Crystal Hollows**), or press the key bound to **Toggle Nuc Run** in the Polinex keybinds list
 (unbound at first). Grep `latest.log` for `[GOV]`.
 
-Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows): pick a **Section** (Nuc Run, Jungle Temple,
-Goblin Holdout, Mines of Divan, Bal) to show that area's settings. The areas' waypoint and run modules aren't Polinex modules in the bundle (no cards
+Every setting is on the **Nuc Run** macro's page (Macros, Crystal Hollows), in tabs: **Settings** for Nuc Run's own,
+and **Areas** with one tab per area (Jungle Temple, Goblin Holdout, Mines of Divan, Bal). The areas' waypoint and run modules aren't Polinex modules in the bundle (no cards
 under Scripts): they're internal toggles the governor flips.
 
 Turn the standalone module scripts (`jungle_temple/`, `bal_starter/`, ...) off while this one is on: both copies
@@ -31,7 +31,7 @@ the first lobby re-learns them like the first run did.
 6. Once all five are in, it warps to the nucleus and runs the crystal placer, then starts the next run in the same
    lobby, so the Bal timer from this run's kill carries over. It always loops; stop the macro to end it.
    The next run's first leg starts straight from the loot spot, never through `/warp nucleus` (it lands 25 blocks
-   away). Between runs (Nuc Run section) one timer, **Sell / Store Every N Runs** (3 = after runs 3, 6, 9, ...;
+   away). Between runs (Settings tab) one timer, **Sell / Store Every N Runs** (3 = after runs 3, 6, 9, ...;
    counted from the macro start), drives two switches. **Store Items** goes first: junk and save items go into their
    storages through Polinex's own deposit (`helper.deposit`, one call per storage list, by skyblock id, hotbar
    included; `governor/deposit.js`). With fewer than 4 free inventory slots after a loot pickup, storing runs right
@@ -59,8 +59,12 @@ Modules still do all their own travel; the governor only picks the order and the
 
 Polinex's **Macro HUD** has a Nuc Run section of six tiles: State (area and step, or what the governor is doing),
 Crystals (found this run), Bal (the timer), Run # (plan ETA, else run clock), Runs / hr (from this session's average
-run, else all time) and Profit / Run (average change in the tracked total per loot bundle, costs included; clears when
-the profit tracker starts a new session). Six keeps the V2 grid at two full rows of three; a tile with no data shows `—`.
+run, else all time) and Profit / Run (average run profit, costs included, over this profit tracker
+session), then a third row: Lifetime Earned, Lifetime Runs and Lifetime / Run (every
+settled loot bundle's profit, kept in the script store across sessions and reloads). A run's profit is what its credits
+added to the tracker, measured as they're made, minus the claim costs since the last bundle, which the script keeps
+itself: a reload or a stop past Polinex's 30 s resume starts a new tracker session that never saw them (11-17). Nine keeps the V2 grid at three full
+rows of three; a tile with no data shows `—`.
 The **HUD Panel** (on by default,
 in the Nuc Run macro's settings; move it in the HUD editor) shows while the macro runs:
 
@@ -73,13 +77,23 @@ in the Nuc Run macro's settings; move it in the HUD editor) shows while the macr
 - after a full run, a footer with best run, runs per hour and how many runs, this session's, or all time (`gov.runStats` in the
 store) until this session has one. Only runs that started with all five to do count; a `RUN` log line has each time.
 
-Polinex's **Macro HUD** profit section (Show Profit, on by default) tracks Nuc Run through `loot.js`. It credits every
+Polinex's **Macro HUD** profit section (Show Profit, on by default) tracks Nuc Run through `profit.js`. It credits every
 line the `CRYSTAL NUCLEUS LOOT BUNDLE` chat lists, by the name chat shows (`mac.addLoot` turns names into ids), so there
 is no loot table to keep up to date. Sack and inventory gains are off (`profit: { sacks: false, inventory: false }`):
-full gem sacks overflow into the stash, which no sack message reports. Powder isn't counted (no price). Your own Bal pet
+full gem sacks overflow into the stash, which no sack message reports. Powder isn't counted (no price). Prehistoric Egg goes in as 1,000 coins each, its NPC sell price,
+not as an item: its lowest BIN often has no listings. Your own Bal pet
 (`has obtained [Lvl 1] Bal`, Legendary or Epic by colour) and shard drops count too. Each claimed Amethyst, Sapphire and
 Amber crystal costs a Jungle Key, Precursor Apparatus and Goblin Egg at `skyblock.price`, subtracted only with the Macro
-HUD's **Count Costs** on. `LOOT` log lines list every credit and cost. A Polinex build without `addLoot` logs that once
+HUD's **Count Costs** on. `LOOT` log lines list every credit and cost.
+
+**RNG meter** (Divan's Alloy is always assumed selected): every run adds `addShare("DIVAN_ALLOY", 1/909)`, a 909th of
+an alloy valued at its lowest BIN. A bundle with `Divan's Alloy` holds that alloy back until the meter line
+(`RNG METER! Reselected the Divan's Alloy ...`), which came 11 s after the bundle on 11-05, right behind our own
+`ALLOY! ... just found a Divan's Alloy!`; the wait ends 3 s after that line, or 60 s after the bundle, and runs while the
+macro is paused. With the meter line the alloy row is topped up to a whole alloy (the tracker drops negative shares and
+loot, so shares can't be taken back out) and no share is added; lifetime drops every share since the last payout, earlier
+sessions included. Without it the alloy is credited on top and the run's share is kept. The tracker names books by the
+enchant alone (`Lapidary I`), which the `UNPRICED` check (a tracked item worth 0, logged once a session) allows for. A Polinex build without `addLoot` logs that once
 and tracks nothing.
 
 ## Bal timer

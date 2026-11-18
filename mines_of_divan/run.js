@@ -26,6 +26,9 @@ const RETURNED = /returned the scavenged (lapis sword|golden hammer|diamond axe|
 const RETURNED_TYPE = { "lapis sword": "lapis", "golden hammer": "gold", "diamond axe": "diamond", "emerald hammer": "emerald" };
 const ALREADY_RESTORED = /already restored/i;
 const ALL_FOUND = /found all of the items|behold.{0,6}jade crystal/i;
+// all four already in and the crystal out, waiting to be punched (11-12 19:32: three runs clicked the Keeper of diamond
+// with these replies and gave up "never took the Diamond Axe")
+const CRYSTAL_WAITING = /punch the crystal in front of me|haven'?t collected the jade crystal/i;
 const CRYSTAL_NOT_PLACED = /haven'?t placed the jade crystal/i;
 const CRYSTAL_PLACED_ALREADY = /already placed the jade crystal/i;
 const DETECTOR_GIVEN = /take this metal detector/i;
@@ -69,6 +72,8 @@ const KEEPER_CLIMB_RANGE = 1.2;
 const KEEPER_CLIMB_WALK_MS = 4000;
 const GIVE_TRIES = 3;
 const GIVE_CONFIRM_MS = 1500;
+// how close the last owed keeper has to be for a click to ask him before a hunt for his item
+const ASK_RANGE = 8;
 const CROSSHAIR_WAIT_MS = 600;
 const AFTER_GIVE_MS = [200, 350];
 
@@ -708,6 +713,18 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.purpose = "item";
       return enter("toKeeper");
     }
+    // one keeper left, his item not on us and him close by: he may have it already (11-14: handed in by hand while Nuc
+    // Run was off, so its reply was never read, and the run went hunting a Diamond Axe he had)
+    if (!have.length && owed.length === 1 && !run.asked) {
+      const spot = solver.keeperSpot(run.center, owed[0]);
+      if (spot && flatDist(player.pos(), spot) <= ASK_RANGE) {
+        run.asked = true;
+        run.keeper = owed[0];
+        run.purpose = "ask";
+        tracer.log("KEEPER", `asking the Keeper of ${owed[0]} ${flatDist(player.pos(), spot).toFixed(1)} away whether he has his item before hunting it`);
+        return enter("toKeeper");
+      }
+    }
     const det = detector();
     if (det.anywhere === 0) {
       // the first keeper you talk to hands out the detector
@@ -887,8 +904,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function crosshairOnKeeper(k) {
     const e = entity.mouseOver();
     if (!e) return false;
-    if (e.id === k.id || /keeper of/i.test(util.stripColor(e.name || ""))) return true;
-    return Math.hypot(e.x - k.x, e.z - k.z) < 1.5;
+    // only him: 11-14 another player stood at his spot, three right clicks went to that player and the run gave up
+    // "never took the Diamond Axe"; anything else under the crosshair goes to entity.interact, which has always worked
+    return e.id === k.id || /keeper of/i.test(util.stripColor(e.name || ""));
   }
 
   function resetHunt(why) {
@@ -1230,7 +1248,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           markDone(t);
           tracer.log("GIVE", `${t} returned: "${returned.text}"`);
         }
-        const all = tracer.chatSince(since, ALL_FOUND);
+        const all = tracer.chatSince(since, ALL_FOUND) || tracer.chatSince(since, CRYSTAL_WAITING);
         if (all) {
           run.allDone = true;
           // the last keeper says this instead of his "returned" line: a retry must know he has his item too
@@ -1255,6 +1273,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           return;
         }
         if (Date.now() - run.clickedAt < GIVE_CONFIRM_MS) return;
+        if (run.purpose === "ask") {
+          tracer.log("GIVE", `the Keeper of ${type} still wants his item: hunting it`);
+          return decide();
+        }
         if (run.purpose === "item" && findItem(ITEMS[type]).anywhere === 0) {
           tracer.log("GIVE", `${ITEMS[type].label} left the inventory with no keeper line, taking it as returned`);
           markDone(type);
@@ -1262,6 +1284,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         }
       }
       if (run.tries >= GIVE_TRIES) {
+        if (run.purpose === "ask") return decide();
         return finish(false, run.purpose === "detector" ? "the Keeper never handed out a Metal Detector" : `the Keeper of ${type} never took the ${ITEMS[type].label}`);
       }
       const slot = run.purpose === "item" ? findItem(ITEMS[type]).hotbar : -1;
@@ -1269,6 +1292,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         player.setHeldItemSlot(slot);
         return;
       }
+      // walked to while he wasn't loaded: his spot stands in for him until he is
+      if (!run.keeperEntity.id) run.keeperEntity = findKeeper(type) || run.keeperEntity;
       const k = entity.byId(run.keeperEntity.id) || run.keeperEntity;
       if (!run.aimedAt && !(crosshairOnKeeper(k) && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(k.id) || nearestOnBody(k);
@@ -1286,6 +1311,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.aimedAt = 0;
       if (onIt) {
         tracer.log("GIVE", `right click #${run.tries} on the Keeper of ${type} held="${player.heldItemName()}"`);
+      } else if (!k.id) {
+        tracer.log("GIVE", `the Keeper of ${type} isn't loaded at his spot ${fmt(k)}, try #${run.tries} skipped`);
       } else {
         const ok = entity.interact(k.id);
         tracer.log("GIVE", `crosshair not on the keeper, entity.interact #${run.tries} ok=${ok}`);

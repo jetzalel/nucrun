@@ -2,6 +2,7 @@
 // "You must hurry!" (stench already on), the den is ~125 blocks away: the crystal's barrier box (513 123 611 .. 523 135
 // 621) beside a floor patch is out of the 96-block loaded range at the start, so the first claim spot is an estimate on
 // its roof, planned again once it loads. usage: node goblin_dry.js <goblin_holdout dir>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 let now = 1e6; Date.now = () => now;
@@ -31,7 +32,9 @@ const plat = (x, y, z) => y === 96 && x >= 380 && x <= 390 && z >= 600 && z <= 6
 const BOX = { x: 513, y: 123, z: 611 };
 const inBox = (x, y, z) => x >= BOX.x && x <= BOX.x + 10 && y >= BOX.y && y <= BOX.y + 12 && z >= BOX.z && z <= BOX.z + 10;
 const solid = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return y < 89 || plat(x, y, z) || inBox(x, y, z) || (y === 122 && Math.abs(x - 509) < 4 && Math.abs(z - 616) < 4); };
-const loaded = (x, z) => Math.hypot(x - P.x, z - P.z) <= 96;
+// GOBLIN_DENLATE: the den's chunks load only 6s in, so the spot is refined mid-trip (11-17 live: 5 off, 8.5s in)
+const denLate = (x, z) => process.env.GOBLIN_DENLATE && now < 1e6 + 6000 && x >= 500 && x <= 535 && z >= 600 && z <= 630;
+const loaded = (x, z) => Math.hypot(x - P.x, z - P.z) <= 96 && !denLate(x, z);
 global.world = {
   blockAt: (x, y, z) => (!loaded(x, z) ? "minecraft:void_air" : inBox(x, y, z) ? "minecraft:barrier" : solid(x, y, z) ? "minecraft:stone" : "minecraft:air"),
   blockState: (p) => (loaded(p.x, p.z) ? {} : null),
@@ -93,7 +96,7 @@ global.etherwarp = {
   failed: () => !!(w && w.fail), pathfindFailed: () => !!(w && w.fail), stop() { w = null; }, range: () => 61,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
-require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, z: t.z }; P.y = t.y; }, now: () => now });
+require("./fake_travel")({ etherRange: 61, pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, z: t.z }; P.y = t.y; }, now: () => now });
 const tracer = { start() {}, stop(r) { logs.push("STOP " + r); }, log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), chatSince: (ms, re) => chat.find((c) => c.ms >= ms && c.ms <= now && re.test(c.text)) || null };
 function load(f) { const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {} }; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js")); return m.exports; }
 const createRunner = load("run.js");
@@ -108,5 +111,5 @@ for (let i = 0; i < 20 * 120 && r.running(); i++) {
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 0.25) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   r.tick();
 }
-console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|ROUTE|FAKE|TRAVEL (arrived|switching|planner)|WARN planner|DEN|SPOT|STOP|stopped|CLAIM/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|RUN step|KING|GIVE|ROUTE|FAKE|TRAVEL (arrived|switching|planner|goal moved)|WARN planner|DEN|SPOT|STOP|stopped|CLAIM/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
 console.log(`=> ended=${ended} at (${P.x.toFixed(1)}, ${P.y.toFixed(1)}, ${P.z.toFixed(1)})`);

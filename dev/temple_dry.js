@@ -5,6 +5,7 @@
 // nospeed: no speed line in the tablist, stays inside until a lobby change
 // refused: "You cannot use this item here!" keeps a trip that started before it walking, not one started after
 // warp: a lobby change clears it
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const file = process.argv[2], mode = process.argv[3];
 let now = 1e6; Date.now = () => now;

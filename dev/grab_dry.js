@@ -1,5 +1,6 @@
 // dry run of a module's grab.js (sacks, then bazaar, then the native hotbar swap) with a fake inventory.
 // usage: node grab_dry.js <grab.js> <sacks|buy|carried|coloured|ether|resume|screen|clickgui|stuckgui|movefail>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const path = require("path");
 const file = path.resolve(process.argv[2]);

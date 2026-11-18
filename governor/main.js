@@ -6,7 +6,7 @@ const createBalTimer = require("./baltimer");
 const { createDeposit, stateRows, itemCategories } = require("./deposit");
 const createDepositEditor = require("./deposit_editor");
 const { createArrowRefill } = require("./arrows");
-const createLoot = require("./loot");
+const createProfit = require("./profit");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -191,15 +191,23 @@ for (const m of movedSettings) {
   if (m.dep) m.setting.visibleWhen(m.dep);
 }
 
+// one setting shown on two tabs: a setting has one tab, so each copy writes the other (onChange is user changes only)
+const HELPER_SLOT_DESC = "Hotbar slot (1-8) that holds the Grappling Hook for Jungle and the Wither Cloak for Bal, swapped in from your inventory before each. 0: off";
+const helperSlotDefs = [["helperSlotJungle", SECTIONS.jungle, "helperSlotBal"], ["helperSlotBal", SECTIONS.bal, "helperSlotJungle"]].map(([id, section, other]) => ({
+  type: "slider", id, name: "Helper Item Slot", description: HELPER_SLOT_DESC, min: 0, max: 8, default: 0, tab: `Areas/${section}`,
+  onChange: (v) => mac.setSetting(other, v),
+}));
+const helperSlot = () => Number(mac.setting("helperSlotJungle")) || 0;
+
 const mac = macro.create({
   name: "Nuc Run",
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting)],
+  settings: [showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   profit: { sacks: false, inventory: false },
 });
-const loot = createLoot(mac, log, () => !!governor && governor.running());
+const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
 keybind.create("Toggle Nuc Run", 0, () => {
@@ -266,7 +274,110 @@ on("chatSend", (text, event) => {
   event.cancel();
   openStorageSoon();
 });
+// dead ends and refusals are learned per lobby and only cleared by a world load; a bad hop can teach one that then
+// makes every later trip walk around it (11-11 jungle)
+on("chatSend", (text, event) => {
+  if (!/^\/?nucforget\s*$/i.test(String(text || "").trim())) return;
+  event.cancel();
+  const z = globalThis.__nucZones;
+  const dead = z && z.dead ? z.dead.length : 0;
+  const refused = z && z.refused ? z.refused.length : 0;
+  if (z) {
+    if (z.dead) z.dead.length = 0;
+    if (z.refused) z.refused.length = 0;
+  }
+  script.chat(`§6Nuc Run: §fforgot ${dead} dead end(s) and ${refused} refused teleport spot(s) for this lobby`);
+});
 const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()) });
+// bal's fight loadout left on when the governor moves on without him (same helper bal's loadout.js drives)
+let loadoutSwap = null;
+const balLoadoutBack = {
+  reset() {
+    if (loadoutSwap && loadoutSwap.running()) loadoutSwap.stop();
+    loadoutSwap = null;
+  },
+  tick(target) {
+    if (!loadoutSwap) {
+      try {
+        loadoutSwap = helper.loadout(target);
+      } catch (e) {
+        return { ok: false, why: `loadout ${target} failed: ${e.message || e}` };
+      }
+      return null;
+    }
+    if (loadoutSwap.running()) return null;
+    const ok = loadoutSwap.successful();
+    const why = ok ? `equipped loadout ${target}` : `loadout ${target} failed: ${loadoutSwap.error() || "unknown error"}`;
+    loadoutSwap = null;
+    return { ok, why };
+  },
+};
+
+const HELPER_ITEMS = {
+  jungle: { label: "Grappling Hook", is: (it) => it.id === "GRAPPLING_HOOK" },
+  bal: { label: "Wither Cloak", is: (it) => /wither[ _]cloak/i.test(it.id || "") || /wither cloak/i.test(util.stripColor(it.name || "")) },
+};
+const HELPER_CONFIRM_MS = 2000;
+let helperMove = null;
+const helperItem = {
+  // true when a swap was started; false when it's off, already in the hotbar, or there's nothing to swap in
+  begin(task) {
+    const want = HELPER_ITEMS[task], n = helperSlot();
+    if (!want || !n) return false;
+    const slot = n - 1;
+    const has = (i) => {
+      const it = player.itemInfo(i);
+      return !!it && it.count > 0 && want.is(it);
+    };
+    for (let i = 0; i < 9; i++) {
+      if (!has(i)) continue;
+      if (i !== slot) log("HELPER", `${want.label} already in hotbar slot ${i + 1}, left it there`);
+      return false;
+    }
+    if (slot === player.etherwarpSlot()) {
+      log("HELPER", `helper slot ${n} holds your etherwarp item, not swapping the ${want.label} in`);
+      return false;
+    }
+    let from = -1;
+    for (let i = 9; i < 36 && from < 0; i++) if (has(i)) from = i;
+    if (from < 0) {
+      log("HELPER", `no ${want.label} in the inventory for helper slot ${n}, starting ${task} without it`);
+      return false;
+    }
+    const prev = player.itemInfo(slot);
+    log("HELPER", `${want.label}: inventory ${from} -> hotbar ${n}${prev && prev.count > 0 ? ` (in place of ${util.stripColor(prev.name || prev.id || "?")})` : ""}`);
+    helperMove = { want, from, slot, started: false, done: null, doneAt: 0 };
+    return true;
+  },
+  tick() {
+    const m = helperMove;
+    if (!m) return { ok: true, why: "nothing to swap" };
+    if (!m.started) {
+      if (player.isGuiOpen()) {
+        inventory.close();
+        return null;
+      }
+      m.started = true;
+      inventory.moveToHotbar(m.from, m.slot, (ok) => {
+        m.done = ok;
+        m.doneAt = Date.now();
+      });
+      return null;
+    }
+    if (m.done === null) return null;
+    const it = player.itemInfo(m.slot);
+    if (m.done && it && m.want.is(it)) {
+      helperMove = null;
+      return { ok: true, why: `${m.want.label} in hotbar slot ${m.slot + 1}` };
+    }
+    if (Date.now() - m.doneAt < HELPER_CONFIRM_MS) return null;
+    helperMove = null;
+    return { ok: false, why: `the ${m.want.label} swap into hotbar slot ${m.slot + 1} didn't take` };
+  },
+  reset() {
+    helperMove = null;
+  },
+};
 
 governor = createGovernor({
   log,
@@ -293,6 +404,8 @@ governor = createGovernor({
     tick: () => deposit.tick(),
     stop: () => deposit.stop(),
   },
+  loadout: balLoadoutBack,
+  helperItem,
   freeSlots: () => inventory.freeSlots(),
   onStop: () => {
     const ref = macro.get("Nuc Run");
@@ -338,7 +451,11 @@ hudLine("Crystals", (st) => `${crystalsFound(st)}/5`);
 hudLine("Bal", (st) => (st.bal.state === "unknown" ? "Unknown" : st.bal.text.replace(/^Bal /, "")));
 hudLine((st) => `Run #${st.run}`, (st) => (st.etaS ? `ETA ${clock(st.etaS)}` : clock(st.runS)));
 hudLine("Runs / hr", (st) => { const r = runStats(st); return r && r.avgS > 0 ? (3600 / r.avgS).toFixed(1) : null; });
-hudLine("Profit / Run", () => { const n = loot.perRun(); return n === null ? null : `${n < 0 ? "-" : ""}${util.formatNumber(Math.abs(n))}`; });
+const signed = (n) => (n === null ? null : `${n < 0 ? "-" : ""}${util.formatNumber(Math.abs(n))}`);
+hudLine("Profit / Run", () => signed(profit.perRun()));
+hudLine("Lifetime Earned", () => (profit.lifetime().runs ? signed(profit.lifetime().earned) : null));
+hudLine("Lifetime Runs", () => (profit.lifetime().runs ? String(profit.lifetime().runs) : null));
+hudLine("Lifetime / Run", () => signed(profit.lifetime().perRun));
 
 const arrows = createArrowRefill({
   log,
@@ -352,14 +469,30 @@ on("chatReceive", (text) => {
   arrows.onChat(strip(text));
 });
 
+// read once a second; a new id counts after LOBBY_READS same reads in a row, a cut-off read of the current one never
+// (11-11: "m74CV -> m74C" for one read while a restart notice redrew the scoreboard reset the bal timer, dropped divan)
+const LOBBY_READS = 3;
 let lobbyServer = null;
+let lobbyCand = null, lobbyCandN = 0;
 function lobbyChanged() {
   const l = skyblock.lobby();
   const id = l && l.serverId;
-  if (!id) return null;
+  if (!id || id === lobbyServer) {
+    lobbyCand = null;
+    return null;
+  }
+  if (!lobbyServer) {
+    lobbyServer = id;
+    return null;
+  }
+  if (lobbyServer.startsWith(id)) return null;
+  lobbyCandN = lobbyCand === id ? lobbyCandN + 1 : 1;
+  lobbyCand = id;
+  if (lobbyCandN < LOBBY_READS) return null;
   const was = lobbyServer;
   lobbyServer = id;
-  return was && was !== id ? `server ${was} -> ${id}` : null;
+  lobbyCand = null;
+  return `server ${was} -> ${id}`;
 }
 
 // tps probe (user, 11-04): the server is said to slow while bal is fought. a sample every second, a line every 5s
@@ -386,13 +519,13 @@ const HELPER_PAUSE_TICKS = 5;
 let otherHelperTicks = 0;
 on("tick", () => {
   if (tickNo % 20 === 0 && governor.running()) tpsProbe();
-  if (tickNo % 20 === 0 && governor.running()) loot.tick();
+  if (tickNo % 20 === 0 && (governor.running() || profit.waiting())) profit.tick();
   while (chat.length) {
     const raw = chat.shift();
     const line = strip(raw);
     balTimer.onChat(line);
     governor.onChat(line);
-    loot.onChat(raw, line);
+    profit.onChat(raw, line);
   }
   while (runEvents.length) {
     const e = runEvents.shift();

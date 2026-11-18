@@ -21,6 +21,7 @@ const SAME_GOAL = 10;
 // stalls this close are about how the end spot counts arrival (bal's ledge at 1.2), not about being trapped
 const STUCK_NEAR = 5;
 const PLANNER_RANGE = 90;
+const EDGE_RANGE_STRETCH = 1.4;
 const ALT_LANDING_TRIES = 6;
 const LANDING_ASKS = 4;
 const LANDING_LOOK = 16;
@@ -44,6 +45,9 @@ const ASIDE_MIN = 3.5;
 const ASIDE_MAX = 5.5;
 const ASIDE_TRIES = 6;
 const WARP_PENALTY_S = routemem.WARP_COST_S;
+// with mana in hand a warp is priced near its own time (user 11-11: walk warps only when mana is tight); the jungle
+// walked its 42 and 31 block warps at ~6.6 b/s against the 12 the price assumed, 3-4s slower than main's two warps
+const WARP_PENALTY_FULL_S = 1;
 // a walk dipping this far under both its ends goes through the caves (11-03: goblin from the nucleus y109 down to 68,
 // jungle 106 down to 74 and 59, both lost there 20-30s): turned down by a strict round, never taken without a warp to
 // weigh it against, and lost to that warp
@@ -58,6 +62,18 @@ const FALL_DY = 5;
 const FALL_LAND_MS = 3000;
 const FALL_BACK_MAX = 60;
 const EXPLORE_BPS = 12;
+// with mana in hand (11-11: bal's kept walk ran ~14 b/s, 22s, while a fresh plan with warps and IT did 227 in 9.2s)
+const EXPLORE_BPS_FULL = 18;
+// fresh looks past a slow kept route, per goal per lobby: the warp price flips 1s/4s with mana, and every flip used to
+// look again (11-14: the jungle explored 8 times, its temple walk can never reach 18 b/s; 17:28 one wandered off, +15s)
+const EXPLORE_PER_LOBBY = 2;
+const EXPLORED = globalThis.__nucExplored || (globalThis.__nucExplored = new Map());
+// a trip that can't be kept (part of it by IT) beating the kept route it looked past by this much forgets that route
+const KEPT_BEATEN_MS = 3000;
+// an exploring trip this far behind the kept route it looked past goes back onto it (11-17 23:47 precursor: the fresh
+// plan followed recorded terrain into the tunnels under the robot, no way up: 63s and a failed run)
+const EXPLORE_BEHIND_S = 3;
+const EXPLORE_BACK_MIN = 30;
 // warp shortcuts on a walk (user 11-03: walking stays the main thing, but a straight warp that cuts out a good chunk
 // of it is taken): while walking, the furthest node of the walk one warp can reach (SHORTCUT_RANGE straight) whose
 // walk there costs SHORTCUT_MIN more than the straight line (terrain weighted, see walkCosts) is checked with a
@@ -68,6 +84,17 @@ const SHORTCUT_SIGHT_CHECKS = 8;
 const SHORTCUT_AFTER_CAST_MS = 3000;
 const MIN_WARP_HOP = 20;
 const SHORTCUT_EVERY_MS = 1000;
+// skip-ahead (user 11-17: divan's kept route warps, walks back, ITs and warps past the same spot): as each piece of a
+// route starts, the furthest node left on it one warp reaches from here, when going the route's way there costs
+// SKIP_MIN_S more than that warp; the route goes on from that node
+const SKIP_RANGE = 55;
+const SKIP_MIN_HOP = 8;
+const SKIP_MIN_S = 0.5;
+// each piece cut out also saves its turn and settle, which estimate() leaves out (11-17 divan: IT into the hole at
+// (610, 99, 398) then a warp straight back up cost 1.55s, priced 0.5s; one warp from the walk's end did it)
+const SKIP_PIECE_S = 0.3;
+const SKIP_SIGHT_CHECKS = 12;
+const SKIP_SIGHT_APART = 2;
 // hop spots a walk reaches at most this cost per block gained (straight prices ~1.3) are tried before the warps
 const GOOD_HOP_COST = 1.8;
 const WALK_BPS = 12;
@@ -81,6 +108,12 @@ const IT_RETRY_MS = 15000;
 const IT_BLIND_CLEAR = 12;
 const IT_BLIND_STEP = 4;
 const IT_SHORT = 40;
+// a hop ending level but a couple off is fine (11-11 goblin: 2.2 off, level, walked on); a block low was the pit
+const IT_LAND_FLAT = 4;
+const IT_LAND_LOW = 0.6;
+const IT_FALL = 6;
+const IT_SEG_MIN_MS = 1500;
+const IT_SEG_SLACK = 3;
 const MAX_WARP_CHAIN = 1;
 const MIX_HOP_FLAT = 60;
 const MIX_HOP_DY = 8;
@@ -103,8 +136,27 @@ const SEG_SETTLE_MS = 250;
 // polinex's walker cuts corners and jumps: only this far off the line flat counts as off it (5 in 3d dropped good walks)
 const OFF_ROUTE = 8;
 const OFF_ROUTE_MS = 1000;
+// off a kept walk but still closing on the goal is the follower taking its own line, not a broken route (00:49
+// jungle: 30.9 off a 51-node walk along z 583, arrived anyway, the route was forgotten for it)
+const OFF_ROUTE_CLOSING_MS = 1500;
+// a follower that falls off a ledge walks back up to the node it missed and falls again: back over the same spot
+// LOOP_RETURNS times inside LOOP_WINDOW_MS, no LOOP_GAIN closer (00:46 jungle (351, 98, 534): 20s of 5-block laps
+// the 3-in-2s stall check never caught, two trips failed)
+const LOOP_SAMPLE_MS = 250;
+const LOOP_WINDOW_MS = 8000;
+const LOOP_SPAN_MS = 4000;
+const LOOP_NEAR = 1.5;
+const LOOP_RETURNS = 2;
+const LOOP_GAIN = 3;
+// a kept warp landing mined away: a standable block this close to it in sight is warped onto instead (00:42 jungle:
+// (400, 111, 584) went to air and the whole 22s route was forgotten for it)
+const LANDING_SWAP_XZ = 2;
+const LANDING_SWAP_DOWN = 3;
+const LANDING_SWAP_UP = 1;
+const LANDING_SWAP_CHECKS = 12;
 // warps land in 0.35-0.6s; a walk that's not moving or a warp that hasn't landed is replanned after these
 const SEG_STUCK_MS = 2000;
+const HOP_STALL_GRACE_MS = 4000;
 const WARP_TIMEOUT_MS = 2000;
 // a walk that hasn't got this far from where it was SEG_STUCK_MS ago is stuck: a follower jittering back and forth
 // at the nucleus (a player's log 11-03, 19:11: +-1 block for 35s, retried the same kept route) kept a 1 block test happy
@@ -112,6 +164,10 @@ const STUCK_RADIUS = 3;
 // a stuck walk that didn't move this far at all is frozen (wedged), not just slow
 const FROZEN = 0.3;
 const NUDGES = 3;
+// a walk that froze in place: routes planned from this close keep their warps instead of walking them (11-11 bal:
+// the same walk west off (440, 124, 568) froze four times, each replan walked the first warp again)
+const FROZEN_KEEP_WARPS = 4;
+const FROZEN_KEEP_MS = 60000;
 const NUDGE_TURN_MS = 200;
 // a walk that hasn't left its start this long after it began is handed to the walker again, from the nodes ahead
 // (11-04: a kept route's first walk at the nucleus shuffled in place 2s, then the route was forgotten, divan 19s)
@@ -237,9 +293,21 @@ const STALE_START = 4;
 // a "better" warp route planned while we walked on is cast from where we are, not walked back to, within this
 // (11-03 15:54: goblin's five switches came back 4-5 behind us; a friend's 8.3, both dropped)
 const STALE_WARP = 12;
-const CAST_SPOT_EXACT = 0.1;
+// 0.1 edged out the whole 4s budget at 0.11 (11-11 bal, then landed): within 0.2 casts at once
+const CAST_SPOT_EXACT = 0.2;
 const CAST_SPOT_STILL = 0.01;
 const CAST_SPOT_MAX = 8;
+// a hop whose planned cast spot is a walk back from the landing before it is cast from the landing instead
+const BACKWALK_SLACK = 3;
+const BACKWALK_MAX = 16;
+// 11-14 jungle from the nucleus: warped west onto (465, 115, 517), then walked ~50 back east past where it cast to the
+// exit at (487, 111, 492), 48 walked straight. a warp whose walk comes back past its cast spot is walked instead when a
+// node of that walk is this much nearer the cast spot than the walk after the landing makes it, within WARPBACK_MAX
+const WARPBACK_SLACK = 8;
+const WARPBACK_MAX = 60;
+const WARPBACK_TRIES = 2;
+const LANDING_LOAD_MS = 1500;
+const ETHER_REACH = 57;
 const CAST_SPOT_REACHED = 0.8;
 const CAST_STEP_MS = 2500;
 const CAST_EDGE_MS = 1500;
@@ -386,6 +454,17 @@ function offRoute(nodes, p) {
   return best;
 }
 
+function offRoute3(nodes, p) {
+  let best = nodes.length ? d3(nodes[0], p) : Infinity;
+  for (let i = 1; i < nodes.length; i++) {
+    const a = nodes[i - 1], b = nodes[i];
+    const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, len2 = dx * dx + dy * dy + dz * dz;
+    const k = len2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy + (p.z - a.z) * dz) / len2)) : 0;
+    best = Math.min(best, Math.hypot(a.x + dx * k - p.x, a.y + dy * k - p.y, a.z + dz * k - p.z));
+  }
+  return best;
+}
+
 // a walk in flat blocks at WALK_BPS, weighted for terrain. 11-03 logs (2.6k one-second samples, both players):
 // walking without instant transmission goes ~5.5 b/s whatever the climb (sprint-jumping stairs keeps pace), so a
 // stretch where it's held back (a climb or drop near, see climbAhead) costs WALK_BPS / 5.5 per block; drops past 3
@@ -475,6 +554,8 @@ on("actionBar", (text) => {
 });
 const manaCost = () => castCost || MANA_COST_DEFAULT;
 const manaLeft = () => (mana ? mana.now : Infinity);
+const manaNote = () => (mana ? `mana ${mana.now}/${mana.max}, a warp ~${manaCost()}${castCost ? "" : " (default)"}` : "no mana reading");
+let notEnoughLogged = 0;
 
 // set from a trip's tick while it's inside a no-cast zone; the send hook only reads it
 let dropUses = false;
@@ -504,7 +585,45 @@ const STALLS = globalThis.__nucStalls || (globalThis.__nucStalls = []);
 const WALKS_FROM = globalThis.__nucWalksFrom || (globalThis.__nucWalksFrom = []);
 const WALKS_KEPT = 12;
 
+// an IT hop that ended in a pit off its target: that target is warped or walked to for the rest of the lobby (11-11
+// goblin: every first trip from the nucleus teleported into (502, 108, 561) beside its (502, 108, 559) target)
+const IT_PITS = globalThis.__nucItPits || (globalThis.__nucItPits = []);
+const IT_PIT_NEAR = 3;
+const itPitNear = (q) => IT_PITS.some((pt) => d3(pt, q) <= IT_PIT_NEAR);
+// a whole-trip IT that gave up: not tried again from near there to that goal this lobby (11-17 goblin: 21 of 28 blind
+// ITs after an IT no_path failed, every run from the same spot under the den roof; bal's 13 all worked)
+const BLIND_BAD = globalThis.__nucBlindBad || (globalThis.__nucBlindBad = []);
+const BLIND_BAD_FROM = 8;
+const BLIND_BAD_GOAL = 3;
+const blindBadAt = (from, goal) => BLIND_BAD.find((b) => d3(b.from, from) <= BLIND_BAD_FROM && d3(b.goal, goal) <= BLIND_BAD_GOAL) || null;
+const IT_WAIT_WITH_ROUTE_MS = 800;
+
+// the quickest way out of the nucleus per start and goal, for the lobby: one warp cast straight from where the trip
+// began. 11-12 divan walked 9-22 to a wall spot and cast from there every trip (3-4s) while one trip warped 52 straight
+// out in 0.6s; trips that used instant transmission are never kept, so nothing remembered it
+const EXITS = globalThis.__nucExits || (globalThis.__nucExits = []);
+// a goal no walk reaches (the goblin king's platform: every walk to it came back no_path after ~0.85s, from 51 out and
+// from 19 out, every trip): after WALK_DEAD_AFTER such answers in a lobby its walks aren't asked within WALK_DEAD_RANGE
+// a way in whose walk to the goal is the long way round, for the lobby (11-12 m68CN: the low floor south of the temple,
+// 150 blocks of walk for 72 straight, while the quick way in is over the top; and walking off it, the trip warped back
+// onto it as a "better" route and walked off again, 8s back and forth)
+const APPROACH_BAD = globalThis.__nucApproachBad || (globalThis.__nucApproachBad = []);
+const WALK_DEAD = globalThis.__nucWalkDead || (globalThis.__nucWalkDead = []);
+const WALK_DEAD_AFTER = 2;
+const WALK_DEAD_RANGE = 60;
+const WALK_DEAD_GOAL = 3;
+const SHORT_WALK_QUERY_MS = 450;
+const EXIT_CAST = 2;
+const EXIT_MIN = 15;
+const EXIT_GOAL = 10;
+const EXIT_FAILS = 2;
+
 on("worldLoad", () => {
+  APPROACH_BAD.length = 0;
+  EXITS.length = 0;
+  WALK_DEAD.length = 0;
+  IT_PITS.length = 0;
+  BLIND_BAD.length = 0;
   TRAIL.length = 0;
   STALLS.length = 0;
   WALKS_FROM.length = 0;
@@ -525,6 +644,9 @@ const coarseKept = PRE.paths;
 const COARSE_KEPT_MAX = 30;
 // the governor's /warp nucleus spot and the loot spot trips also start from (11-02 logs); the governor's own copy of
 // these and of the areas below can't be called from here (the installed governor isn't changed with travel)
+// no snag is learned this near where the trip began: a stall on the spot we start from would keep every walk from it
+const SNAG_START_CLEAR = 3;
+const SNAG_GOAL_CLEAR = 4;
 const AHEAD_STARTS = [{ x: 513.5, y: 106, z: 526.5 }, { x: 513.5, y: 106, z: 551.5 }];
 const AHEAD_AREAS = [/jungle temple/i, /precursor/i, /yolkar|goblin king|^king\b/i, /^mines of divan$/i, /^bal$/i];
 // a path planned ahead heads the first leg of a trip to a goal this close to its scanner point (the jungle guardian
@@ -692,7 +814,7 @@ function harmlessSlot() {
 module.exports = function createTravel(opts) {
   const { log } = opts;
   const owner = {};
-  const hops = opts.grapple ? opts.grapple({ log }) : null;
+  const hops = opts.grapple ? opts.grapple({ log, aimAt: opts.aimAt, within: opts.grappleWithin, guardian: opts.grappleGuardian }) : null;
   let t = null;
 
   const userWalkOnly = () => (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
@@ -743,7 +865,10 @@ module.exports = function createTravel(opts) {
     return route.est + tail + Math.max(0, need - spend) / regenRate();
   }
 
-  const routeCost = (route) => manaPrice(route) + route.warps * WARP_PENALTY_S;
+  // cheap only on a live reading with mana in hand; no reading keeps the walk-first price
+  const manaInHand = () => !!mana && !manaTight();
+  const warpPenalty = () => (manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
+  const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty();
 
   // seconds of the walk to this goal last planned from near q, 0 when there's none
   function walkFrom(q) {
@@ -762,11 +887,11 @@ module.exports = function createTravel(opts) {
     const walk = walkAsk ? yield* walkAsk() : null;
     const ys = walk ? walk.nodes.map((n) => n.y) : [];
     const ledgy = walk && walk.length > WALK_OUTRIGHT_MAX && Math.max(...ys) - Math.min(...ys) > WALK_FLAT_SPAN;
-    const quickWalk = walk && !walk.dips && !ledgy && walk.est <= ETHER_S + WARP_PENALTY_S;
+    const quickWalk = walk && !walk.dips && !ledgy && walk.est <= ETHER_S + warpPenalty();
     if (quickWalk && !itAsk) return walk;
     const warp = warpAsk && !quickWalk ? yield* warpAsk() : null;
     const best = pickWalkOrWarp(walk, warp);
-    const it = itAsk ? yield* itAsk() : null;
+    const it = itAsk ? yield* itAsk(best) : null;
     if (!it || (best && routeCost(best) <= routeCost(it))) return best;
     log("PLAN", `${it.label}: instant transmission ~${routeCost(it).toFixed(1)}s${best ? ` taken over ${best.warps ? "warping" : "walking"} ~${routeCost(best).toFixed(1)}s` : ", nothing else found"}`);
     return it;
@@ -779,14 +904,16 @@ module.exports = function createTravel(opts) {
       return warp;
     }
     const a = routeCost(warp), b = routeCost(walk);
-    log("PLAN", `${warp.label}: walking ~${b.toFixed(1)}s, warping ~${manaPrice(warp).toFixed(1)}s (+${(warp.warps * WARP_PENALTY_S).toFixed(1)} for ${warp.warps} warp${warp.warps === 1 ? "" : "s"}), ${b <= a ? "walking" : "warping"}`);
+    log("PLAN", `${warp.label}: walking ~${b.toFixed(1)}s, warping ~${manaPrice(warp).toFixed(1)}s (+${(warp.warps * warpPenalty()).toFixed(1)} for ${warp.warps} warp${warp.warps === 1 ? "" : "s"}), ${b <= a ? "walking" : "warping"}`);
     return b <= a ? walk : warp;
   }
 
   // a warp path for a walk between two points: nodes, or null
+  // a walk for one short warp or a detour: if it takes longer to find than the warp takes, it isn't worth having
+  // (goblin 11-12: 1.35s of these before a 19 block leg near the king)
   function* walkBetween(a, b) {
     const box = { done: false };
-    pathq.submit({ owner, kind: "short", log, maxMs: WALK_QUERY_MS, priority: 1, start: () => nav.findPathAsync(supportAt(a), { x: b.x, y: b.y, z: b.z }, { allowEtherwarp: false }), onDone: (status, q) => Object.assign(box, { done: true, nodes: status === "found" && q ? Array.from(q.result() || []) : null }) });
+    pathq.submit({ owner, kind: "short", log, maxMs: SHORT_WALK_QUERY_MS, priority: 1, start: () => nav.findPathAsync(supportAt(a), { x: b.x, y: b.y, z: b.z }, { allowEtherwarp: false }), onDone: (status, q) => Object.assign(box, { done: true, nodes: status === "found" && q ? Array.from(q.result() || []) : null }) });
     while (!box.done) yield;
     return box.nodes && box.nodes.length ? box.nodes : null;
   }
@@ -833,7 +960,7 @@ module.exports = function createTravel(opts) {
       }
       const walk = yield* walkBetween(a, c);
       const steps = walk ? walk.slice(1).map((m) => ({ ...m, type: m.type === "ETHERWARP" ? "WALK" : m.type })) : null;
-      if (!steps || !steps.length || routemem.length([a, ...steps]) > 2 * d3(a, c) || estimate([a, ...steps]) > 2 * ETHER_S + WARP_PENALTY_S || zones.vet(steps, t.zones, a, false)) continue;
+      if (!steps || !steps.length || routemem.length([a, ...steps]) > 2 * d3(a, c) || estimate([a, ...steps]) > 2 * ETHER_S + warpPenalty() || zones.vet(steps, t.zones, a, false)) continue;
       nodes.splice(i, 2, ...steps);
       fixed.push(`${why} (walked)`);
       i = Math.max(0, i - 2 + steps.length);
@@ -866,7 +993,7 @@ module.exports = function createTravel(opts) {
       }
       run.push(i);
       if (run.length <= MAX_WARP_CHAIN) continue;
-      const pool = run.filter((k) => mixCandidate(nodes, k, route.final) && !swaps.has(k));
+      const pool = run.filter((k) => mixCandidate(nodes, k, route.final) && !swaps.has(k) && !itPitNear(supportOf(nodes[k])));
       let done = false;
       while (pool.length && !done && tries < MIX_TRIES) {
         const k = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
@@ -881,8 +1008,8 @@ module.exports = function createTravel(opts) {
           why.push(!steps ? "no IT route" : teleports > MIX_MAX_TELEPORTS ? `${teleports} teleports` : cost > spare ? "mana" : back ? "turns back" : "lands off");
           continue;
         }
-        const leg = steps.map((st) => ({ x: st.x, y: st.y, z: st.z, type: st.type === "WALK" || st.type === "JUMP" ? "WALK" : "IT" }));
-        if (off > NODE_REACHED) leg.push({ x: nodes[k].x, y: nodes[k].y, z: nodes[k].z, type: "WALK" });
+        const leg = steps.map(itNode);
+        if (off > NODE_REACHED) leg.push({ x: nodes[k].x, y: nodes[k].y, z: nodes[k].z, block: nodes[k].block || supportOf(nodes[k]), type: "WALK" });
         const firstIt = leg.findIndex((m) => m.type === "IT");
         leg[firstIt] = { ...leg[firstIt], fallback: nodes[k] };
         if (zones.vet(leg, t.zones, nodes[k - 1], false)) {
@@ -907,17 +1034,86 @@ module.exports = function createTravel(opts) {
     return next;
   }
 
+  // 11-12 divan: warped onto (612, 136, 451), walked 9 back to (603, 131, 452) and teleported on to (614, 133, 456),
+  // 17 such walks in one evening (a kept route repeated one 5 times). the hop after a landing is cast from the landing
+  // when the walk to its planned spot only takes us further from both it and the goal; that spot stays the fallback
+  function cutBackWalks(route) {
+    const nodes = route.nodes, out = [];
+    let cut = 0, back = 0;
+    for (let i = 0; i < nodes.length; i++) {
+      const L = nodes[i];
+      out.push(L);
+      if (L.type !== "ETHERWARP" && L.type !== "IT") continue;
+      let j = i + 1;
+      while (j < nodes.length && nodes[j].type === "WALK") j++;
+      if (j === i + 1 || j >= nodes.length) continue;
+      const W = nodes[j - 1], H = nodes[j];
+      if (H.type !== "ETHERWARP" && H.type !== "IT") continue;
+      const reach = H.type === "IT" ? transmission.range() : ETHER_REACH;
+      const away = d3(W, H) > d3(L, H) + BACKWALK_SLACK && d3(W, opts.walk) > d3(L, opts.walk) + BACKWALK_SLACK;
+      if (!away || d3(L, W) > BACKWALK_MAX || d3(L, H) > reach) continue;
+      out.push({ ...H, castAt: W, castBack: d3(L, W) });
+      cut++;
+      back += d3(L, W);
+      i = j;
+    }
+    if (!cut) return route;
+    const next = Object.assign({}, route, makeRoute(out, { kind: route.kind, purpose: route.purpose, target: route.target, final: route.final, label: route.label }, route.from || undefined));
+    log("PLAN", `${route.label}: ${cut} hop(s) cast from the landing before them instead of ${back.toFixed(0)} blocks walked back first`);
+    return next;
+  }
+
+  // a kept IT leg falls back to a warp onto the same landing when transmission won't take it this time
+  const keptJumps = (nodes) => nodes.map((n) => (n.type === "IT" && !n.fallback ? { ...n, fallback: { ...n, type: "ETHERWARP" } } : n));
+
+  function* walkPastBackWarps(route, from) {
+    if (!route.warps) return route;
+    const nodes = route.nodes.slice();
+    const fixed = [];
+    let tries = 0;
+    for (let i = 1; i < nodes.length && tries < WARPBACK_TRIES; i++) {
+      if (nodes[i].type !== "ETHERWARP") continue;
+      const A = nodes[i - 1];
+      let walked = 0, best = -1;
+      for (let k = i + 1; k < nodes.length && nodes[k].type === "WALK"; k++) {
+        walked += d3(nodes[k - 1], nodes[k]);
+        const d = d3(A, nodes[k]);
+        if (d <= WARPBACK_MAX && d + WARPBACK_SLACK < walked) best = k;
+      }
+      if (best < 0) continue;
+      tries++;
+      const target = nodes[best];
+      const w = yield* walkBetween(A, target);
+      const steps = w ? w.slice(1).map((m) => ({ ...m, type: m.type === "ETHERWARP" ? "WALK" : m.type })) : null;
+      if (!steps || !steps.length || d3(steps[steps.length - 1], target) > NODE_REACHED || zones.vet(steps, t.zones, A, false)) continue;
+      const before = estimate(nodes.slice(i - 1, best + 1)), after = estimate([A, ...steps]);
+      if (after >= before) continue;
+      fixed.push(`the warp onto ${fmt(nodes[i])} walked ${(before - after).toFixed(1)}s quicker`);
+      nodes.splice(i, best - i + 1, ...steps);
+      i += steps.length - 1;
+    }
+    if (!fixed.length) return route;
+    const next = Object.assign({}, route, makeRoute(nodes, { kind: route.kind, purpose: route.purpose, target: route.target, final: route.final, label: route.label, mem: route.mem }, from));
+    log("PLAN", `${route.label}: ${fixed.join(", ")} (its walk came back past where it was cast); ${describe(next)}`);
+    return next;
+  }
+
   // the route's short warps walked where a short walk does it
   const midChain = (nodes, i) => i > 0 && nodes[i - 1].type === "ETHERWARP" && !!nodes[i + 1] && nodes[i + 1].type === "ETHERWARP";
+
+  function* tidyPlanned(route) {
+    const info = { label: route.label, final: route.final };
+    return cutBackWalks(yield* mixInIt(yield* walkPastBackWarps(yield* walkShortWarps(yield* smoothDetours(route, null), info, null), null), null));
+  }
 
   function* walkShortWarps(route, info, from) {
     if (!route.warps) return route;
     const start = from || player.pos();
-    const warpPrice = ETHER_S + WARP_PENALTY_S;
+    const tight = !manaInHand(), warpPrice = ETHER_S + warpPenalty();
     const nodes = route.nodes;
     const hops = nodes
       .map((n, i) => ({ i, from: i ? nodes[i - 1] : start, hop: d3(i ? nodes[i - 1] : start, n) }))
-      .filter((h) => nodes[h.i].type === "ETHERWARP" && h.hop < warpPrice * WALK_BPS && (h.hop < MIN_WARP_HOP || !midChain(nodes, h.i)))
+      .filter((h) => nodes[h.i].type === "ETHERWARP" && h.hop < warpPrice * WALK_BPS && (h.hop < MIN_WARP_HOP || (tight && !midChain(nodes, h.i))))
       .sort((x, y) => x.hop - y.hop)
       .slice(0, SHORT_WALK_TRIES);
     const walks = new Map();
@@ -975,7 +1171,12 @@ module.exports = function createTravel(opts) {
   const walkOnly = () => walkOnlyAt(player.pos());
   // the feet spot a plan starts from: here, or (planning the next leg early) where the current leg ends
   const supportAt = (q) => ({ x: Math.floor(q.x), y: Math.floor(q.y - 0.2), z: Math.floor(q.z) });
-  const avoidWalk = (p) => t.zones.some((zn) => (zn.noWalk || zn.noVia) && zones.contains(zn, p));
+  // nav.followPath throws on a node without its support block (11-11: every mixed route's walk was dropped)
+  const itNode = (st) => ({ x: st.x, y: st.y, z: st.z, block: supportAt(st), type: st.type === "WALK" || st.type === "JUMP" ? "WALK" : "IT" });
+  // a snag we stand in is walked out of, never kept out of: from inside it every way on would start in it
+  const standingIn = (zn) => zn.snag && zones.contains(zn, player.pos());
+  const avoidWalk = (p) => t.zones.some((zn) => (zn.noWalk || zn.noVia) && !standingIn(zn) && zones.contains(zn, p));
+  const walkCrosses = (a, b) => t.zones.some((zn) => zn.noWalk && !(zn.snag && zones.contains(zn, a)) && zones.entry(a, b, zn) !== null);
 
   function describeZones() {
     return t.zones.map((zn) => `${zn.name} ${zn.kind === "cyl" ? `r${zn.r} at (${Math.round(zn.x)}, ${Math.round(zn.z)})` : `x ${zn.x0}..${zn.x1}${zn.y0 !== undefined ? ` y ${zn.y0}..${zn.y1}` : ""} z ${zn.z0}..${zn.z1}`}`).join(", ") || "none";
@@ -1015,25 +1216,88 @@ module.exports = function createTravel(opts) {
     return stuck ? `${reason}, no way out from here (no closer than ${prev.best.toFixed(0)} last time)` : reason;
   }
 
+  const approachBad = (a) => APPROACH_BAD.some((b) => Math.abs(b.x - a.x) <= 2 && Math.abs(b.y - a.y) <= 2 && Math.abs(b.z - a.z) <= 2);
+  const tripStart = () => (PRE.starts || AHEAD_STARTS).find((st) => flat(st, t.executed[0]) < EXIT_CAST && Math.abs(st.y - t.executed[0].y) < 2) || null;
+  const exitFor = (st) => EXITS.find((e) => flat(e.start, st) < EXIT_CAST && d3(e.goal, opts.walk) <= EXIT_GOAL) || null;
+
+  // a first warp cast from the start that landed well out of the nucleus: kept if it's the quickest out so far
+  function noteExit(sg) {
+    const st = tripStart();
+    if (!st || t.warps !== 1 || !sg.castFrom || flat(sg.castFrom, t.executed[0]) > EXIT_CAST) return;
+    const land = { x: sg.support.x + 0.5, y: sg.support.y + 1, z: sg.support.z + 0.5 };
+    if (flat(land, st) < EXIT_MIN || d3(land, opts.walk) >= d3(st, opts.walk)) return;
+    const ms = Date.now() - t.startedAt, old = exitFor(st);
+    if (old && old.ms <= ms && !(old.block.x === sg.support.x && old.block.y === sg.support.y && old.block.z === sg.support.z)) return;
+    if (old) EXITS.splice(EXITS.indexOf(old), 1);
+    EXITS.push({ start: st, goal: { x: opts.walk.x, y: opts.walk.y, z: opts.walk.z }, block: { ...sg.support }, ms: old && old.block.x === sg.support.x && old.block.z === sg.support.z ? Math.min(ms, old.ms) : ms, fails: 0 });
+    if (!old) log("PLAN", `kept a way out from ${fmt(st)}: one warp onto ${fmt(sg.support)}, out ${(ms / 1000).toFixed(1)}s into the trip`);
+  }
+
+  // the kept way out, if one warp from where we stand still gets there
+  function* keptExit(purpose) {
+    const st = tripStart(), p = player.pos();
+    if (!st || flat(p, t.executed[0]) > EXIT_CAST) return null;
+    const e = exitFor(st);
+    if (!e) return null;
+    const r = yield* ask(purpose, "ether", e.block, { final: false, label: "kept way out", keepWarps: true });
+    const k = r ? r.nodes.findIndex((n) => n.type === "ETHERWARP") : -1;
+    const one = k > 0 && r.nodes.filter((n) => n.type === "ETHERWARP").length === 1 && r.nodes.slice(0, k).every((n) => flat(n, p) <= EXIT_CAST);
+    if (one) {
+      t.exitUsed = e;
+      log("PLAN", `kept way out: one warp onto ${fmt(e.block)} from here (out ${(e.ms / 1000).toFixed(1)}s in when kept)`);
+      return r;
+    }
+    if (++e.fails >= EXIT_FAILS) EXITS.splice(EXITS.indexOf(e), 1);
+    log("PLAN", `kept way out onto ${fmt(e.block)} isn't one warp from here now${e.fails >= EXIT_FAILS ? ", forgotten" : ""}`);
+    return null;
+  }
+
+  // a fall or a stall on a walk: remembered for the lobby, and once it's a spot to keep out of, the kept routes and
+  // walks through it are dropped (zones.vet) and no route through it is kept again
+  function snagAt(at, why) {
+    // nor at the goal: a slip off the den roof once there would bar the claim spot (11-12 goblin)
+    if (flat(at, t.executed[0]) < SNAG_START_CLEAR || d3(at, opts.walk) < SNAG_GOAL_CLEAR) return;
+    const k = zones.learnSnag(at, why);
+    if (!k.fresh) {
+      if (!k.on) log("PLAN", `walk ${why} ${fmt(at)} (${k.hits}x this lobby), kept out of if it happens again`);
+      return;
+    }
+    log("PLAN", `walks ${why} ${fmt(at)} ${k.hits}x this lobby: keeping out of it, kept routes through it are dropped`);
+    refreshZones(true);
+    forgetPaths();
+  }
+
+  function walkedClean(sg) {
+    const n = zones.passSnags(sg.nodes, sg.startP || sg.nodes[0]);
+    if (!n) return;
+    log("PLAN", `walked cleanly through ${n} spot(s) kept out of before: open again`);
+    refreshZones(true);
+  }
+
   function stuckFail(sg, p) {
     const why = `not ${STUCK_RADIUS} from (${sg.moved.p.x.toFixed(1)}, ${sg.moved.p.y.toFixed(1)}, ${sg.moved.p.z.toFixed(1)}) in ${SEG_STUCK_MS / 1000}s`;
+    // a walk restarted after a grapple hop starts wherever the hop left us: a stall there is the hop's, not the spot's
+    if (sg.hopAt && Date.now() - sg.hopAt < HOP_STALL_GRACE_MS) log("PLAN", `walk stalled at ${fmt(p)} right after a grapple hop: not learned as a spot to keep out of`);
+    else snagAt(p, "stalled at");
     if (d3(p, sg.moved.p) >= FROZEN) return fail(why);
     t.frozenN = t.frozen && d3(t.frozen, p) < FROZEN ? t.frozenN + 1 : 1;
     t.frozen = { x: p.x, y: p.y, z: p.z };
+    t.frozenWalkAt = { x: p.x, y: p.y, z: p.z, at: Date.now() };
     const res = fail(why);
     if (t.frozenN >= 2 && (t.nudges || 0) < NUDGES) startNudge(p);
     return res;
   }
 
-  function startNudge(p) {
+  function startNudge(p, toward) {
     t.nudges = (t.nudges || 0) + 1;
-    const back = TRAIL.slice().reverse().find((n) => d3(n, p) >= 2 && d3(n, p) <= 12);
+    const back = toward ? null : TRAIL.slice().reverse().find((n) => d3(n, p) >= 2 && d3(n, p) <= 12);
     const k = t.nudges * 2.1;
-    const aim = back || { x: p.x + Math.cos(k) * 4, y: p.y, z: p.z + Math.sin(k) * 4 };
+    const aim = toward || back || { x: p.x + Math.cos(k) * 4, y: p.y, z: p.z + Math.sin(k) * 4 };
     rotation.generalRotateToVec(aim.x, aim.y + 1.6, aim.z);
     t.mode = "nudge";
     t.nudge = { at: Date.now(), from: { x: p.x, y: p.y, z: p.z } };
-    log("ROUTE", `frozen at ${fmt(p)} for the ${t.frozenN === 2 ? "second" : `${t.frozenN}th`} walk: jumping toward ${fmt(aim)}${back ? " (where we came from)" : ""} to get loose`);
+    if (!toward && t.frozenN >= 2) log("ROUTE", `frozen at ${fmt(p)} for the ${t.frozenN === 2 ? "second" : `${t.frozenN}th`} walk: jumping toward ${fmt(aim)}${back ? " (where we came from)" : ""} to get loose`);
+    else log("ROUTE", `nudge ${t.nudges}/${NUDGES} from ${fmt(p)}: jumping toward ${fmt(aim)}${back ? " (where we came from)" : ""}`);
   }
 
   function nudgeTick() {
@@ -1120,9 +1384,10 @@ module.exports = function createTravel(opts) {
     if (route.final || route.kind === "bare" || !terrain.keep(log)) return;
     const end = route.nodes[route.nodes.length - 1];
     const from = { x: end.x, y: end.y, z: end.z };
-    if (cachedPath(from)) return;
-    const job = terrain.search(from, opts.walk, avoidWalk, log);
-    if (job) t.prefetch = { job, began: Date.now(), from };
+    const goal = coarseGoal(from);
+    if (cachedPath(from, goal)) return;
+    const job = terrain.search(from, goal, avoidWalk, log);
+    if (job) t.prefetch = { job, began: Date.now(), from, goal };
   }
 
   function stepPrefetch() {
@@ -1135,7 +1400,7 @@ module.exports = function createTravel(opts) {
     if (!res) return;
     t.prefetch = null;
     log("TERRAIN", `searched ahead from where this leg ends ${fmt(pf.from)}: ${res.reached ? "reached the goal" : "as close as the recorded blocks go"}, ${res.nodes.length} steps, ${res.expanded} looked at in ${Date.now() - pf.began}ms`);
-    if (res.nodes.length) keepPath({ nodes: res.nodes, reached: res.reached, at: Date.now() });
+    if (res.nodes.length) keepPath({ nodes: res.nodes, reached: res.reached, at: Date.now() }, pf.goal);
   }
 
   // inside a no-cast zone: drop every item use and keep teleport items out of hand. the slot we swapped from comes
@@ -1194,9 +1459,14 @@ module.exports = function createTravel(opts) {
     const zn = t.zones.find((z) => z.noLand && z.kind === "box" && (zones.contains(z, s) || zones.contains(z, lp)));
     if (!zn) return zones.blocking(t.zones, lp, "noLand") ? null : l;
     if (zones.contains(zn, p)) return null;
-    const a = opts.approach && opts.approach();
+    const a0 = opts.approach && opts.approach();
+    // the way in reached this trip: walk on from it, as before, rather than aim warps at the zone's edge instead
+    if (a0 && t.approachDone && !approachBad(a0)) return null;
+    const a = a0 && !approachBad(a0) ? a0 : null;
     if (a) {
       const ap = { x: a.x + 0.5, y: a.y + 1, z: a.z + 0.5 };
+      // reached once this trip: never warped back to (the walk on from it went off that way)
+      if (!from && d3(ap, p) <= EDGE_REACHED) t.approachDone = true;
       if (!zones.blocking(t.zones, ap, "noLand") && !zones.blocking(t.zones, ap, "noCast")) {
         if (!t.approachLogged) log("TRAVEL", `goal is inside ${zn.name}, warps aim for its approach ${fmt(a)}, then walk`);
         t.approachLogged = true;
@@ -1230,6 +1500,7 @@ module.exports = function createTravel(opts) {
     t.misses[missKey(kind, q)] = { x: p.x, z: p.z, until: Date.now() + (ms || MISS_MS) };
   }
   function missed(kind, q, from) {
+    if (kind === "it" && itPitNear(q)) return true;
     const m = t.misses[missKey(kind, q)];
     return !!m && Date.now() < m.until && flat(m, from || player.pos()) < MISS_MOVE;
   }
@@ -1262,7 +1533,7 @@ module.exports = function createTravel(opts) {
           last.nodes.push(n);
           last.target = supportOf(n);
           last.est += IT_HOP_S * IT_PACE.ratio;
-        } else segs.push({ kind: "it", nodes: [n], target: supportOf(n), est: IT_HOP_S * IT_PACE.ratio, fallback: n.fallback ? { kind: "warp", node: n.fallback, castAt: prev } : null });
+        } else segs.push({ kind: "it", nodes: [n], target: supportOf(n), est: IT_HOP_S * IT_PACE.ratio, fallback: n.fallback ? { kind: "warp", node: n.fallback, castAt: n.castAt || prev } : null });
         prev = n;
         continue;
       }
@@ -1361,23 +1632,35 @@ module.exports = function createTravel(opts) {
     }
     if (known) Object.assign(box, { done: true, status: "found", ms: 0, nodes: soft.nodes });
     const goal = { x: target.x, y: target.y, z: target.z };
+    const dead = kind === "walk" && info.final && !walkOnlyAt(p) && d3(p, target) <= WALK_DEAD_RANGE ? WALK_DEAD.find((w) => d3(w.goal, goal) <= WALK_DEAD_GOAL && w.n >= WALK_DEAD_AFTER) : null;
+    if (dead && !known) {
+      if (!t.walkDeadSaid) log("PLAN", `no walk asked to ${info.label} ${fmt(target)}: ${dead.n} walks to it found no path this lobby`);
+      t.walkDeadSaid = true;
+      return null;
+    }
     const start = kind === "ether"
       ? () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
       : kind === "it"
         ? () => transmission.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
         : () => nav.findPathAsync(fromArg, goal, { allowEtherwarp: false });
-    if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS, priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
+    if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
     while (!box.done) yield;
-    if (kind === "it" && box.nodes && box.nodes.length && !known) box.nodes = [{ x: p.x, y: p.y, z: p.z, type: "WALK" }, ...box.nodes.map((st) => ({ x: st.x, y: st.y, z: st.z, type: st.type === "WALK" || st.type === "JUMP" ? "WALK" : "IT" }))];
+    if (kind === "it" && box.nodes && box.nodes.length && !known) box.nodes = [{ x: p.x, y: p.y, z: p.z, block: supportAt(p), type: "WALK" }, ...box.nodes.map(itNode)];
     const what = `${kind === "ether" ? "etherwarp route" : kind === "it" ? "instant transmission route" : "walk"} to ${info.label} ${fmt(target)}`;
+    info.status = box.status;
     if (!box.nodes || !box.nodes.length) {
       if (!from && kind === "ether" && UNSTANDABLE.test(String(box.error || ""))) t.unstandable = { x: p.x, y: p.y, z: p.z };
+      if (kind === "walk" && info.final && box.status === "no_path" && d3(p, target) <= WALK_DEAD_RANGE) {
+        const w = WALK_DEAD.find((q) => d3(q.goal, goal) <= WALK_DEAD_GOAL) || (WALK_DEAD.push({ goal, n: 0 }), WALK_DEAD[WALK_DEAD.length - 1]);
+        w.n++;
+      }
       markMiss(kind, target, box.status === "not_ready" ? NOT_READY_MS : MISS_MS, from);
       log("PLAN", `no ${what}${from ? " (next leg)" : ""} from ${d3(p, target).toFixed(1)} out (${box.status}${box.error ? `: ${box.error}` : ""}) after ${box.ms}ms`);
       return null;
     }
     // something leads on from here, even if it's turned down: not a pocket to back out of
     if (!from) t.foundFrom = { x: p.x, y: p.y, z: p.z };
+    if (kind === "walk" && info.final) for (let i = WALK_DEAD.length - 1; i >= 0; i--) if (d3(WALK_DEAD[i].goal, goal) <= WALK_DEAD_GOAL) WALK_DEAD.splice(i, 1);
     const route = makeRoute(box.nodes, { kind, purpose, target, ...info }, from);
     const straight = d3(p, target);
     const putBack = () => (t.soft[softKey] = { at: Date.now(), from: { x: p.x, y: p.y, z: p.z }, nodes: box.nodes });
@@ -1385,6 +1668,12 @@ module.exports = function createTravel(opts) {
     if (kind === "walk" && route.length > Math.max(straight * ratio, straight + DETOUR_EXTRA)) {
       // the only way to the goal (jungle: the temple's maze, walk only) is taken however long it is
       const only = info.final && (walkOnlyAt(p) || !warpTarget(p));
+      const way = only && !walkOnlyAt(p) && opts.approach && opts.approach();
+      const atWay = way && d3({ x: way.x + 0.5, y: way.y + 1, z: way.z + 0.5 }, p) <= EDGE_REACHED ? way : null;
+      if (atWay && !approachBad(atWay)) {
+        APPROACH_BAD.push({ x: atWay.x, y: atWay.y, z: atWay.z });
+        log("PLAN", `the way in at ${fmt(atWay)} walks the long way round to the goal (${route.length.toFixed(0)} for ${straight.toFixed(0)} straight): not aimed for again this lobby`);
+      }
       if (!only) {
         // too long even for a relaxed round: don't ask again (goblin 21:26: an 8x walk re-asked at ~1s a round)
         const hopeless = route.length > Math.max(straight * DETOUR_RATIO_RELAXED, straight + DETOUR_EXTRA);
@@ -1420,6 +1709,20 @@ module.exports = function createTravel(opts) {
       return null;
     }
     let bad = zones.vet(route.nodes, t.zones, p, !info.final && strict);
+    // a spot walks fell off is kept out of only while there's another way (11-14 m25R: the one walk down to the jungle
+    // guardian fell 3x at (392, 110, 530), then every route was refused and the trip went back and forth 90 out):
+    // a strict round counts it as a broken preference, the relaxed round after an empty one walks through it
+    if (bad && bad.zone.snag) {
+      if (strict) {
+        t.softRejects++;
+        putBack();
+        log("PLAN", `${what} found in ${box.ms}ms but ${bad.why} at ${fmt(route.nodes[bad.i])}, not taking it while there may be another way`);
+        return null;
+      }
+      const through = bad;
+      bad = zones.vet(route.nodes, t.zones.filter((zn) => !zn.snag), p, !info.final && strict);
+      if (!bad) log("PLAN", `${what}: ${through.why} at ${fmt(route.nodes[through.i])}, but no way round it was found, walking through it`);
+    }
     // only a later warp lands somewhere it can't (jungle: the 6th warp toward the edge landed in the bomb zone): the
     // warps before it are a leg part way when they get far enough
     const hopType = kind === "it" ? "IT" : "ETHERWARP";
@@ -1439,7 +1742,9 @@ module.exports = function createTravel(opts) {
       return null;
     }
     log("PLAN", `${what}${from ? " (next leg)" : ""} found in ${box.ms}ms (${describe(route)})${route.relaxed && purpose !== "manawalk" ? ", dead ends, doubling back and long walks allowed after an empty round" : ""}`);
-    if (kind === "ether" && purpose !== "better" && !info.keepWarps) return yield* mixInIt(yield* walkShortWarps(yield* smoothDetours(route, from), info, from), from);
+    const frozeHere = t.frozenWalkAt && d3(from || p, t.frozenWalkAt) <= FROZEN_KEEP_WARPS && Date.now() - t.frozenWalkAt.at < FROZEN_KEEP_MS;
+    if (frozeHere && kind === "ether" && purpose !== "better" && !info.keepWarps) log("PLAN", `${what}: a walk froze ${d3(from || p, t.frozenWalkAt).toFixed(1)} from here, keeping its warps as planned`);
+    if (kind === "ether" && purpose !== "better" && !info.keepWarps && !frozeHere) return cutBackWalks(yield* mixInIt(yield* walkPastBackWarps(yield* walkShortWarps(yield* smoothDetours(route, from), info, from), from), from));
     return route;
   }
 
@@ -1455,6 +1760,16 @@ module.exports = function createTravel(opts) {
     return box.costs;
   }
 
+  // a stall is the walker snagging a corner, not a way that's gone: forgetting every kept route through one made each
+  // later trip plan afresh round the far side (11-17 m143BC guardian stairs, jungle 25s -> 35-47s, then 2 fails)
+  function vetKept(nodes, p, mem) {
+    const bad = zones.vet(nodes, t.zones, p);
+    if (!bad || !bad.zone.stall) return bad;
+    const rest = zones.vet(nodes, t.zones.filter((zn) => !zn.stall), p);
+    if (!rest) log("PLAN", `kept route (used ${mem.uses}x) ${bad.why} at ${fmt(nodes[bad.i])}: walking through it, a stall there costs seconds`);
+    return rest;
+  }
+
   // a kept route from here (checked again: zones, landings still standing)
   // a kept route that starts (or passes) up to FAR_JOIN off: a walk or warp onto it, then the route from there
   function* farJoin(purpose, p, hit) {
@@ -1467,51 +1782,78 @@ module.exports = function createTravel(opts) {
       log("PLAN", "no way onto that kept route from here, planning instead");
       return null;
     }
-    const route = makeRoute([...conn.nodes, ...hit.nodes], { kind: "replay", label: "kept route", final: true, mem: hit.route, joinedFar: true });
-    const bad = zones.vet(route.nodes, t.zones, p);
+    const route = makeRoute([...conn.nodes, ...keptJumps(hit.nodes)], { kind: "replay", label: "kept route", final: true, mem: hit.route, joinedFar: true });
+    const bad = vetKept(route.nodes, p, hit.route);
     if (bad) {
       routemem.forget(hit.route);
       log("PLAN", `kept route from here dropped: ${bad.why}`);
       return null;
     }
     log("PLAN", `replaying a kept route from its node ${hit.at} after ${conn.nodes.length} nodes onto it (${describe(route)}, arrived in ${(hit.route.ms / 1000).toFixed(1)}s when kept)`);
-    return route;
+    // joined from off the route the same warp-then-walk-back can be in it (11-14 17:15 from the loot spot)
+    return yield* walkPastBackWarps(route);
   }
 
   function* replay(purpose, from) {
     const p = from || player.pos();
+    const lost = exploreLost();
+    if (lost) {
+      t.exploring = false;
+      t.exploreBack = true;
+      log("PLAN", `the fresh look ${lost}: back onto the kept route it looked past (${(t.explored.ms / 1000).toFixed(1)}s when kept)`);
+    }
     if (t.exploring || missed("replay", opts.walk, from)) return null;
-    // far off a kept route only on the trip's first round from where we stand: later rounds are mid-trip
-    const far = !from && purpose === "main" && t.rounds === 0 && !t.route;
+    // far off a kept route only on the trip's first round from where we stand (later rounds are mid-trip), or right
+    // after a fresh look gave up
+    const far = !from && purpose === "main" && ((t.rounds === 0 && !t.route) || t.exploreBack);
+    if (far) t.exploreBack = false;
+    routemem.setWarpCost(warpPenalty());
     const hit = routemem.find(opts.walk, p, landable, log, GOAL_SLACK, { far, skip: t.farSkip });
     if (!hit) return null;
     if (hit.gap > routemem.JOIN_RANGE) return yield* farJoin(purpose, p, hit);
     // a slow kept route is always replayed first, so a faster way is never found: plan afresh once instead, and the
     // faster of the two is what's kept (00:13 divan: a 19-warp 38.6s zigzag replaced the 10.4s one after a reload)
     const straight = d3(hit.nodes[0], opts.walk);
-    if (!from && !hit.route.explored && hit.route.ms / 1000 > straight / EXPLORE_BPS) {
-      hit.route.explored = true;
+    // explored holds the warp price it was looked past under (true: before 11-11), so a new price looks again once
+    const exploreBps = manaInHand() ? EXPLORE_BPS_FULL : EXPLORE_BPS;
+    const prices = Array.isArray(hit.route.explored) ? hit.route.explored : typeof hit.route.explored === "number" ? [hit.route.explored] : [];
+    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const exploreKey = `${lobby}|${Math.round(opts.walk.x)},${Math.round(opts.walk.y)},${Math.round(opts.walk.z)}`;
+    const explores = EXPLORED.get(exploreKey) || 0;
+    if (!from && opts.slowExplore !== false && !prices.includes(warpPenalty()) && explores < EXPLORE_PER_LOBBY && hit.route.ms / 1000 > straight / exploreBps) {
+      hit.route.explored = prices.concat(warpPenalty());
+      EXPLORED.set(exploreKey, explores + 1);
+      t.lookedPast = hit.route;
+      t.explored = hit.route;
       t.exploring = true;
-      log("PLAN", `kept route took ${(hit.route.ms / 1000).toFixed(1)}s for ${straight.toFixed(0)} blocks, slower than ${EXPLORE_BPS} b/s: planning afresh once to look for a faster one`);
+      log("PLAN", `kept route took ${(hit.route.ms / 1000).toFixed(1)}s for ${straight.toFixed(0)} blocks, slower than ${exploreBps} b/s: planning afresh once to look for a faster one`);
       return null;
     }
     if (!from && purpose === "main" && t.rounds === 0 && hit.at === 0 && hit.route.uses % EXPLORE_EVERY === 0 && routemem.poolSize(hit.route) < routemem.POOL_MAX) {
       const aside = yield* stepAside(p);
       if (aside) {
+        t.explored = hit.route;
         t.exploring = true;
         log("PLAN", `kept route used ${hit.route.uses}x: a few steps aside, then planning afresh for another way to keep`);
         return aside;
       }
     }
-    const route = makeRoute(hit.nodes, { kind: "replay", label: "kept route", final: true, mem: hit.route }, from);
-    const bad = zones.vet(route.nodes, t.zones, p);
+    const route = makeRoute(keptJumps(hit.nodes), { kind: "replay", label: "kept route", final: true, mem: hit.route }, from);
+    const bad = vetKept(route.nodes, p, hit.route);
     if (bad) {
       routemem.forget(hit.route);
       log("PLAN", `kept route from here dropped: ${bad.why}`);
       return null;
     }
     log("PLAN", `replaying a kept route from its node ${hit.at} (${describe(route)}, used ${hit.route.uses}x, arrived in ${(hit.route.ms / 1000).toFixed(1)}s when kept)`);
-    return yield* walkShortWarps(route, { label: "kept route", final: true, mem: hit.route }, from);
+    return yield* walkPastBackWarps(yield* walkShortWarps(route, { label: "kept route", final: true, mem: hit.route }, from), from);
+  }
+
+  function exploreLost() {
+    if (!t.exploring || !t.explored || opts.distance() <= EXPLORE_BACK_MIN) return null;
+    if (t.rounds > 0) return `found no route from ${fmt(player.pos())}`;
+    const s = (Date.now() - t.startedAt) / 1000;
+    return s > t.explored.ms / 1000 + EXPLORE_BEHIND_S ? `is ${s.toFixed(1)}s in and still ${opts.distance().toFixed(0)} out` : null;
   }
 
   function* stepAside(p) {
@@ -1530,12 +1872,12 @@ module.exports = function createTravel(opts) {
   // where along the way the next leg should head, from the recorded terrain: the furthest point of the search's path
   // that's loaded and within FRONTIER_MAX
   // one search per trip: later legs carry on along the same path while they start near it
-  function cachedPath(p) {
-    const own = t.coarse && Date.now() - t.coarse.at <= COARSE_KEEP_MS ? joinPath(t.coarse, p) : null;
+  function cachedPath(p, goal = opts.walk) {
+    const own = t.coarse && Date.now() - t.coarse.at <= COARSE_KEEP_MS && d3(t.coarse.goal || opts.walk, goal) <= GOAL_SLACK ? joinPath(t.coarse, p) : null;
     if (own) return own;
     // an earlier trip's search to the same goal under the same zones
     for (const c of coarseKept) {
-      if (c.ahead || c.zonesKey !== t.zonesKey || d3(c.goal, opts.walk) > GOAL_SLACK) continue;
+      if (c.ahead || c.zonesKey !== t.zonesKey || d3(c.goal, goal) > GOAL_SLACK) continue;
       const rest = joinPath(c, p);
       if (!rest) continue;
       t.coarse = { ...c, at: Date.now() };
@@ -1543,6 +1885,7 @@ module.exports = function createTravel(opts) {
       return rest;
     }
     // planned ahead toward the area's scanner point: only from its start, and only for this leg
+    if (goal !== opts.walk) return null;
     for (const c of coarseKept) {
       if (!c.ahead || d3(c.goal, opts.walk) > AHEAD_GOAL_SLACK || flat(c.nodes[0], p) > COARSE_JOIN || Math.abs(c.nodes[0].y - p.y) > 6) continue;
       const rest = joinPath(c, p);
@@ -1553,9 +1896,10 @@ module.exports = function createTravel(opts) {
     return null;
   }
 
-  function keepPath(c) {
-    t.coarse = c;
-    const kept = { ...c, goal: { x: opts.walk.x, y: opts.walk.y, z: opts.walk.z }, zonesKey: t.zonesKey };
+  function keepPath(c, goal = opts.walk) {
+    const g = { x: goal.x, y: goal.y, z: goal.z };
+    t.coarse = { ...c, goal: g };
+    const kept = { ...c, goal: g, zonesKey: t.zonesKey };
     const same = coarseKept.findIndex((k) => !k.ahead && k.zonesKey === kept.zonesKey && d3(k.goal, kept.goal) <= 2.5 && flat(k.nodes[0], c.nodes[0]) <= COARSE_JOIN);
     if (same >= 0) coarseKept.splice(same, 1);
     coarseKept.push(kept);
@@ -1564,7 +1908,8 @@ module.exports = function createTravel(opts) {
 
   function forgetPaths() {
     t.coarse = null;
-    for (let i = coarseKept.length - 1; i >= 0; i--) if (d3(coarseKept[i].goal, opts.walk) <= (coarseKept[i].ahead ? AHEAD_GOAL_SLACK : GOAL_SLACK)) coarseKept.splice(i, 1);
+    const way = coarseGoal(player.pos());
+    for (let i = coarseKept.length - 1; i >= 0; i--) if (d3(coarseKept[i].goal, opts.walk) <= (coarseKept[i].ahead ? AHEAD_GOAL_SLACK : GOAL_SLACK) || d3(coarseKept[i].goal, way) <= GOAL_SLACK) coarseKept.splice(i, 1);
   }
 
   function joinPath(c, p) {
@@ -1583,10 +1928,26 @@ module.exports = function createTravel(opts) {
     return rest;
   }
 
+  // with the goal inside a no-landing box that has a way in, the recorded blocks are searched toward that way in: 11-12
+  // jungle searched toward the guardian, warped onto the temple's walled east side and stood 10-13s with no route
+  function coarseGoal(p) {
+    const s = opts.walk;
+    // the way in isn't loaded from the nucleus (11-12: the first plan then warped onto the walled east side every trip)
+    const a = (opts.approach && opts.approach()) || (opts.approachPoint && opts.approachPoint());
+    if (!a || approachBad(a) || t.approachDone) return s;
+    const lp = { x: opts.landing().x + 0.5, y: opts.landing().y + 1, z: opts.landing().z + 0.5 };
+    const zn = t.zones.find((z) => z.noLand && z.kind === "box" && (zones.contains(z, s) || zones.contains(z, lp)));
+    const ap = { x: a.x + 0.5, y: a.y + 1, z: a.z + 0.5 };
+    if (!zn || zones.contains(zn, p) || d3(ap, p) <= EDGE_REACHED) return s;
+    if (!t.coarseApproachLogged) log("TERRAIN", `searching toward the way into ${zn.name} ${fmt(a)}, not the goal inside it`);
+    t.coarseApproachLogged = true;
+    return ap;
+  }
+
   function* coarse(from) {
     if (!terrain.keep(log)) return null;
-    const p = from || player.pos(), s = opts.walk;
-    let nodes = cachedPath(p);
+    const p = from || player.pos(), s = coarseGoal(p);
+    let nodes = cachedPath(p, s);
     if (!nodes) {
       const job = terrain.search(p, s, avoidWalk, log);
       if (!job) return null;
@@ -1602,7 +1963,7 @@ module.exports = function createTravel(opts) {
       }
       log("TERRAIN", `search ${res.reached ? "reached the goal" : "got as close as the recorded blocks go"}: ${res.nodes.length} steps, ${res.expanded} looked at in ${Date.now() - began}ms${res.why ? ` (${res.why})` : ""}`);
       nodes = res.nodes;
-      if (nodes.length) keepPath({ nodes, reached: res.reached, at: Date.now() });
+      if (nodes.length) keepPath({ nodes, reached: res.reached, at: Date.now() }, s);
     }
     const res = { nodes };
     let pick = null, walked = 0;
@@ -1611,7 +1972,7 @@ module.exports = function createTravel(opts) {
       if (walked > 2 * FRONTIER_MAX) break;
       const n = res.nodes[i];
       // a point whose straight line clips the den would only get a planner route through it
-      if (d3(n, p) <= FRONTIER_MAX && !unloaded({ x: n.x, y: n.y - 1, z: n.z }) && !t.zones.some((zn) => zn.noWalk && zones.entry(p, n, zn) !== null)) pick = n;
+      if (d3(n, p) <= FRONTIER_MAX && !unloaded({ x: n.x, y: n.y - 1, z: n.z }) && !walkCrosses(p, n)) pick = n;
     }
     if (!pick || d3(pick, p) < FRONTIER_MIN || flat(pick, s) >= flat(p, s)) return null;
     // the recorded blocks run through the caves: heading down there for a goal far above is the long way (22:53 goblin,
@@ -1665,7 +2026,7 @@ module.exports = function createTravel(opts) {
         const c = tasks[i++];
         const spot = openFloor(Math.floor(c.x), Math.floor(c.z), Math.floor(c.y0), minFeet, windowY);
         if (!spot || flat(spot, s) < 8 || found.some((f) => flat(f, spot) < SAME_SPOT)) continue;
-        if (avoidWalk(spot) || t.zones.some((zn) => zn.noWalk && zones.entry(p, spot, zn) !== null)) {
+        if (avoidWalk(spot) || walkCrosses(p, spot)) {
           avoided++;
           continue;
         }
@@ -1758,7 +2119,9 @@ module.exports = function createTravel(opts) {
         const L = warpTarget(from);
         edged = !!(L && L.edge);
         if (!L) break;
-        if (!(missed("ether", L, from) || (L.edge && (unloaded(L) || d3(L, p) > PLANNER_RANGE)))) {
+        // after an empty round the way in is asked a little past the usual range (11-12: stood 18s at 91.2 out of it)
+        const range = L.edge && t.rounds >= 1 ? PLANNER_RANGE * EDGE_RANGE_STRETCH : PLANNER_RANGE;
+        if (!(missed("ether", L, from) || (L.edge && (unloaded(L) || d3(L, p) > range)))) {
           asked++;
           const r = yield* ask(purpose, "ether", L, { final: !L.edge, label: L.edge ? L.label : "the goal" }, from);
           if (r) return r;
@@ -1770,9 +2133,14 @@ module.exports = function createTravel(opts) {
     };
     if (purpose !== "better" && !t.finishByIt && !(t.route && t.route.kind === "replay" && !from)) {
       const r = yield* replay(purpose, from);
-      if (r) return r.kind === "replay" ? yield* mixInIt(yield* smoothDetours(r, from), from) : r;
+      if (r) return r.kind === "replay" ? cutBackWalks(yield* mixInIt(yield* smoothDetours(r, from), from)) : r;
     }
     if (purpose === "better") return warps ? yield* warpGoal() : null;
+    if (purpose === "main" && !from && warps && t.rounds === 0 && !t.exitTried) {
+      t.exitTried = true;
+      const ex = yield* keptExit(purpose);
+      if (ex) return ex;
+    }
     const walkable = d <= WALK_PLAN_RANGE && !unloaded(s) && !missed("walk", s, from);
     const goalSupport = supportAt(s);
     const itOpen = itAt(p) && itCheap(p, s);
@@ -1780,9 +2148,23 @@ module.exports = function createTravel(opts) {
       log("PLAN", `no instant transmission to the goal: ${d3(p, s).toFixed(0)} out (over ${IT_SHORT}) and the straight line there isn't open`);
       t.itClosedLogged = true;
     }
-    const itGoal = itOpen ? function* () {
-      const planned = missed("it", goalSupport, from) ? null : yield* ask(purpose, "it", goalSupport, { final: true, label: "the goal" }, from);
-      return planned || blindIt(from);
+    // with a route already in hand the IT planner gets a short wait: 96% of its routes come in under 300ms, its misses
+    // ran the full 3s (goblin den roof 11-17: a 45ms warp route stood 3s behind one, then a blind IT failed 4-6s)
+    const itGoal = itOpen ? function* (best) {
+      const info = { final: true, label: "the goal", maxMs: best ? IT_WAIT_WITH_ROUTE_MS : 0 };
+      const planned = missed("it", goalSupport, from) ? null : yield* ask(purpose, "it", goalSupport, info, from);
+      if (planned) return planned;
+      if (best && info.status === "timeout") {
+        log("PLAN", `no instant transmission route to the goal within ${IT_WAIT_WITH_ROUTE_MS}ms, taking the ${best.warps ? "warp" : "walk"} in hand`);
+        return null;
+      }
+      const bad = blindBadAt(from || p, goalSupport);
+      if (bad) {
+        if (!t.blindBadLogged) log("PLAN", `no instant transmission for the whole trip: one from ${fmt(bad.from)} to here gave up this lobby`);
+        t.blindBadLogged = true;
+        return null;
+      }
+      return blindIt(from);
     } : null;
     const toGoal = yield* walkFirst(walkable ? () => ask(purpose, "walk", s, { final: true, label: "the goal" }, from) : null, warps ? warpGoal : null, itGoal);
     if (toGoal) return toGoal;
@@ -1830,7 +2212,7 @@ module.exports = function createTravel(opts) {
     if (purpose === "main" && !hops.found && d > BARE_HOP) {
       const k = BARE_HOP / d;
       const bare = { x: p.x + (s.x - p.x) * k, y: p.y, z: p.z + (s.z - p.z) * k };
-      if (!t.zones.some((zn) => zn.noWalk && zones.entry(p, bare, zn) !== null) && !missed("bare", bare)) {
+      if (!walkCrosses(p, bare) && !missed("bare", bare)) {
         markMiss("bare", bare);
         return { kind: "bare", label: "bare 100 hop", final: false, nodes: [p, bare], segs: [{ kind: "bare", target: bare }], length: BARE_HOP, warps: 0, est: BARE_HOP / WALK_BPS };
       }
@@ -1882,6 +2264,62 @@ module.exports = function createTravel(opts) {
       if (straight >= MIN_WARP_HOP && cut >= SHORTCUT_MIN) best = { k: i0 + k, node: ahead[k], block: supportOf(w), cut, straight, walked: cost[k] };
     }
     return best;
+  }
+
+  // the route left from the piece under way: its nodes in order, warp and IT landings included
+  function restNodes(r) {
+    const out = [];
+    for (let k = t.seg; k < r.segs.length; k++) {
+      const x = r.segs[k];
+      if (x.kind === "warp") out.push(x.node);
+      else if ((x.kind === "walk" || x.kind === "it") && x.nodes) out.push(...x.nodes);
+      else return null;
+    }
+    return out;
+  }
+
+  function skipAhead(p) {
+    const r = t.route;
+    if (typeof etherwarp.canReach !== "function" || r.kind === "it" || r.kind === "bare" || r.manaWalk || walkOnly()) return false;
+    if (manaLeft() < manaCost() * (1 + MANA_RESERVE_WARPS)) return false;
+    const left = restNodes(r);
+    if (!left || left.length < 2) return false;
+    const rest = [{ x: p.x, y: p.y, z: p.z, type: "WALK" }, ...left];
+    const warp = ETHER_S + warpPenalty();
+    // which piece each node belongs to: a walk's nodes share one, every warp and IT landing starts its own
+    const hop = (q) => q.type === "ETHERWARP" || q.type === "IT";
+    const piece = [0];
+    for (let k = 1; k < rest.length; k++) piece.push(piece[k - 1] + (hop(rest[k]) || k === 1 || hop(rest[k - 1]) ? 1 : 0));
+    const checked = [];
+    let best = null;
+    for (let k = rest.length - 1; k >= 2 && checked.length < SKIP_SIGHT_CHECKS; k--) {
+      const n = rest[k], straight = d3(p, n);
+      if (straight > SKIP_RANGE || straight < SKIP_MIN_HOP) continue;
+      const span = rest.slice(0, k + 1);
+      const save = estimate(span) + span.filter((q) => q.type === "ETHERWARP").length * warpPenalty() - warp + Math.max(0, piece[k] - 1) * SKIP_PIECE_S;
+      if (save < SKIP_MIN_S) continue;
+      const b = n.block || supportOf(n);
+      if (unloaded(b) || walkOnlyAt(n) || zones.blocking(t.zones, n, "noLand") || zones.blocking(t.zones, n, "noVia")) continue;
+      if (checked.some((q) => d3(q, n) < SKIP_SIGHT_APART)) continue;
+      checked.push(n);
+      if (!best || save > best) best = save;
+      if (!etherwarp.canReach(b.x, b.y, b.z)) continue;
+      const landing = { x: n.x, y: n.y, z: n.z, block: b, type: "ETHERWARP" };
+      const route = makeRoute([rest[0], landing, ...rest.slice(k + 1)], { kind: r.kind, purpose: r.purpose, target: r.target, label: r.label, final: r.final, mem: r.mem, longWay: r.longWay, blind: r.blind });
+      if (zones.vet(route.nodes, t.zones, p, !route.final)) continue;
+      route.relaxed = r.relaxed;
+      if (route.segs[0]) route.segs[0].skipChecked = true;
+      const pieces = r.segs.length - t.seg - (route.segs.length - 1);
+      const next = t.next, tries = t.nextTries;
+      log("ROUTE", `skip-ahead: one warp onto ${fmt(b)} (${straight.toFixed(0)} straight) instead of ${k - 1} node(s)/${Math.max(1, pieces)} piece(s) of ${r.label}, ~${save.toFixed(1)}s quicker`);
+      startRoute(route);
+      t.next = next;
+      t.nextTries = tries;
+      t.acct.skips = (t.acct.skips || 0) + 1;
+      return true;
+    }
+    if (checked.length) log("ROUTE", `skip-ahead from ${fmt(p)}: none of ${checked.length} node(s) worth it (up to ~${best.toFixed(1)}s) in sight`);
+    return false;
   }
 
   // one warp onto the candidate, the rest of the route as it was after it
@@ -2004,6 +2442,14 @@ module.exports = function createTravel(opts) {
 
   function deliver(route, purpose, ms, forRoute) {
     if (purpose === "next") {
+      // its leg ended while it was being planned: taken now if it starts where we stand, not thrown away for a fresh
+      // round to plan the same thing again (goblin 11-12: 1.4s of next leg, then 0.8s planning it again)
+      if (route && forRoute && !t.route && forRoute === t.endedRoute && t.mode === "plan") {
+        t.next = route;
+        if (takeNext()) return log("PLAN", `${route.label} (next leg) came in just after the last leg ended, taking it`);
+        t.next = null;
+        return;
+      }
       // only for the leg it was planned after, and kept until that leg ends
       if (route && forRoute && forRoute === t.route) t.next = route;
       else if (!route && forRoute === t.route) log("PLAN", `no next leg from where this one ends yet (${ms}ms)`);
@@ -2024,6 +2470,14 @@ module.exports = function createTravel(opts) {
         return;
       }
       if (t.rounds >= NATIVE_AFTER && nativeAllowed()) return toNative();
+      // an empty round from a spot the planners call unstandable (an IT hop landing in a pit) only ends by moving
+      // 11-11: inside the temple's bomb zone right after a reload every round is empty too; jumping there helps nothing
+      const pitHere = t.unstandable && d3(t.unstandable, p) < 2 && !castBlocked(p);
+      if (pitHere && t.rounds >= 2 && (t.nudges || 0) < NUDGES) {
+        t.acct.noRoute++;
+        log("WARN", `no route from ${fmt(p)} for ${t.rounds} rounds, jumping loose before looking again`);
+        return startNudge(p);
+      }
       const wait = Math.min(RETRY_MAX_MS, RETRY_MS * t.rounds);
       t.widen = Math.min(MAX_WIDEN, t.widen + 1);
       t.mode = "wait";
@@ -2186,6 +2640,7 @@ module.exports = function createTravel(opts) {
     if (/no landing on|couldn't land on/.test(why)) t.warpMiss = { x: p.x, y: p.y, z: p.z, at: Date.now() };
     noteWalked();
     log(soft ? "ROUTE" : "WARN", `route (${r.label}) ${soft ? "set aside" : "dropped"} at ${fmt(p)} ${opts.distance().toFixed(1)} out: ${why}`);
+    if (r.label === "kept way out" && t.exitUsed && ++t.exitUsed.fails >= EXIT_FAILS && EXITS.includes(t.exitUsed)) EXITS.splice(EXITS.indexOf(t.exitUsed), 1);
     // the way onto a far-off kept route broke, not the route: set it aside for this trip
     const onMem = r.mem && r.mem.nodes.some((n) => d3(n, p) <= routemem.JOIN_RANGE * 2);
     if (r.mem && !soft && r.joinedFar && !onMem) {
@@ -2208,6 +2663,7 @@ module.exports = function createTravel(opts) {
     if (t.seg < t.route.segs.length) return "moving";
     const r = t.route;
     t.route = null;
+    t.endedRoute = r;
     t.mode = "plan";
     if (!opts.arrived() && startCreep()) {
       log("ROUTE", `${r.label} done at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out: creeping the rest`);
@@ -2254,6 +2710,7 @@ module.exports = function createTravel(opts) {
     if (hop) return walkOnAfterHop(sg, hop === "landed" ? "grapple hop landed" : "grapple hop abandoned");
     if (dl <= (more ? NODE_REACHED : END_REACHED) || toWarp) {
       t.executed.push(...sg.nodes);
+      walkedClean(sg);
       return advance();
     }
     // the next leg is ready and starts where this walk ends: carry straight on into it
@@ -2269,6 +2726,7 @@ module.exports = function createTravel(opts) {
     if (settled && nav.finished()) {
       if (dl <= 3) {
         t.executed.push(...sg.nodes);
+        walkedClean(sg);
         return advance();
       }
       return fail(`the walk stopped ${dl.toFixed(1)} short of its end`);
@@ -2312,6 +2770,7 @@ module.exports = function createTravel(opts) {
       // the walk node we fell from: the next round warps back up onto it first, rather than plan on from the bottom
       t.fellFrom = sg.nodes.reduce((b, n) => (flat(n, p) < flat(b, p) ? n : b));
       t.fellAt = Date.now();
+      snagAt(t.fellFrom, "fell off at");
       // set aside, not dropped: the follower slipped off an edge, the route is fine once we're back up on it (23:25
       // divan: its kept 10.4s route was forgotten on a fall by the nucleus, the trip then took 93s)
       return fail(`fell ${under.toFixed(0)} under the walk`, true);
@@ -2319,19 +2778,83 @@ module.exports = function createTravel(opts) {
     const off = offRoute(sg.nodes, p);
     if (off <= OFF_ROUTE) sg.offAt = 0;
     else if (!sg.offAt) sg.offAt = Date.now();
-    else if (Date.now() - sg.offAt > OFF_ROUTE_MS) return fail(`${off.toFixed(1)} off the route`);
+    else if (Date.now() - sg.offAt > OFF_ROUTE_MS) {
+      const closing = Date.now() - t.progressAt < OFF_ROUTE_CLOSING_MS;
+      return fail(`${off.toFixed(1)} off the route${closing && t.route.mem ? ", still getting closer" : ""}`, closing && !!t.route.mem);
+    }
+    const loop = loopedAt(sg, p);
+    if (loop) return loopFail(loop);
     if (d3(p, sg.moved.p) > STUCK_RADIUS) sg.moved = { p, at: Date.now() };
     else if (Date.now() - sg.moved.at > SEG_STUCK_MS) return stuckFail(sg, p);
     return "moving";
   }
 
-  function walkOnAfterHop(sg, why) {
+  // the spot the walk keeps coming back over, or null: samples every LOOP_SAMPLE_MS over the last LOOP_WINDOW_MS
+  function loopedAt(sg, p) {
+    const now = Date.now(), d = opts.distance();
+    const trail = sg.trail || (sg.trail = []);
+    if (trail.length && now - trail[trail.length - 1].at < LOOP_SAMPLE_MS) return null;
+    trail.push({ x: p.x, y: p.y, z: p.z, at: now, d });
+    while (trail.length && now - trail[0].at > LOOP_WINDOW_MS) trail.shift();
+    if (now - trail[0].at < LOOP_SPAN_MS) return null;
+    // a lap swings closer and further every time: progress is a new best in the later half of the window
+    const split = (trail[0].at + now) / 2;
+    const best = (pick) => Math.min(...trail.filter(pick).map((q) => q.d));
+    if (best((q) => q.at < split) - best((q) => q.at >= split) > LOOP_GAIN) return null;
+    let returns = 0, away = false;
+    for (const q of trail) {
+      const dq = d3(q, p);
+      if (dq > STUCK_RADIUS) away = true;
+      else if (away && dq <= LOOP_NEAR) {
+        returns++;
+        away = false;
+      }
+    }
+    if (returns < LOOP_RETURNS) return null;
+    const n = trail.length;
+    const mid = { x: trail.reduce((a, q) => a + q.x, 0) / n, y: trail.reduce((a, q) => a + q.y, 0) / n, z: trail.reduce((a, q) => a + q.z, 0) / n };
+    return { at: mid, returns, secs: (now - trail[0].at) / 1000 };
+  }
+
+  function loopFail(loop) {
+    snagAt(loop.at, "looped back and forth at");
+    return fail(`back over the same spot ${loop.returns + 1}x in ${loop.secs.toFixed(1)}s, no closer to the goal`);
+  }
+
+  // a standable block in sight beside a mined-away landing, nearest first
+  function landingNear(old) {
+    const out = [];
+    for (let dx = -LANDING_SWAP_XZ; dx <= LANDING_SWAP_XZ; dx++) {
+      for (let dz = -LANDING_SWAP_XZ; dz <= LANDING_SWAP_XZ; dz++) {
+        for (let dy = -LANDING_SWAP_DOWN; dy <= LANDING_SWAP_UP; dy++) {
+          const b = { x: old.x + dx, y: old.y + dy, z: old.z + dz };
+          if (unloaded(b) || !landable({ x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5, block: b })) continue;
+          if (!world.isSolid(b) || zones.blocking(t.zones, { x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 }, "noLand")) continue;
+          out.push({ b, d: Math.hypot(dx, dy, dz) });
+        }
+      }
+    }
+    out.sort((a, c) => a.d - c.d);
+    const reach = typeof etherwarp.canReach === "function" ? etherwarp.canReach : null;
+    for (const c of out.slice(0, LANDING_SWAP_CHECKS)) if (!reach || reach(c.b.x, c.b.y, c.b.z)) return c.b;
+    return null;
+  }
+
+  // walked on from the stretch of the walk we came down on, not the nearest node: a kept route's nodes can sit 20
+  // apart on the flat, so a hop onto the middle of one read 10 off (11-12 jungle)
+  function walkOnAfterHop(sg, p0) {
+    const why = p0;
     const p = player.pos();
-    let at = 0;
-    for (let i = 1; i < sg.nodes.length; i++) if (d3(sg.nodes[i], p) < d3(sg.nodes[at], p)) at = i;
-    const off = d3(sg.nodes[at], p);
+    let at = 0, off = d3(sg.nodes[0], p);
+    for (let i = 1; i < sg.nodes.length; i++) {
+      const d = offRoute3([sg.nodes[i - 1], sg.nodes[i]], p);
+      if (d < off - 1e-6) {
+        off = d;
+        at = i;
+      }
+    }
     if (off > OFF_ROUTE) return fail(`${why} ${off.toFixed(1)} off the walk`, true);
-    if (at < sg.nodes.length - 1 && off <= NODE_REACHED) at++;
+    if (at < sg.nodes.length - 1 && d3(sg.nodes[at], p) <= NODE_REACHED) at++;
     let ok = false;
     try {
       nav.stop();
@@ -2340,6 +2863,7 @@ module.exports = function createTravel(opts) {
       log("WARN", `nav.followPath threw (${e})`);
     }
     sg.startedAt = Date.now();
+    sg.hopAt = Date.now();
     sg.moved = { p, at: Date.now() };
     sg.startP = p;
     sg.offAt = 0;
@@ -2379,6 +2903,26 @@ module.exports = function createTravel(opts) {
       const bad = zones.vet([sg.node], t.zones, p);
       if (bad) return fail(bad.why);
       sg.support = supportOf(sg.node);
+      // 11-11 divan: a kept route's landing read void_air; two casts and a step back lost ~7s before a fresh plan
+      const onto = world.blockAt(sg.support.x, sg.support.y, sg.support.z);
+      // void_air is a chunk not loaded yet (11-14: every divan start right after /warp nucleus dropped its kept way out
+      // 40 off for this); only real air is a landing gone
+      if (!sg.tries && /(^|:)void_air$/.test(String(onto))) {
+        if (!sg.voidAt) sg.voidAt = Date.now();
+        if (Date.now() - sg.voidAt < LANDING_LOAD_MS) return "moving";
+      }
+      if (!sg.tries && /(^|:)(void_|cave_)?air$/.test(String(onto))) {
+        const gone = `the warp's landing ${fmt(sg.support)} is ${onto} now${sg.voidAt ? ` after ${((Date.now() - sg.voidAt) / 1000).toFixed(1)}s` : ""}`;
+        const alt = /void_air/.test(String(onto)) ? null : landingNear(sg.support);
+        if (!alt) return fail(gone);
+        const old = sg.support;
+        const mn = t.route.mem && t.route.mem.nodes.find((n) => n.type === "ETHERWARP" && d3(supportOf(n), old) < 0.5);
+        sg.node = { ...sg.node, x: alt.x + 0.5, y: alt.y + 1, z: alt.z + 0.5, block: alt };
+        sg.support = alt;
+        if (mn) Object.assign(mn, { x: alt.x + 0.5, y: alt.y + 1, z: alt.z + 0.5, block: alt });
+        log("ROUTE", `${gone}: landing on ${fmt(alt)} ${world.blockAt(alt.x, alt.y, alt.z)} beside it instead${mn ? ", the kept route moved onto it" : ""}`);
+      }
+      if (sg.voidAt) log("ROUTE", `the warp's landing ${fmt(sg.support)} loaded after ${((Date.now() - sg.voidAt) / 1000).toFixed(1)}s: ${onto}`);
       nav.stop();
       rotation.generalStopRotation();
       rotation.pathFindStopRotation();
@@ -2401,7 +2945,7 @@ module.exports = function createTravel(opts) {
       sg.castFrom = p;
       sg.tries = (sg.tries || 0) + 1;
       castWatchAt = lastCastAt = Date.now();
-      log("ROUTE", `warp onto ${fmt(sg.support)} ${world.blockAt(sg.support.x, sg.support.y, sg.support.z)}, ${d3(p, sg.node).toFixed(1)} away${sg.tries > 1 ? ` (try ${sg.tries})` : ""}`);
+      log("ROUTE", `warp onto ${fmt(sg.support)} ${world.blockAt(sg.support.x, sg.support.y, sg.support.z)}, ${d3(p, sg.node).toFixed(1)} away${sg.tries > 1 ? ` (try ${sg.tries})` : ""}, ${manaNote()}`);
     }
     if (noWarpAt >= sg.startedAt) {
       etherwarp.stop();
@@ -2424,6 +2968,7 @@ module.exports = function createTravel(opts) {
       t.executed.push(sg.node);
       t.warps++;
       noteWarp(sg);
+      noteExit(sg);
       return advance();
     }
     // teleported to right next to the block (the ray hit a neighbouring face): as good as landed
@@ -2435,6 +2980,7 @@ module.exports = function createTravel(opts) {
       t.executed.push({ x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type: "ETHERWARP" });
       t.warps++;
       noteWarp(sg);
+      noteExit(sg);
       return advance();
     }
     if (etherwarp.failed()) {
@@ -2452,7 +2998,7 @@ module.exports = function createTravel(opts) {
         // the aim from where we stand is blocked, not from where the planner stood: step there first (11-03 19:06,
         // 19:11: goblin's walk stopped 2.6 short against a wall and both casts onto (388, 92, 715) went nowhere)
         const at = sg.castAt, off = at ? d3(p, at) : 0;
-        if (!starved && off > CAST_SPOT_EXACT && off <= CAST_SPOT_MAX) {
+        if (!starved && off > CAST_SPOT_EXACT && off <= Math.max(CAST_SPOT_MAX, (sg.node.castBack || 0) + 1)) {
           sg.stepTo = { x: at.x, y: at.y, z: at.z };
           sg.stepAt = Date.now();
           t.castEdging = false;
@@ -2497,17 +3043,41 @@ module.exports = function createTravel(opts) {
       sg.itFrom = p;
       const g = sg.target;
       if (!transmission.travelTo(g.x, g.y, g.z)) return itSegFail(sg, "instant transmission wouldn't start");
-      log("ROUTE", `instant transmission onto (${g.x}, ${g.y}, ${g.z}) from ${fmt(p)}: ${sg.nodes ? sg.nodes.length : t.route.its} teleport(s), ~${(sg.est || t.route.est).toFixed(1)}s`);
+      log("ROUTE", `instant transmission onto (${g.x}, ${g.y}, ${g.z}) from ${fmt(p)}: ${sg.nodes ? sg.nodes.length : t.route.its} teleport(s), ~${(sg.est || t.route.est).toFixed(1)}s, ${manaNote()}`);
       return "moving";
     }
     if (d3(p, sg.itFrom) > 2) t.usedIt = true;
     if (transmission.failed()) return itSegFail(sg, "instant transmission gave up");
+    // 11-11 goblin: a 0.8s mixed hop ran 7.1s before polinex gave up, then its warp landed at once
+    const limit = IT_SEG_MIN_MS + (sg.est || t.route.est) * IT_SEG_SLACK * 1000;
+    if (!transmission.finished() && Date.now() - sg.startedAt > limit) return itSegFail(sg, `instant transmission still going after ${(limit / 1000).toFixed(1)}s`);
     if (!transmission.finished()) return "moving";
     learnItPace(sg);
+    // kept like a warp: one IT node on where it really landed, replayed by asking transmission for that spot again
+    // (11-14: no divan trip was ever kept for its IT legs, every one was planned afresh, 8-24s)
+    if (d3(p, sg.itFrom) > 2) t.executed.push({ x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type: "IT" });
+    const feet = { x: sg.target.x + 0.5, y: sg.target.y + 1, z: sg.target.z + 0.5 }, off = flat(p, feet), low = feet.y - p.y;
+    if (off > IT_LAND_FLAT || low > IT_LAND_LOW) {
+      if (low > IT_LAND_LOW && !itPitNear(sg.target)) IT_PITS.push({ x: sg.target.x, y: sg.target.y, z: sg.target.z });
+      log("ROUTE", `instant transmission ended ${off.toFixed(1)} off and ${low.toFixed(1)} below ${fmt(feet)} at ${fmt(p)}, jumping toward it${low > IT_LAND_LOW ? "; no instant transmission onto there again this lobby" : ""}`);
+      startNudge(p, feet);
+      return "moving";
+    }
     return advance();
   }
 
   function itSegFail(sg, why) {
+    const p = player.pos(), fell = sg.itFrom ? sg.itFrom.y - p.y : 0;
+    if (sg.itFrom && d3(p, sg.itFrom) > 2) t.itLost = true;
+    // 11-11 goblin: the hop toward (476, 114, 575) gave up 36 down in the caves, ~15s to warp back out
+    if (fell > IT_FALL && sg.target && !itPitNear(sg.target)) {
+      IT_PITS.push({ x: sg.target.x, y: sg.target.y, z: sg.target.z });
+      log("ROUTE", `instant transmission fell ${fell.toFixed(0)} on its way to ${fmt(sg.target)}: no instant transmission onto there again this lobby`);
+    }
+    if (t.route.blind && sg.itFrom && sg.target && !blindBadAt(sg.itFrom, sg.target)) {
+      BLIND_BAD.push({ from: { x: sg.itFrom.x, y: sg.itFrom.y, z: sg.itFrom.z }, goal: { x: sg.target.x, y: sg.target.y, z: sg.target.z } });
+      log("ROUTE", `whole-trip instant transmission from ${fmt(sg.itFrom)} gave up: not tried from there to ${fmt(sg.target)} again this lobby`);
+    }
     if (!sg.fallback) return itFail(why);
     transmission.stop();
     t.itRetryAt = Date.now() + IT_RETRY_MS;
@@ -2568,7 +3138,7 @@ module.exports = function createTravel(opts) {
     const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
     const parts = Object.entries(a.ms).filter(([, ms]) => ms >= 50).sort((x, y) => y[1] - x[1]).map(([k, ms]) => `${k} ${secs(ms)}`);
     const warps = a.warps ? `; ${a.warps} warp(s) avg ${(a.warpMs / a.warps / 1000).toFixed(2)}s, longest ${(a.warpMax / 1000).toFixed(2)}s` : "";
-    log("TRIP", `${result} after ${secs(Date.now() - t.startedAt)}, ${a.fromD.toFixed(0)} -> ${opts.distance().toFixed(0)} out: ${parts.join(", ") || "no time"}${warps}; ${a.routes} route(s), ${a.noRoute} no-route round(s)`);
+    log("TRIP", `${result} after ${secs(Date.now() - t.startedAt)}, ${a.fromD.toFixed(0)} -> ${opts.distance().toFixed(0)} out: ${parts.join(", ") || "no time"}${warps}; ${a.routes} route(s), ${a.noRoute} no-route round(s)${a.skips ? `, ${a.skips} skip-ahead(s)` : ""}`);
     TRIPS.trips++;
     for (const [k, ms] of Object.entries(a.ms)) TRIPS.ms[k] = (TRIPS.ms[k] || 0) + ms;
     TRIPS.warps += a.warps;
@@ -2581,8 +3151,16 @@ module.exports = function createTravel(opts) {
     const sg = t.route.segs[t.seg];
     const p = player.pos();
     if (checkManaBack(sg, p)) return "moving";
+    if (!sg.startedAt && !sg.skipChecked) {
+      sg.skipChecked = true;
+      if (skipAhead(p)) return "moving";
+    }
     if (sg.kind === "walk" && shortcutNext(p)) return "moving";
     if (sg.kind === "warp") warpTickAt = Date.now();
+    if (notEnoughAt > notEnoughLogged) {
+      notEnoughLogged = notEnoughAt;
+      log("ROUTE", `action bar said NOT ENOUGH MANA ${Date.now() - notEnoughAt}ms ago while the reading was ${manaNote()}, last cast ${lastCastAt ? `${Date.now() - lastCastAt}ms` : "never"} ago`);
+    }
     if (uncrouchedUses) {
       log("ROUTE", `dropped ${uncrouchedUses} uncrouched item use(s) while casting a warp: they'd have cast instant transmission`);
       uncrouchedUses = 0;
@@ -2717,8 +3295,15 @@ module.exports = function createTravel(opts) {
     if (t.kept) return;
     t.kept = true;
     noteWalked();
-    const used = t.usedNative ? "etherwarp.pathfindTo" : t.usedBare ? "nav.walkTo" : t.usedIt ? "instant transmission" : "";
-    if (used) return log("PLAN", `route not kept: part of it went by ${used}`);
+    const used = t.usedNative ? "etherwarp.pathfindTo" : t.usedBare ? "nav.walkTo" : t.usedIt && t.itLost ? "an instant transmission that gave up part way" : "";
+    if (used) {
+      const old = t.lookedPast;
+      if (old && ms < old.ms - KEPT_BEATEN_MS) {
+        routemem.forget(old);
+        return log("PLAN", `route not kept (part of it went by ${used}), but it beat the kept one ${(ms / 1000).toFixed(1)}s to ${(old.ms / 1000).toFixed(1)}s: that one is forgotten, later trips plan afresh`);
+      }
+      return log("PLAN", `route not kept: part of it went by ${used}`);
+    }
     // a warp that lands on the goal ends the trip before its piece does: unrecorded, the replay walks the gap (goblin roof)
     const sg = t.route && t.route.segs[t.seg], p = player.pos();
     if (sg && sg.kind === "warp" && sg.startedAt && sg.support && d3(p, { x: sg.support.x + 0.5, y: sg.support.y + 1, z: sg.support.z + 0.5 }) <= NEAR_LANDING) {
@@ -2726,11 +3311,19 @@ module.exports = function createTravel(opts) {
       t.warps++;
     }
     t.executed.push({ ...p, type: "WALK" });
+    const snag = t.zones.length ? zones.vet(t.executed.slice(1), t.zones.filter((zn) => zn.snag && !zn.stall), t.executed[0]) : null;
+    if (snag) return log("PLAN", `route not kept: ${snag.why}`);
+    routemem.setWarpCost(warpPenalty());
     if (routemem.record(opts.walk, t.executed, ms)) log("PLAN", `kept this route for the lobby${note || ""} (${t.executed.length} nodes, ${t.warps} warps)`);
     else log("PLAN", `route not kept: ${routemem.skipped()}`);
   }
 
   return {
+    // the goal moved a little (goblin's claim spot refined on the den): the route under way stays, its end gets there
+    retarget(goal) {
+      log("TRAVEL", `goal moved ${d3(goal, opts.walk).toFixed(1)} to ${fmt(goal)}: keeping the route under way`);
+      Object.assign(opts.walk, { x: goal.x, y: goal.y, z: goal.z });
+    },
     begin() {
       release();
       const p = player.pos();
@@ -2740,6 +3333,17 @@ module.exports = function createTravel(opts) {
       t.walkOnly = walkOnly();
       terrain.keep(log);
       log("TRAVEL", `trip toward ${fmt(opts.walk)} from ${fmt(p)}, ${opts.distance().toFixed(1)} blocks, etherwarpSlot=${player.etherwarpSlot()}, ${routemem.count()} kept route(s), ${terrain.chunks()} recorded chunk(s)`);
+      // a route the caller planned ahead (goblin's den route from the king): run here, warps and all, not by nav.followPath
+      // alone, which can't cast them (11-17: 3 of 3 stood still and failed)
+      const planned = opts.planned && Array.from(opts.planned).map((n) => (n.block ? n : { ...n, block: supportOf(n) }));
+      if (planned && planned.length > 1 && !t.walkOnly) {
+        const end = planned[planned.length - 1];
+        const route = makeRoute(planned, { kind: "ether", purpose: "main", target: end.block || supportOf(end), label: "the route planned ahead", final: true });
+        const bad = zones.vet(route.nodes, t.zones, p, false);
+        if (bad) log("PLAN", `the route planned ahead: ${bad.why}, planning afresh`);
+        // through the same tidying as a fresh plan: 11-17 its first warp was 6 over the king, who ate both casts (4.4s)
+        else t.planner = { purpose: "main", gen: tidyPlanned(route), startedAt: Date.now(), for: null };
+      }
     },
 
     tick() {
@@ -2755,7 +3359,11 @@ module.exports = function createTravel(opts) {
       if (opts.arrived()) {
         const ms = Date.now() - t.startedAt;
         const sg = t.mode === "run" && t.route && t.route.segs[t.seg];
-        if (sg && sg.kind === "it" && sg.startedAt) learnItPace(sg);
+        if (sg && sg.kind === "it" && sg.startedAt) {
+          learnItPace(sg);
+          const q = player.pos();
+          if (sg.itFrom && d3(q, sg.itFrom) > 2) t.executed.push({ x: q.x, y: q.y, z: q.z, block: { x: Math.floor(q.x), y: Math.floor(q.y - 0.2), z: Math.floor(q.z) }, type: "IT" });
+        }
         if (t.creep) endCreep();
         release();
         dropUses = false;
@@ -2818,3 +3426,4 @@ module.exports = function createTravel(opts) {
 module.exports.floorAt = floorAt;
 module.exports.unloaded = unloaded;
 module.exports.tunnelOntoWalk = tunnelOntoWalk;
+module.exports.offRoute3 = offRoute3;

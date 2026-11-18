@@ -1,4 +1,5 @@
 // event timing for the jungle skip's pet and rod decisions
+const fakePolinex = require("./fake_polinex");
 const path = require("path");
 const file = path.resolve(process.argv[2]);
 let now = 1_000_000;

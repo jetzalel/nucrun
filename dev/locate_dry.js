@@ -16,6 +16,7 @@
 // ghost = the diamond is handed in by a keeper line alone, never carried
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const path = require("path");
 const repo = path.resolve(process.argv[2]);
@@ -200,6 +201,7 @@ global.player = {
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
 global.entity = {
   near: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
+  players: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: true, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
   byId: (id) => loadedEnts().find((e) => e.id === id) || null,
   mouseOver: () => null, visiblePointOn: (id) => { const k = /^(rim|walled)$/.test(process.env.KEEPLEG || "") && (lobby.ents || []).find((e) => e.id === id); return k ? { x: k.x, y: k.y + 1.7, z: k.z } : null; }, standingPosOf: () => null, interact: () => true,
 };
@@ -322,7 +324,10 @@ function runLobby(label, sx, sz) {
     tick(1);
     if (process.env.KEEPLEG && !legStart && logs.some((l) => /step toKeeper/.test(l))) { legStart = true; navT = null; P.x = lobby.center.x + 0.5; P.y = lobby.center.y; P.z = lobby.center.z + 0.5; }
     const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
-    if (st && (process.env.KEEPLEG ? /step give/ : /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)\b/).test(st)) { lastStep = st; break; }
+    // the give step can be logged mid-tick with other lines after it, so a keeper leg looks through them all
+    const gave = process.env.KEEPLEG && logs.find((l) => /step give/.test(l));
+    if (gave) { lastStep = gave; break; }
+    if (st && !process.env.KEEPLEG && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)\b/.test(st)) { lastStep = st; break; }
   }
   if (process.env.KEEPLEG) {
     console.log(logs.filter((l) => /WARP|WARN|KEEPER|FAKE|step |stopped/.test(l)).map((l) => l.slice(0, 220)).join("\n"));

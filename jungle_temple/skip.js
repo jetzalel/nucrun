@@ -56,6 +56,7 @@ const CORNER_AIM_Z = 0.58;
 // riding height on the red floor; a run on a broken temple "wedged" 2.8 blocks up mid-jump and carried on
 const RIDE_ABOVE_FLOOR = 0.39;
 const RIDE_Y_TOLERANCE = 0.2;
+const FLOOR_SHIFT = 2;
 // at the wall: yaw 89.9, pitch 54.8 in the recording; the user moved it lower after the wall mount kept missing
 const WALL_YAW = 90;
 const WALL_PITCH_MIN = 48;
@@ -192,6 +193,17 @@ module.exports = function createSkip(tracer, onEnd) {
     return Date.now() - run.stepAt;
   }
 
+  // the floor top at or up to FLOOR_SHIFT over the usual one; never lower, a skip set high has air under it, and
+  // one free block is enough: the ride clips into the wall anyway (11-13: block at 88 over red, it fell to 83)
+  function floorTop(x, z, usual) {
+    const solid = (y) => world.isSolid({ x, y, z });
+    for (let d = 0; d <= FLOOR_SHIFT; d++) {
+      const y = usual + d;
+      if (solid(y - 1) && !solid(y)) return y;
+    }
+    return usual;
+  }
+
   function relRed(p) {
     return `(${(p.x - run.red.x).toFixed(3)}, ${(p.y - run.red.y).toFixed(3)}, ${(p.z - run.red.z).toFixed(3)})`;
   }
@@ -232,7 +244,7 @@ module.exports = function createSkip(tracer, onEnd) {
     const used = tracer.uses() > c.uses;
     const kind = interacted ? "interact" : used ? (tracer.rodOut() ? "cast" : "reel") : "nothing sent";
     run.lastClickCast = used && tracer.rodOut();
-    tracer.log("CLICK", `${c.why} #${run.clicks} via ${c.legit ? "legitRightClick" : "rightClick"} -> ${kind} ok=${c.ok} `
+    tracer.log("CLICK", `${c.why} #${run.clicks} via ${c.via || (c.legit ? "legitRightClick" : "rightClick")} -> ${kind} ok=${c.ok} `
       + `crosshair=${c.aimed ? `${c.aimed.id}:"${c.aimed.name}"` : "none"} pet=${tracer.pet() || "?"} ride=${tracer.riding() ? 1 : 0}`);
     // a mount shows up ~0.25s after the INTERACT; don't retry inside that window or the extra click reels the rod
     if (interacted) run.nextClick = Math.max(run.nextClick, Date.now() + MOUNT_CONFIRM_MS);
@@ -299,6 +311,19 @@ module.exports = function createSkip(tracer, onEnd) {
         }
       }
       if (sincePet < RIDE_WAIT_MS + PITCH_NUDGE_WAIT_MS) return;
+      // another entity in front of the pet (11-14 16:20: a player "azwp" on the skip spot took all 12 clicks): click
+      // the pet itself through entity.interact instead of whatever is under the crosshair
+      const target = aimed ? rideTarget() : null;
+      if (target && player.heldItemSlot() === run.rodSlot) {
+        tracer.log("AIM", `crosshair on "${aimed.name}", not the pet, after ${sincePet}ms: interacting with ${target.id}:"${util.stripColor(target.name || "")}" directly`);
+        const before = { uses: tracer.uses(), interacts: tracer.interacts() };
+        const ok = entity.interact(target.id);
+        run.clicks++;
+        run.lastClickAt = Date.now();
+        run.pendingClick = { why: `${why} ride`, ride: true, legit: false, via: "entity.interact", aimed, ok, ...before };
+        run.nextClick = Date.now() + rand(RIDE_RETRY_GAP_MS[0], RIDE_RETRY_GAP_MS[1]);
+        return;
+      }
       tracer.log("AIM", `crosshair on ${aimed ? `"${aimed.name}"` : "nothing"} after ${sincePet}ms, clicking anyway`);
     }
     click(`${why} ride`, true);
@@ -836,7 +861,11 @@ module.exports = function createSkip(tracer, onEnd) {
       const red = wp.red;
       // the waypoint may be the floor block itself or the air above it
       const redSolid = world.isSolid(red);
-      const topY = redSolid ? red.y + 1 : red.y;
+      const usualTopY = redSolid ? red.y + 1 : red.y;
+      // lobbies where whoever set the skip placed it a block high (11-13: air at red, cobblestone over it) work the
+      // same one up, so stand and wedge on the floor that is really there
+      const topY = floorTop(red.x, red.z, usualTopY);
+      const standTopY = floorTop(red.x, red.z + 1, usualTopY);
       run = {
         red, rodSlot, step: null, jumpTimer: 0, jumpDown: false, settleAt: 0, lastClickAt: 0, lastClickCast: false,
         standPoint: { x: red.x + STAND_X, y: topY, z: red.z + STAND_Z },
@@ -848,7 +877,18 @@ module.exports = function createSkip(tracer, onEnd) {
       tracer.start("automated skip", red);
       tracer.setRodOut(player.fishingHook() !== null, "hook at start");
       tracer.log("SETUP", `orange=${JSON.stringify(wp.orange)} red=${JSON.stringify(red)} redBlock=${world.blockAt(red.x, red.y, red.z)} `
-        + `above=${world.blockAt(red.x, red.y + 1, red.z)} redSolid=${redSolid} topY=${topY}`);
+        + `above=${world.blockAt(red.x, red.y + 1, red.z)} redSolid=${redSolid} topY=${topY}`
+        + (topY !== usualTopY ? ` (set high: its floor is ${topY - red.y} over red, usually 1)` : ""));
+      if (standTopY !== topY) tracer.log("WARN", `the block before red has its floor at ${standTopY}, red at ${topY}`);
+      for (let y = topY - 1; y <= topY + 2; y++) {
+        const rows = [];
+        for (let z = red.z - 1; z <= red.z + 1; z++) {
+          const row = [];
+          for (let x = red.x - 1; x <= red.x + 1; x++) row.push(String(world.blockAt(x, y, z)).replace("minecraft:", ""));
+          rows.push(`z${z}[${row.join(" ")}]`);
+        }
+        tracer.log("SETUP", `blocks y${y} x${red.x - 1}..${red.x + 1}: ${rows.join(" ")}`);
+      }
       tracer.log("SETUP", `stand=${JSON.stringify(run.standPoint)} corner=${JSON.stringify(run.cornerPoint)} rodSlot=${rodSlot} `
         + `distToOrange=${flatDist(player.pos(), wp.orange).toFixed(2)}`);
       if (rodSlot < 0) return finish(false, "no fishing rod in the hotbar");

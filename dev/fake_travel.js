@@ -30,8 +30,10 @@ module.exports = function patch(o) {
   };
   if (!nav.finished) nav.finished = () => true;
   if (!nav.failed) nav.failed = () => false;
+  // o.etherRange: past it the harness's own planner (warps allowed) answers instead of one straight warp, as polinex's does
   ether.findPathAsync = (from, to) => {
-    const p = o.pos();
+    const p = o.pos(), s = from || p;
+    if (o.etherRange && Math.hypot(to.x + 0.5 - s.x, to.z + 0.5 - s.z) > o.etherRange) return navFind ? navFind.call(nav, from, to, { allowEtherwarp: true }) : query(null);
     return query([{ x: p.x, y: p.y, z: p.z, type: "WALK" }, { x: to.x + 0.5, y: to.y + 1, z: to.z + 0.5, block: { x: to.x, y: to.y, z: to.z }, type: "ETHERWARP" }]);
   };
   if (!ether.etherwarpTo) ether.etherwarpTo = (x, y, z) => ether.pathfindTo(x, y, z);

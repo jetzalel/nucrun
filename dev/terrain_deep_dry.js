@@ -1,6 +1,7 @@
 // dry run of terrain.search on a made-up nucleus: a platform at y 105 with a hole in it, a cave 40 below whose tunnel
 // runs 150 out to a goal at y 60, and a walkway on top running out the same way. prints "OK <name>" or "BAD <name>"
 // usage: node terrain_deep_dry.js <terrain.js>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const source = fs.readFileSync(process.argv[2], "utf8");
 const PLATFORM = 105, CAVE = 64, TUNNEL = 60;

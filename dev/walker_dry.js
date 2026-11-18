@@ -1,6 +1,7 @@
 // dry run of the shared walker (walker.js + pathq) against a fake async planner: the contract the modules rely on
 // when they swap nav.walkTo / etherwarp.pathfindTo for it. prints "OK <name>" or "BAD <name>: why" per scenario.
 // usage: node walker_dry.js <module dir>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const path = require("path");
 const dir = process.argv[2];

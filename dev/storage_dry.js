@@ -1,5 +1,6 @@
 // dry run of storage.js (taking the divan tools out of /ec and /bp) with a fake inventory and fake storage menus.
 // usage: node storage_dry.js <storage.js> <spread|full|none|have|unread>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const path = require("path");
 const file = path.resolve(process.argv[2]);

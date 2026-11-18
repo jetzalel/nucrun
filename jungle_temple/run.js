@@ -13,6 +13,9 @@ const STRUCTURE = /jungle temple/i;
 const GUARDIAN_SEARCH = 96;
 const GUARDIAN_SPOT = 2;
 const GUARDIAN_WALK_RANGE = 24;
+const GREEN_REACH = 57;
+const GREEN_SPOT_SLACK = 3;
+const GREEN_SPOT_BELOW = 2;
 const KEY_MATCH = /jungle[ _]key/i;
 const KEY_ACCEPTED = /jungle key!? ?i will open the door|i will open the door/i;
 // the key was already handed in this lobby: "[NPC] Kalhuiki Door Guardian: The door is open, go in!" (chat mods
@@ -70,6 +73,8 @@ const templeRange = (o) => ({
   x0: o.x + TEMPLE_BOX.x0 - NO_WARP_RANGE, x1: o.x + TEMPLE_BOX.x1 + NO_WARP_RANGE,
   z0: o.z + TEMPLE_BOX.z0 - NO_WARP_RANGE, z1: o.z + TEMPLE_BOX.z1 + NO_WARP_RANGE,
 });
+// the temple itself (no warp range round it): grapple hops only here (user 11-12)
+const inTemple = (o, p) => p.x >= o.x + TEMPLE_BOX.x0 && p.x <= o.x + TEMPLE_BOX.x1 && p.z >= o.z + TEMPLE_BOX.z0 && p.z <= o.z + TEMPLE_BOX.z1;
 const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -91,8 +96,16 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   on("worldLoad", () => {
     doorOpenedAt = 0;
     walkedTo.clear();
+    landedOn.clear();
+    refusedHops.clear();
   });
   const walkedTo = new Map();
+  // per lobby: the block a waypoint's warp really landed on, tried first next time, and the hops the server refused
+  // (11-14 m206D: green's own block is air, the first tries chained through refused hops 2-4s, (331, 120, 593) always
+  // landed, and every run started over)
+  const landedOn = new Map();
+  const refusedHops = new Map();
+  const landKey = (name, b) => `${name}@${b.x},${b.y},${b.z}`;
   // flat only: a retry after a failed skip read orange a block higher (575, 82, 440 for 81) and warped 3 times again
   const walkKey = (name, b) => `${name}@${b.x},${b.z}`;
   function walkedFrom(name, b, from) {
@@ -231,6 +244,11 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     return best;
   }
 
+  // what the hook is pointed at on the way in: the temple entrance in front of the guardian (user 11-11)
+  function entranceAim(o) {
+    return { x: o.x + (DOOR_FACE.x0 + DOOR_FACE.x1) / 2 + 0.5, y: o.y + 4, z: o.z + DOOR_FACE.z + 0.5 };
+  }
+
   const landable = (b) => world.isSolid(b) && !world.isSolid({ x: b.x, y: b.y + 1, z: b.z }) && !world.isSolid({ x: b.x, y: b.y + 2, z: b.z });
 
   // open blocks around a waypoint's landing, closest first, none nearer the keeper in z than the slack allows.
@@ -315,6 +333,18 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     if (seen === "closed") doorOpenedAt = 0;
     if (seen !== "open" && !doorOpenedAt) return false;
     const why = seen === "open" ? `no ${DOOR_BLOCK} in its face, inside the temple ${((Date.now() - temple.enteredAt()) / 1000).toFixed(1)}s` : `key handed in ${((Date.now() - doorOpenedAt) / 1000).toFixed(0)}s ago, no Amethyst claimed since`;
+    // from the nucleus green is 220 out and unloaded: no warp lands and the walk there got stuck (11-14 15:20), so keep
+    // the guardian trip (its kept routes) and only skip the key
+    // in reach isn't enough: from the y105 basin 60 out no warp onto green ever lands (11-14 16:21, three failed casts,
+    // then the walk there dead-ended); green is warped from the guardian's floor, so skip the trip only from as good a spot
+    const reach = typeof etherwarp.range === "function" ? etherwarp.range() : GREEN_REACH;
+    const greenOut = flatDist(player.pos(), run.green);
+    const asGood = greenOut <= Math.min(reach, flatDist(run.origin, run.green) + GREEN_SPOT_SLACK) && player.y() >= run.origin.y - GREEN_SPOT_BELOW;
+    if (!inOrangeCorridor(run.orange) && (createTravel.unloaded(run.green) || !asGood)) {
+      if (!run.doorOpen) tracer.log("KEY", `door already open (${why}) ${where}, skipping the key; green is ${greenOut.toFixed(0)} out${createTravel.unloaded(run.green) ? " and not loaded" : ""} from ${fmt(player.pos())}, travelling to the guardian's spot first`);
+      run.doorOpen = true;
+      return false;
+    }
     tracer.log("KEY", `door already open (${why}) ${where}, skipping the guardian and the key`);
     if (run.trip) run.trip.stop();
     run.trip = null;
@@ -347,11 +377,18 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           walkRange: 2,
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
           approach: () => approachBlock(o),
+          approachPoint: () => ({ x: o.x + APPROACH.x, y: o.y + APPROACH.y - 1, z: o.z + APPROACH.z }),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
           noWarpZone: templeRange(o),
           grapple: createGrapple,
+          aimAt: () => entranceAim(o),
+          grappleGuardian: () => run.origin,
+          grappleWithin: (p) => inTemple(o, p),
+          // the temple walk can't make the 12-18 b/s that sends travel looking past a slow kept route (00:46: the
+          // fresh look looped on a ledge and two trips failed); the every-5th-use look still runs
+          slowExplore: false,
         });
         run.trip.begin();
       }
@@ -360,6 +397,10 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       run.trip.stop();
       run.trip = null;
       if (res !== "arrived") return finish(false, `couldn't get to the guardian's spot: ${res}`);
+      if (run.doorOpen) {
+        tracer.log("KEY", "at the guardian's spot with the door already open: on to green");
+        return enter("warpGreen");
+      }
       const g = findGuardian(run.origin);
       if (!g) return finish(false, "reached the guardian's spot but no guardian there");
       run.guardian = g;
@@ -376,7 +417,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         const started = d <= GUARDIAN_REACH || walk(target, { arrivalRange: GUARDIAN_REACH - 0.5, endLook: { x: g.x, y: g.y + 1.5, z: g.z } });
         tracer.log("GUARDIAN", `${g.id}:"${util.stripColor(g.name || "")}" at ${fmt(g)}, walking from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return finish(false, "no path to the door guardian");
-        run.hops = createGrapple({ log: tracer.log });
+        run.hops = createGrapple({ log: tracer.log, aimAt: () => entranceAim(run.origin), guardian: () => run.origin, within: (p) => inTemple(run.origin, p) });
         return;
       }
       if (run.hops && run.walk) {
@@ -523,7 +564,12 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     if (!w.landing) {
       w.tried = [];
       w.landing = block;
-      if (!landable(block)) nextLanding(w, block, name, `${fmt(block)} ${world.blockAt(block.x, block.y, block.z)} isn't open to land on`);
+      w.refused = (refusedHops.get(landKey(name, block)) || []).slice();
+      const before = landedOn.get(landKey(name, block));
+      if (before && landable(before)) {
+        w.landing = before;
+        tracer.log("WARP", `${name}: landing on ${fmt(before)} first, the warp landed there earlier this lobby${w.refused.length ? ` (${w.refused.length} refused hop(s) kept out of)` : ""}`);
+      } else if (!landable(block)) nextLanding(w, block, name, `${fmt(block)} ${world.blockAt(block.x, block.y, block.z)} isn't open to land on`);
     }
     if (w.phase !== "walk" && !w.walkFirstChecked) {
       w.walkFirstChecked = true;
@@ -544,6 +590,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (w.startedFrom && w.phase !== "walk") forgetWalk(name, block, w.startedFrom);
       if (w.startedFrom && w.phase === "walk" && w.allMissed && !w.refusedAny) rememberWalk(name, block, w.startedFrom);
       const alt = w.landing !== block ? `, on ${fmt(w.landing)} instead of ${fmt(block)}` : "";
+      if (how !== "walked") landedOn.set(landKey(name, block), w.landing);
       tracer.log("WARP", `${name}: arrived at ${fmt(player.pos())} (${how}${alt}) after ${(elapsed() / 1000).toFixed(2)}s`);
       run.skipAt = Date.now() + skewed(WARP_GAP_MS[0], WARP_GAP_MS[1]);
       run.warp = null;
@@ -564,6 +611,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       const hop = blocked && walker.ether.lastHop();
       if (hop) {
         (w.refused = w.refused || []).push(hop);
+        refusedHops.set(landKey(name, block), w.refused.slice());
         tracer.log("WARP", `${name}: the server refused the hop onto ${fmt(hop)}, no hop lands within ${REFUSED_HOP_RADIUS} of it again`);
       }
       // a refusal is the temple's zone, not the waypoint: those don't make it a walk-only waypoint for the lobby
@@ -679,7 +727,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (!stats.active()) stats.begin();
       tracer.log("SETUP", `landing blocks green=${fmt(run.green)} ${world.blockAt(run.green.x, run.green.y, run.green.z)}, orange=${fmt(run.orange)} ${world.blockAt(run.orange.x, run.orange.y, run.orange.z)}`);
       if (skipKeyIfDoorOpen("at the start")) return;
-      enter(guardian && guardian.dist <= GUARDIAN_WALK_RANGE ? "toGuardian" : "findGuardian");
+      enter(!run.doorOpen && guardian && guardian.dist <= GUARDIAN_WALK_RANGE ? "toGuardian" : "findGuardian");
     },
 
     abort(reason) {

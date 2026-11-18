@@ -3,6 +3,7 @@
 // landing: taken (a block on green), plannerfail (planner can't land on green), zonly (green and orange walled
 // in, the only open blocks nearby on the keeper's side or above), midmiss (the first try at green warps half way there,
 // then misses: the cast spot, not the block, is the trouble)
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const unblockZ = Number(process.argv[3]);
@@ -25,7 +26,7 @@ global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.
   heldItemName: () => (inv[held] || {}).name || "", rightClick: () => { later.push(() => chat.push({ ms: now, text: "[NPC] Kalhuiki Door Guardian: A Jungle Key! I will open the door for you." })); return true; },
   resetWASD() {}, health: () => 20, onGround: () => true };
 const later = [];
-global.entity = { near: () => [{ ...G, player: false }], byId: () => G, mouseOver: () => G, visiblePointOn: () => ({ x: G.x, y: 61.4, z: G.z }), standingPosOf: () => null, interact: () => true };
+global.entity = { near: () => [{ ...G, player: false }], players: () => [{ ...G, player: true }], byId: () => G, mouseOver: () => G, visiblePointOn: () => ({ x: G.x, y: 61.4, z: G.z }), standingPosOf: () => null, interact: () => true };
 global.rotation = { generalRotateToVec() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,

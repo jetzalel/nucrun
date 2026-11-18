@@ -49,6 +49,8 @@ const RETRY_WARP_DIST = 60;
 const TRAVEL_STALL = /stopped getting closer \(([\d.]+) blocks away\)/;
 const STALL_NEAR = 5;
 const OUT_OF_HOLLOWS_MS = 3000;
+const LOADOUT_BACK_MS = 8000;
+const HELPER_ITEM_MS = 5000;
 // a right click that lands on another player opens their profile (09:51 goblin: the king's egg went to a player
 // standing on him, the profile stayed open and every later click went nowhere)
 const PROFILE_SCREEN = /'s profile$/i;
@@ -208,7 +210,7 @@ module.exports = function createGovernor(env) {
       const skipped = Object.keys(g.skipped);
       if (skipped.length) return stop(false, `can't place: skipped ${skipped.map((k) => `${k} (${g.skipped[k]})`).join(", ")}`);
       g.task = "placer";
-      return enter(dist(env.pos(), NUCLEUS) > 30 && !model.nucWarpLocked ? "warp" : "start");
+      return leaveFor(dist(env.pos(), NUCLEUS) > 30 && !model.nucWarpLocked ? "warp" : "start");
     }
     g.loopAt = 0;
     if (g.runTasks === undefined) g.runTasks = keys.length;
@@ -228,7 +230,15 @@ module.exports = function createGovernor(env) {
     // where the leg starts, for the per-area times: the warp spot, the loot spot, or anywhere else (not kept)
     g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : null;
     g.forceWarp = false;
-    enter(l.warp && !model.nucWarpLocked ? "warp" : "start");
+    leaveFor(l.warp && !model.nucWarpLocked ? "warp" : "start");
+  }
+
+  // bal set aside (or failed) after his fight loadout went on: 18:17 it stayed on through jungle, precursor and
+  // goblin. swap back before going anywhere but bal
+  function leaveFor(state) {
+    if (!g.balLoadoutBack || g.task === "bal") return enter(state);
+    g.afterLoadout = state;
+    enter("loadoutBack");
   }
 
   // when the plan has us at bal against when he's fightable, and whether others are likely to have killed him by then
@@ -358,6 +368,9 @@ module.exports = function createGovernor(env) {
     const doorWasShut = key === "jungle" && /crystal not earned yet/.test(reason);
     if ((HOPELESS.test(reason) && !doorWasShut) || g.attempts[key] >= MAX_ATTEMPTS) {
       g.skipped[key] = reason;
+      // from where it gave up, as after a claim (11-17 23:29: a jungle skip stuck in the temple, goblin "direct" from
+      // there found no way out of the temple zone, 40s and a failed goblin)
+      g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
       log("SKIP", `${key} skipped after ${g.attempts[key]} attempt(s): ${reason}`);
       env.say(`§e${key} skipped: ${reason}`);
     } else {
@@ -400,6 +413,11 @@ module.exports = function createGovernor(env) {
 
   // a module's runstat events (begin/step/end), tagged with the task key whose files raised them
   function onRunEvent(key, ev) {
+    // bal's fight loadout went on (the loadout to go back to) or came off (0)
+    if (key === "bal" && ev.type === "signal" && ev.loadout !== undefined) {
+      if (g) g.balLoadoutBack = ev.loadout;
+      return;
+    }
     if (key === "bal" && ev.type === "signal") {
       env.balTimer.onBalSignal(ev);
       if (g && g.task === "bal") {
@@ -532,6 +550,30 @@ module.exports = function createGovernor(env) {
       if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
     },
 
+    loadoutBack() {
+      const n = g.balLoadoutBack;
+      if (g.stateTicks === 1) {
+        log("LOADOUT", `Bal's fight loadout is still on: back to loadout ${n} before ${g.task}`);
+        env.loadout.reset();
+      }
+      const res = env.loadout.tick(n);
+      if (!res && elapsed() < LOADOUT_BACK_MS) return;
+      if (!res) env.loadout.reset();
+      log("LOADOUT", res ? res.why : `loadout ${n} didn't finish in ${LOADOUT_BACK_MS / 1000}s, carrying on in the fight loadout`);
+      if (res && !res.ok) env.say(`§e${res.why}, carrying on in Bal's fight loadout`);
+      g.balLoadoutBack = 0;
+      enter(g.afterLoadout);
+    },
+
+    helperItem() {
+      const res = env.helperItem.tick();
+      if (!res && elapsed() < HELPER_ITEM_MS) return;
+      if (!res) env.helperItem.reset();
+      log("HELPER", res ? res.why : `helper item swap didn't finish in ${HELPER_ITEM_MS / 1000}s, starting ${g.task} anyway`);
+      if (res && !res.ok) env.say(`§e${res.why}`);
+      enter("start");
+    },
+
     // listed items into their /ec pages and /bp slots between runs, before the sell so none of them get sold
     store() {
       if (g.stateTicks === 1) {
@@ -592,6 +634,12 @@ module.exports = function createGovernor(env) {
     },
 
     start() {
+      // the helper item slot holds the grappling hook for jungle, the wither cloak for bal: put the right one in first
+      const helperFor = `${g.task}@${g.planAt}`;
+      if (env.helperItem && g.helperFor !== helperFor) {
+        g.helperFor = helperFor;
+        if (env.helperItem.begin(g.task)) return enter("helperItem");
+      }
       const mod = env.modules[g.task];
       g.result = null;
       g.live = 0;

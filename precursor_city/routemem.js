@@ -14,6 +14,8 @@ const FAR_JOIN_BACK = 5;
 const JOIN_BPS = 8;
 const FAR_JOIN_EXTRA_S = 1;
 const WARP_COST_S = 4;
+// travel lowers it while mana is in hand, so a kept walk doesn't beat a quicker warp route on the warp price alone
+let warpCost = WARP_COST_S;
 const SAME_GOAL = 2.5;
 const MIN_LENGTH = 12;
 const POOL_MAX = 3;
@@ -39,7 +41,7 @@ function save() {
   if (!store) return;
   try {
     const mine = G.routes.filter((r) => r.owner === OWNER).slice(-MAX_SAVED);
-    const slim = mine.map((r) => ({ goal: r.goal, lobby: r.lobby, ms: r.ms, keptAt: r.keptAt, explored: !!r.explored,
+    const slim = mine.map((r) => ({ goal: r.goal, lobby: r.lobby, ms: r.ms, keptAt: r.keptAt, explored: r.explored || false,
       nodes: r.nodes.map((n) => ({ x: round2(n.x), y: round2(n.y), z: round2(n.z), block: n.block, type: n.type })) }));
     store.set(STORE_KEY, JSON.stringify(slim));
   } catch (e) {}
@@ -63,12 +65,24 @@ const saveFor = (r) => r && r.owner && r.owner.save();
 OWNER.save = save;
 G.owners.push(OWNER);
 
+// 11-11: the scoreboard read "m74C" for a tick while the restart notice redrew it (really m74CV). within a world a new
+// id only counts once it reads the same for LOBBY_STABLE_MS, and a cut-off read of the current one never does
+const LOBBY_STABLE_MS = 2000;
 function lobbyId() {
   const l = skyblock.lobby();
-  return l && l.serverId ? l.serverId : null;
+  const id = l && l.serverId ? l.serverId : null;
+  const L = G.lobbyRead || (G.lobbyRead = { id: null, cand: null, candAt: 0 });
+  if (!id || id === L.id) return L.id;
+  if (!L.id) return (L.id = id);
+  if (L.id.startsWith(id)) return L.id;
+  if (L.cand !== id) Object.assign(L, { cand: id, candAt: Date.now() });
+  else if (Date.now() - L.candAt >= LOBBY_STABLE_MS) Object.assign(L, { id, cand: null });
+  return L.id;
 }
 
-const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && nodes[i].type !== "ETHERWARP" ? d3(nodes[i - 1], n) : 0), 0);
+// an IT node is a jump like a warp: no walking to it, its landing has to still be there (11-14: IT legs kept)
+const jumps = (n) => n.type === "ETHERWARP" || n.type === "IT";
+const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && !jumps(nodes[i]) ? d3(nodes[i - 1], n) : 0), 0);
 // ground covered, warps included: how much of a route's time is still ahead of a node
 const span = (nodes) => nodes.reduce((sum, n, i) => sum + (i ? d3(nodes[i - 1], n) : 0), 0);
 const warpsIn = (nodes) => nodes.filter((n) => n.type === "ETHERWARP").length;
@@ -78,7 +92,7 @@ function cost(r, i, gap) {
   const total = span(r.nodes), ahead = r.nodes.slice(i);
   const part = total > 0 ? span(ahead) / total : 1;
   const join = gap > JOIN_RANGE ? gap / JOIN_BPS + FAR_JOIN_EXTRA_S : 0;
-  return (r.ms / 1000) * part + warpsIn(ahead.slice(1)) * WARP_COST_S + join;
+  return (r.ms / 1000) * part + warpsIn(ahead.slice(1)) * warpCost + join;
 }
 
 // a trip that came back to where it already stood (a leg dropped, then planned again from there): the detour between
@@ -104,12 +118,12 @@ function cutLoops(nodes) {
 const BACK_RANGE = 4;
 const BACK_DY = 2;
 const BACK_MIN_SAVED = 6;
-const standOf = (n) => (n.type === "ETHERWARP" && n.block ? { x: n.block.x + 0.5, y: n.block.y + 1, z: n.block.z + 0.5 } : n);
+const standOf = (n) => (jumps(n) && n.block ? { x: n.block.x + 0.5, y: n.block.y + 1, z: n.block.z + 0.5 } : n);
 
 function cutBacktracks(nodes) {
   let out = nodes.slice();
   for (let j = 2; j < out.length; j++) {
-    if (out[j].type !== "ETHERWARP") continue;
+    if (!jumps(out[j])) continue;
     const land = standOf(out[j]);
     for (let i = 0; i < j - 1; i++) {
       const n = standOf(out[i]);
@@ -131,7 +145,7 @@ function cutRepeats(nodes) {
   const out = [];
   for (let i = 0; i < nodes.length; i++) {
     const n = nodes[i], next = nodes[i + 1];
-    const same = next && n.type !== "ETHERWARP" && next.type !== "ETHERWARP" && Math.hypot(n.x - next.x, n.z - next.z) <= REPEAT_FLAT && Math.abs(n.y - next.y) <= REPEAT_DY;
+    const same = next && !jumps(n) && !jumps(next) && Math.hypot(n.x - next.x, n.z - next.z) <= REPEAT_FLAT && Math.abs(n.y - next.y) <= REPEAT_DY;
     if (!same) out.push(n);
   }
   return out;
@@ -145,7 +159,7 @@ function drop(route) {
 }
 
 function sameWay(a, b) {
-  const wa = a.filter((n) => n.type === "ETHERWARP"), wb = b.filter((n) => n.type === "ETHERWARP");
+  const wa = a.filter(jumps), wb = b.filter(jumps);
   if (wa.length !== wb.length) return false;
   if (wa.length) return wa.every((n, i) => d3(n.block || n, wb[i].block || wb[i]) <= 1.5);
   const la = span(a), lb = span(b);
@@ -208,7 +222,7 @@ function find(goal, from, landable, log, slack, o) {
       const d = d3(n, from);
       if (d > reach) continue;
       const near = d <= JOIN_RANGE;
-      if (near ? n.type === "ETHERWARP" && d > 1.5 : (opt.skip && opt.skip.has(r)) || d3(n, goal) > fromGoal + FAR_JOIN_BACK) continue;
+      if (near ? jumps(n) && d > 1.5 : (opt.skip && opt.skip.has(r)) || d3(n, goal) > fromGoal + FAR_JOIN_BACK) continue;
       // nothing past here takes us anywhere (divan 21:28: a warp onto our own feet, replayed 10 times)
       if (!r.nodes.slice(i + 1).some((m) => d3(m, from) > LEADS_SOMEWHERE)) continue;
       const c = cost(r, i, d);
@@ -235,8 +249,8 @@ function find(goal, from, landable, log, slack, o) {
   }
   const nodes = cutBacktracks(cutRepeats(best.route.nodes.slice(best.at)));
   // standing on a warp's landing means that warp is behind us
-  if (nodes[0].type === "ETHERWARP") nodes[0] = { ...nodes[0], type: "WALK" };
-  const gone = nodes.find((n) => n.type === "ETHERWARP" && !landable(n));
+  if (jumps(nodes[0])) nodes[0] = { ...nodes[0], type: "WALK" };
+  const gone = nodes.find((n) => jumps(n) && !landable(n));
   if (gone) {
     forget(best.route);
     say(`its landing at (${gone.block ? `${gone.block.x}, ${gone.block.y}, ${gone.block.z}` : `${gone.x}, ${gone.y}, ${gone.z}`}) isn't floor any more`);
@@ -255,10 +269,11 @@ function forget(route) {
 }
 
 function clearLobby() {
+  G.lobbyRead = null;
   G.routes.length = 0;
   G.owners.forEach((o) => o.save());
 }
 
 const poolSize = (route) => G.routes.filter((r) => r.lobby === route.lobby && d3(r.goal, route.goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE).length;
 
-module.exports = { POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, JOIN_RANGE, WARP_COST_S };
+module.exports = { POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };

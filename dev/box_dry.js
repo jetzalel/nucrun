@@ -6,6 +6,7 @@
 // wins, unreachable spots drop), farair (the box reads as plain air, like the precursor's from the nucleus: an
 // estimate, not a search), border (the box straddles a chunk border: barriers on one side, plain air on the
 // unloaded side, which only blockState reports as not loaded: an estimate, not a search)
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const mode = process.argv[3] || "ground";

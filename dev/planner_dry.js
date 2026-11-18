@@ -1,5 +1,6 @@
 // dry run of the governor planner's per-area leg times. prints "OK <name>" or "BAD <name>"
 // usage: node dev/planner_dry.js <planner.js>
+const fakePolinex = require("./fake_polinex");
 const path = require("path");
 const { plan, fromLoot, chooseLeg } = require(path.resolve(process.argv[2]));
 const NUC = { x: 513.5, y: 106, z: 526.5 }, LOOT = { x: 513.5, y: 106, z: 551.5 };

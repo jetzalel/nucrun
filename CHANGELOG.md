@@ -1,5 +1,108 @@
 # Changelog
 
+## 2026-11-18: grapple reels a flying hook
+
+- grapple (user 11-18: a reel pulls toward the bobber wherever it is, flying or not): while the hook flies, its path is
+  run on 1.75/3/4.5 ticks (the jump plus the server's lead; manual reels pulled 1.2-2 ticks past the client's sample);
+  when every one of those pulls lands safely and saves within 2 blocks of the planned settled hook, it jumps and reels
+  then, checked again at the click (0.75/1.5/2.5 ticks). a failed recheck waits for the settle as before. ~0.5-0.8s a
+  hop in grapple_dry inflight vs inflightlate; the log says how many ticks ahead the server's hook really was.
+- grapple early reel is judged against where this hook will stop, not the plan (03:03: a hook stopping 1 short was
+  never reeled early, then reeled settled anyway); "reeling settled ... no early reel: <why per tick>" says why not.
+- grapple physics fitted on 250 logged casts: the bobber keeps none of our running speed (95 casts on the move: 0.26
+  median off without it, 0.71 with), each step is the last x0.92 less 0.03 (vanilla's), and a pull is 0.50 a block of
+  offset (135 settled reels), was 0.48. hop table rebuilt on it (957 hops, 6 lobbies, m34DP_023923 added as outer).
+  "cast: the model has the hook stopping at ..." logged at each cast for the next fit.
+- grapple shipped hops: the search plans for the first table spot the walk passes 2-6 blocks on, not a point ~5 ahead
+  where the walk passes none, and a table candidate's nudged looks are tried again from where the walk really brought
+  us; a point ahead takes its floor from the walk's own height there (02:39 down the stairs: planned 2 over the floor).
+  m34DP's live 02:39 walk (user's screenshot spot) now hops at 19.5s, 3.6s quicker. grapple_m34dp_dry.
+- grapple early reel (03:19 live: the first hop's hook passed three good pull spots, stopped 3 ticks in the air on
+  something the blocks don't show, then slid down a wall and was abandoned; a second hop was needed):
+  - lead band narrowed to 1.5/2.25/3 ticks at the decision and 0.5/1.25/2 at the click (the live early reel measured
+    0.8; under the pull cap a tick of lead moves the landing ~2 blocks, so the old 1.75-4.5 band never agreed).
+  - a hook stopped 2+ ticks in the air is reeled there if its pull lands as a settled hook's would.
+  - an early reel dropped at the click is tried again from the ground (2 a hop), not given up for the hop.
+  - an abandoned hop logs why no early reel went. grapple_dry inflightstall.
+
+## 2026-11-17: jungle stall spots from grapple aims no longer ruin the lobby
+
+- bal: with Bal up, the fight loadout waits for our first arrow (an arrow entity spawning at our eyes, 0.15s more),
+  not 0.5s of right click; with none seen in 2.5s it goes on anyway. bal_dry NOARROW.
+- travel (jungle 11-18 00:42-00:49, two ways into the temple swapped every trip):
+  - a mined-away warp landing is swapped for a standable block in sight beside it and the kept route moved onto it,
+    not the whole route forgotten. travel_dry landinggone.
+  - a walk back over the same spot 3x in 8s with no new best is a loop (a follower falling off a ledge and walking
+    back up to the missed node): kept out of at the first one. travel_dry ledgeloop.
+  - 8+ off a kept walk while still closing on the goal sets the route aside instead of forgetting it. travel_dry offclosing.
+  - opts.slowExplore false (the jungle guardian trip): no fresh look past a slow kept route; jungle can't make 12-18 b/s.
+
+- travel: a fresh look past a kept route (every 5th use, or a slow kept route) now goes back onto that kept route when it
+  finds no route, or runs 3s past the kept route's time while still 30+ out. 23:47 precursor: the fresh look followed
+  recorded terrain into the tunnels under the robot, 63s and a failed run. travel_dry explorelost.
+- governor: a skipped task forces /warp nucleus before the next one, as a claim does. 23:29: the jungle skip gave up inside
+  the temple and goblin started "direct" from there, no way out of the temple zone, 40s and a failed goblin. governor_dry skipjungle.
+
+- **Helper Item Slot** (one slider, shown on both the Jungle Temple and Bal tabs; 0 is off): before Jungle starts the
+  governor swaps the Grappling Hook into that hotbar slot from the inventory, before Bal the Wither Cloak. Nothing is
+  moved when the item is already somewhere in the hotbar. Harness `governor_dry.js helperslot`.
+- **Bal shoots first, then the fight loadout and the cloak.** On arrival the fight loadout is owed: it goes on while
+  he's dormant, growing or just killed, or else 0.5s after the first shot. The cloak goes up after the first shot.
+  User 11-17: swapping on arrival let others kill a fightable Bal before we'd hit him. Harness `bal_dry.js`
+  ARRIVE=full LOADOUT=1 CLOAK=1.
+- **A running grapple aim holds the walk when the hook look is over 25 degrees off the walk's heading.** Nav kept
+  forward held while the look swung onto the hook, so the body walked along the hook's yaw. 11-17 m143BC: 40 degrees
+  off on the guardian stairs, into the z 310 corner at y109; 5 of 7 stall marks there came 2s after a hop abandoned in
+  its aim (49 of 107 hops that session abandoned that way).
+- **A stall within 4s of a walk restarted after a grapple hop is not learned as a spot to keep out of.**
+- **Kept routes walk through a stall spot away from the nucleus instead of being forgotten**, and a trip that
+  arrived through one can be kept. Falls and nucleus stalls still drop them. 11-17: the second hop-caused stall at
+  (508, 109, 311) dropped every kept jungle route (the guardian stairs are the only way down). From then on each trip
+  planned afresh round the west basin, so trips went from 21-28s to 35-47s, two failed, and a 36.6s detour got kept.
+  Harness `travel_dry.js stallkept` (SNAG=fall control).
+
+## 2026-11-12: walks keep out of spots they keep failing at, jungle searches toward the way in, grapple plans from the floor
+
+- **A walk that falls off or stalls at the same spot twice in a lobby keeps out of it** (a 2.5 wide snag in
+  `zones.js`, `learnSnag`); a stall within 40 of the nucleus counts from the first one. Kept routes through it are
+  dropped, and no route through it is kept again. 11-11 m76BG: one goblin kept route fell at (520, 120, 580) 31
+  times, each fall re-kept. A warp may still land on it, and a walk that later gets through it cleanly from outside
+  opens it again (a tunnel mined out since). Harness `travel_dry.js fallrepeat` / `wallrepeat`, `zones_dry.js`.
+- **The terrain search for a goal inside a no-landing box with a way in heads for the way in**, not the goal. 11-12
+  m68CN: searched toward the guardian, warped onto the temple's walled east side and stood 10-13s with no route.
+- **A grapple search planned from a point ahead on the walk takes its height from the floor there**, not from the
+  walk's nodes. 11-12: on a descending walk the plan's pull landed 12 from the settled hook's, the hop was abandoned
+  after 3s standing. Harness `grapple_dry.js highnodes`.
+- **Jungle grapple hops land only on keeper-side ground or an island the walk crosses**, picked from the loaded
+  terrain (`createLandingAreas` in grapple.js), keeper-side first. The terrain is read in bulk from the recorded
+  world (`terrain.reader`), not block by block: block-by-block, the scan finished 13-24s into the trip (11-12 m87AN,
+  m105BP), when the guardian was under 10 away, and no hop was ever cast.
+- **The landing scan is a disc of 34 round the guardian, and an island counts once the walk ahead crosses it**,
+  instead of a strip toward where the scan started plus the one patch nearest the guardian. 11-12 m105BP (temple 56
+  west of m68CN's): coming in from the east the island every walk crosses fell outside the strip; from the south a
+  patch off the walk won by 0.7 blocks. Every hop worth taking there lands on that island. Harness
+  `grapple_lobby_dry.js`, from that lobby's capture and both real walks: ~6s off the y138 south ledge, ~6s up the
+  east ramp.
+- **The landing scan reads each column once, keys by number, and rescans only the columns still unloaded.** 11-12
+  19:12 m105BP: it still took ~9s live (Polinex runs it ~20x slower than node), ready 8s after the y138 ledge was
+  passed. Block reads per scan 316k string-keyed -> 116k; `terrain.reader` keeps the last chunk to hand. The log line
+  now says how long the scan took.
+- **A lobby's landing scan is kept for its later jungle trips.** 11-12 19:24 m105BP: even read once per column the
+  scan took 9.8s (15.5s to fill the unloaded columns), and the 3-6s hop before the swim at 16s had nothing to pick
+  from. The temple doesn't change within a lobby, so only the first trip waits.
+
+- **Jungle grapple hops inside the temple come from a shipped table** (`jungle_temple/hoptable.js`, 223 hops), made
+  offline by `dev/jungle_hop_table.js` from three lobbies' captures (m68CN, m87AN, m105BP): within ~30 of the Door
+  Guardian the temple is the same block for block in every lobby, so a cast spot, look and landing relative to him
+  holds everywhere. A hop is kept only if the hook physics lands it on his floor the same way in all three. Standing
+  near a table hop, the search tries its look (nudged 2 deg / 3 deg) before the ~200-look fan, which took seconds live.
+- **Two hops chain: a landing where a shipped hop starts counts as the guardian's floor**, priced with what that
+  second hop saves. m105BP offline: off the y138 ledge onto the stair foot, then onto the guardian, ~8.7s quicker
+  than the walk; from the east entry ~9.6s. Harness `grapple_table_dry.js`.
+- **A Keeper saying "Punch the crystal in front of me" or "You haven't collected the Jade Crystal yet" counts as all
+  four in**, and the run goes to claim the crystal. 11-12 19:30-19:32: three runs clicked the Keeper of diamond, got
+  those replies and stopped with "never took the Diamond Axe" (a spare axe was still carried).
+
 ## 2026-11-11: instant transmission through free tunnels on climbs, grapple hops on the whole jungle trip, the guardian by its NPC
 
 - **Walker instant transmission on a climb goes through when its tunnel is free and lands on the walk**

@@ -1,6 +1,7 @@
 // dry run of kept routes across a script reload: two module copies with their own stores (like the bundle), a
 // reload (fresh globalThis), a lobby change. prints "OK <name>" or "BAD <name>" per case
 // usage: node routemem_reload_dry.js <routemem.js>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const source = fs.readFileSync(process.argv[2], "utf8");
 global.on = () => {};
@@ -48,13 +49,13 @@ check("a route forgotten by another copy leaves its owner's store", JSON.parse(d
 s = reload();
 check("and stays gone after the next reload", s.divan.count() === 1 && !s.divan.find(DIVAN, START, yes, null, 0));
 
-// a lobby change without a world load seen (the reload happened in a new lobby): the witness rules the route out
-structs = [{ name: "Goblin King", x: 300, y: 89, z: 300 }, { name: "Mines of Divan", x: 200, y: 88, z: 600 }];
+// a lobby change without a world load seen (the reload happened in a new lobby): the server id rules the route out
+fakePolinex.lobby("mini2B");
 s = reload();
 check("a restored route from another lobby isn't replayed", !s.bal.find(BAL, START, yes, null, 3));
 check("and is dropped from the store", JSON.parse(disk["bal.keptRoutes"]).length === 0);
 
-structs = [{ name: "Goblin King", x: 520, y: 89, z: 643 }, { name: "Mines of Divan", x: 753, y: 88, z: 475 }];
+fakePolinex.lobby("mini1A");
 s = reload();
 s.divan.record(DIVAN, divanRoute, 14000);
 s.bal.clearLobby();
@@ -69,6 +70,31 @@ check("a route replacing an explored one counts as explored", !!better && better
 s = reload();
 const back = s.bal.find(BAL, START, yes, null, 3);
 check("and still does after a reload", !!back && back.route.explored === true);
+
+// the lobby is the server id: none yet means nothing is kept, another server's route is forgotten with both named
+fakePolinex.lobby(null);
+s = reload();
+check("with no server id yet nothing is kept", s.divan.record(DIVAN, divanRoute, 14000) === null && s.divan.skipped() === "no lobby id yet");
+fakePolinex.lobby("mini1A");
+s.divan.record(DIVAN, divanRoute, 14000);
+// a cut-off read of the same id mid-world (11-11: "m74CV" read as "m74C") changes nothing
+fakePolinex.lobby("mini1");
+check("a cut-off read of the server id keeps the route", !!s.divan.find(DIVAN, START, yes, null, 0));
+// within a world a new id counts once it has read the same for 2s
+fakePolinex.lobby("mini3C");
+s.divan.find(DIVAN, START, yes, null, 0);
+const realNow = Date.now;
+Date.now = () => realNow() + 2500;
+const said = [];
+check("a route kept on another server isn't replayed", !s.divan.find(DIVAN, START, yes, (k, m) => said.push(m), 0));
+Date.now = realNow;
+check("and the log names both servers", said.some((m) => m === "kept route forgotten: kept in mini1A, this lobby is mini3C"));
+// saves from before the server id (scanner witness points only) are skipped on load
+disk["divan.keptRoutes"] = JSON.stringify([{ goal: DIVAN, witness: [{ name: "Goblin King", x: 520, y: 89, z: 643 }], ms: 14000, keptAt: 5, nodes: divanRoute }]);
+delete disk["bal.keptRoutes"];
+s = reload();
+check("an old witness-only save isn't restored", s.divan.count() === 0);
+fakePolinex.lobby("mini1A");
 
 delete globalThis.__nucRoutes;
 const plain = { exports: {} };

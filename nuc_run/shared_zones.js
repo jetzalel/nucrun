@@ -22,14 +22,23 @@ const REFUSED_LAND_RADIUS = 3;
 // where a route turned back on us: this far around it, within DEAD_END_Y up or down (caves stack)
 const DEAD_END_RADIUS = 10;
 const DEAD_END_Y = 8;
+// a walk that fell off or stalled here: kept out of once it has gone wrong SNAG_HITS times in the lobby (11-11 m76BG:
+// one goblin kept route fell at (520, 120, 580) 31 times, re-kept each time), at once by the nucleus (user 11-12)
+const SNAG_RADIUS = 2.5;
+const SNAG_DY = 3;
+const SNAG_HITS = 2;
+const NUCLEUS = { x: 513.5, z: 526.5 };
+const SNAG_NUCLEUS_RANGE = 40;
 
 // shared by every module's copy in the bundle (one script context); cleared on a lobby change
-const G = globalThis.__nucZones || (globalThis.__nucZones = { den: [], refused: [], dead: [], boundsSeen: {} });
+const G = globalThis.__nucZones || (globalThis.__nucZones = { den: [], refused: [], dead: [], snags: [], boundsSeen: {} });
+G.snags = G.snags || [];
 
 function clearLobby() {
   G.refused.length = 0;
   G.den.length = 0;
   G.dead.length = 0;
+  G.snags.length = 0;
   G.boundsSeen = {};
 }
 
@@ -125,6 +134,8 @@ function forTrip(goal, opts) {
     if (r.landing) out.push({ kind: "cyl", name: "a refused landing", noLand: true, x: r.landing.x + 0.5, z: r.landing.z + 0.5, r: REFUSED_LAND_RADIUS });
   }
   for (const d of G.dead) out.push({ kind: "cyl", name: "a dead end", noVia: true, x: d.x, y: d.y, z: d.z, r: DEAD_END_RADIUS, dy: DEAD_END_Y });
+  // a stall away from the nucleus costs a kept route seconds, not the trip: kept routes walk through it
+  for (const k of G.snags) if (k.on) out.push({ kind: "cyl", name: `a spot walks ${k.why}`, noWalk: true, snag: true, stall: /stall/.test(k.why) && flat(k, NUCLEUS) > SNAG_NUCLEUS_RANGE, x: k.x, y: k.y, z: k.z, r: SNAG_RADIUS, dy: SNAG_DY });
   return out;
 }
 
@@ -142,9 +153,11 @@ function vet(nodes, zs, from, partWay) {
       const what = n.type === "IT" ? "teleport" : "warp";
       const c = blocking(zs, prev, "noCast");
       if (c) return { i, zone: c, why: `${what} ${i} would be cast from inside ${c.name}` };
-      const l = blocking(zs, n, "noLand") || blocking(zs, n, "noWalk");
+      // a warp may land on a snag (the way back up after a fall lands on the edge it fell from), only not walk on through it
+      const l = blocking(zs, n, "noLand") || blocking(zs.filter((zn) => !zn.snag), n, "noWalk");
       if (l) return { i, zone: l, why: `${what} ${i} would land inside ${l.name}` };
       inside.clear();
+      for (const zn of zs) if (zn.snag && contains(zn, n)) inside.add(zn);
     } else {
       for (const zn of zs) {
         if (!zn.noWalk && !(partWay && zn.noVia)) continue;
@@ -182,6 +195,36 @@ function learnDeadEnd(p) {
   return true;
 }
 
-module.exports = { learnDeadEnd, forTrip, vet, contains, distance, entry, blocking, learnRefusal, learnDen, sidebarArea, clearLobby, AVOID_RADIUS };
+const nearSnag = (k, p) => flat(k, p) <= SNAG_RADIUS && Math.abs(k.y - p.y) <= SNAG_DY;
+
+// a walk went wrong at p (why: "fell off at", "stalled at"). { hits, on, fresh } where fresh means it was just
+// switched on and the trip should replan; stalls by the nucleus are kept out of from the first one
+function learnSnag(p, why) {
+  let k = G.snags.find((q) => nearSnag(q, p));
+  if (!k) G.snags.push((k = { x: p.x, y: p.y, z: p.z, hits: 0, on: false, why }));
+  k.hits++;
+  const was = k.on;
+  // a loop already went round 3 times: once is proof enough
+  k.on = k.hits >= SNAG_HITS || /loop/.test(why) || (/stall/.test(why) && flat(p, NUCLEUS) <= SNAG_NUCLEUS_RANGE);
+  if (k.on && !was) k.why = why;
+  return { hits: k.hits, on: k.on, fresh: k.on && !was };
+}
+
+// a walk from `from` just finished through these spots: whatever was in the way is gone (a tunnel mined out since).
+// one that started inside a spot proves nothing, it only walked out (the warp back up after a fall lands there)
+function passSnags(nodes, from) {
+  let cleared = 0;
+  for (let i = G.snags.length - 1; i >= 0; i--) {
+    const k = G.snags[i];
+    if (nearSnag(k, from)) continue;
+    const zn = { kind: "cyl", x: k.x, y: k.y, z: k.z, r: SNAG_RADIUS, dy: SNAG_DY };
+    if (!nodes.some((n, j) => entry(j ? nodes[j - 1] : from, n, zn) !== null)) continue;
+    if (k.on) cleared++;
+    G.snags.splice(i, 1);
+  }
+  return cleared;
+}
+
+module.exports = { learnSnag, passSnags, learnDeadEnd, forTrip, vet, contains, distance, entry, blocking, learnRefusal, learnDen, sidebarArea, clearLobby, AVOID_RADIUS };
 return module.exports;
 };

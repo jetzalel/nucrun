@@ -1,5 +1,6 @@
 // crystal walk dry run for precursor_city/run.js: apparatus handed in, then nav walks toward the planned spot beside
 // the crystal's barrier box (floor at y 62, box from the robot + the scanner offset) and parks short
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const mode = process.argv[3]; // normal (nav finishes) | stuck (parks 0.52 out awaiting a path forever) | far (parks 3 out awaiting a path forever)

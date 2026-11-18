@@ -1,4 +1,5 @@
 // zones.js on its own: the temple's scanner box as trips see it (bounds from the 11-04 lobby, guardian at z 265)
+const fakePolinex = require("./fake_polinex");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);
 const bounds = [436, 62, 217, 554, 193, 336];
@@ -16,4 +17,21 @@ check(!land(482, 120, 330), "orange's row (z 330) is landable");
 check(!!land(482, 120, 329), "z 329 is still inside");
 check(!!land(482, 115, 323), "the temple (z 323) is still no-land");
 check(!land(482, 120, 336), "the old edge (z 336) is landable now");
+// snags: a walk that fell twice at one spot is kept out of; a stall by the nucleus at once; a clean walk through clears
+const snagZones = () => zones.forTrip({ x: 479.5, y: 115, z: 265.5 }, {}).filter((z) => z.snag);
+const f1 = zones.learnSnag({ x: 100, y: 70, z: 100 }, "fell off at");
+check(!f1.on && snagZones().length === 0, "one fall is not kept out of yet");
+const f2 = zones.learnSnag({ x: 101, y: 70, z: 100.5 }, "fell off at");
+check(f2.on && f2.fresh && snagZones().length === 1, "a second fall within 2.5 is kept out of");
+const through = [{ type: "WALK", x: 95, y: 70, z: 100 }, { type: "WALK", x: 105, y: 70, z: 100 }];
+check(!!zones.vet(through, snagZones(), { x: 90, y: 70, z: 100 }), "a walk through the snag is refused");
+check(!zones.vet([{ type: "ETHERWARP", x: 100, y: 70, z: 100 }, { type: "WALK", x: 100, y: 70, z: 95 }], snagZones(), { x: 60, y: 70, z: 100 }), "a warp may land on it and walk out");
+check(zones.passSnags(through, { x: 101, y: 70, z: 100 }) === 0 && snagZones().length === 1, "a walk that starts inside proves nothing");
+check(zones.passSnags(through, { x: 95, y: 70, z: 100 }) === 1 && snagZones().length === 0, "a clean walk through from outside opens it again");
+const n1 = zones.learnSnag({ x: 520.6, y: 120, z: 540 }, "stalled at");
+check(n1.on && snagZones().length === 1, "one stall within 40 of the nucleus is kept out of at once");
+const s1 = zones.learnSnag({ x: 300, y: 70, z: 300 }, "stalled at");
+check(!s1.on, "one stall far from the nucleus is not");
+zones.clearLobby();
+check(snagZones().length === 0, "a new lobby starts with none");
 console.log(bad ? `zones: ${bad} BAD` : "zones: all OK");

@@ -1,6 +1,7 @@
 // governor dry run: fake modules that "travel" to their area and finish after a while, a fake clock, the real
 // governor/planner/bal timer. usage: node dev/governor_dry.js <scenario> (see SCENARIOS at the bottom);
 // `mount` loads the built nuc_run/ folder with stub polinex globals instead
+const fakePolinex = require("./fake_polinex");
 const path = require("path");
 const fs = require("fs");
 
@@ -70,6 +71,8 @@ function run(scenario) {
           pos = { ...AREA[key] };
           live.step = key === "bal" ? "wait" : "work";
           live.workAt = now;
+          // balshrinkloadout / balloadout: the fight loadout goes on as he lands on the ledge
+          if (key === "bal" && (scenario === "balshrinkloadout" || scenario === "balloadout")) emit(key, { type: "signal", title, loadout: 1 });
           emit(key, { type: "step", title, step: live.step });
         }
         // balgrow: he starts growing 5s into the wait and takes 26s (one size a second), past the old 15s cutoff
@@ -85,9 +88,9 @@ function run(scenario) {
           emit(key, { type: "signal", title, bal: "dead", size: 20, killAt: now - 6000 });
         }
         // balshrink: someone killed him 10s before we got there; baldormantsig: he's dormant on arrival
-        if ((scenario === "balshrink" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
+        if ((scenario === "balshrink" || scenario === "balshrinkloadout" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
           fakeModule.balRead = true;
-          emit(key, scenario === "balshrink" ? { type: "signal", title, bal: "dead", size: 16, killAt: now - 10000 }
+          emit(key, scenario !== "baldormantsig" ? { type: "signal", title, bal: "dead", size: 16, killAt: now - 10000 }
             : { type: "signal", title, bal: "dormant", killBy: now - 25000 });
         }
         if (key === "bal" && live.step === "grow") {
@@ -121,6 +124,7 @@ function run(scenario) {
             emit(key, { type: "step", title, step: "disengage" });
             // loadout swap on: the return swap comes between letting go and the claim
             if (scenario === "balloadout") emit(key, { type: "step", title, step: "returnLoadout" });
+            if (scenario === "balloadout" || scenario === "balshrinkloadout") emit(key, { type: "signal", title, loadout: 0 });
             emit(key, { type: "step", title, step: "claim" });
           }
           const fail = (scenario === "fail" || scenario.startsWith("stall")) && key === "precursor" && !fakeModule.failedOnce;
@@ -134,7 +138,8 @@ function run(scenario) {
           if (key === "jungle") {
             emit(key, { type: "end", title: "Jungle Run", ok: true, reason: "handed to the skip" });
             emit(key, { type: "begin", title: "Jungle Skip" });
-            emit(key, { type: "end", title: "Jungle Skip", ok: true, reason: "crystal claimed" });
+            if (scenario === "skipjungle") emit(key, { type: "end", title: "Jungle Skip", ok: false, reason: "never wedged into the corner, at (0.246, 1.390, 0.229)" });
+            else emit(key, { type: "end", title: "Jungle Skip", ok: true, reason: "crystal claimed" });
           } else emit(key, { type: "end", title, ok: !fail, reason: fail ? failWhy : unproven ? "clicked the crystal 5x, no claim message seen (check chat)" : "crystal claimed" });
           if (unproven && scenario === "claimchat") chatQ.push("✦ CRYSTAL FOUND (2/5)", "Sapphire Crystal");
           if (unproven && scenario === "claimtab") tabAt = now + 3000;
@@ -179,8 +184,22 @@ function run(scenario) {
     cancel: () => { sellWanted = false; },
     busy: () => selling,
   };
+  let loadoutTicks = 0;
+  const loadout = {
+    reset() { loadoutTicks = 0; },
+    tick: (n) => (++loadoutTicks < 10 ? null : (out.push(`FAKE loadout ${n} equipped`), loadoutTicks = 0, { ok: true, why: `equipped loadout ${n}` })),
+  };
+  // helperslot: the helper slot swap runs before jungle and bal start (fake: 5 ticks), nothing for the others
+  let helperTicks = 0;
+  const helperItem = scenario === "helperslot" ? {
+    begin: (task) => { const go = task === "jungle" || task === "bal"; out.push(`FAKE helper begin ${task}: ${go ? "swapping" : "nothing"}`); return go; },
+    tick: () => (++helperTicks < 5 ? null : (helperTicks = 0, out.push("FAKE helper swapped"), { ok: true, why: "item in hotbar slot 4" })),
+    reset() { helperTicks = 0; },
+  } : undefined;
   gov = createGovernor({
     log,
+    loadout,
+    helperItem,
     say: (m) => out.push(`CHAT ${m}`),
     pos: () => pos,
     onGround: () => true,
@@ -213,7 +232,7 @@ function run(scenario) {
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["baldormant", "balgrow", "balshrink", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["baldormant", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();
@@ -277,17 +296,26 @@ function mount(lobbyTest) {
   const store = JSON.parse(process.env.SEED || "{}");
   const chats = [];
   let structs = [];
+  let serverId = "mini1A";
   // records visibleWhen/dependsOn so which section shows what can be checked
   const allSettings = [];
-  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: [], onChange(fn) { this.change = fn; return this; }, set(v) { this.value = v; return true; }, visibleWhen(fn) { this.vis = fn; return this; }, dependsOn(other) { this.deps.push(other); return this; } }; allSettings.push(x); return x; };
+  const setting = (n, v) => { const x = { name: n, value: v, vis: null, deps: [], onChange(fn) { this.change = fn; return this; }, set(v) { this.value = v; return true; }, visibleWhen(fn) { this.vis = typeof fn === "function" ? fn : () => !!(fn && fn.value); return this; }, dependsOn(other) { this.deps.push(other); return this; }, tab(name) { this.tabName = name; return this; } }; allSettings.push(x); return x; };
   const g = {
     on: (name, fn) => { (hooks[name] = hooks[name] || []).push(fn); },
     script: { name: () => "nuc_run", log() {}, info() {}, warn() {}, error() {}, chat: (m) => chats.push(String(m).replace(/§./g, "")), get: (k) => store[k] ?? null, getOr: (k, f) => store[k] ?? f,
       set: (k, v) => { store[k] = v; }, has: (k) => k in store, remove: (k) => { delete store[k]; }, keys: () => Object.keys(store), after: (t, fn) => fn(), every() {}, clearTimer() {}, readJson: () => null },
-    util: { stripColor: (s) => String(s || "").replace(/§./g, "") },
-    skyblock: { location: () => "CRYSTAL_HOLLOWS", chStructures: () => structs, tablist: () => [], scoreboard: () => [], pet: () => null },
+    util: { stripColor: (s) => String(s || "").replace(/§./g, ""), formatNumber: (n) => Math.round(n).toLocaleString("en-US") },
+    skyblock: { location: () => "CRYSTAL_HOLLOWS", lobby: () => ({ serverId, worldId: 1 }), mana: () => null, price: () => 0, chStructures: () => structs, tablist: () => [], scoreboard: () => [], pet: () => null },
     keybind: { create: (name, key) => { created.push(`keybind ${name} (key ${key})`); return any; } },
-    macro: { create: (cfg) => { created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`); return new Proxy({}, { get: (t, k) => (k === "onEnable" ? (fn) => { enableFns.push(fn); } : () => {}) }); }, get: () => null, export() {} },
+    macro: { create: (cfg) => {
+      created.push(`macro ${cfg.name} [${cfg.subcategory}] settings: ${(cfg.settings || []).map((x) => x.name).join(", ")}`);
+      // object-form settings ({ type, id, tab, ... }) are read and written by id through the macro handle
+      const defs = (cfg.settings || []).filter((x) => typeof x.type === "string");
+      for (const d of defs) allSettings.push({ name: d.name, id: d.id, value: d.default, vis: null, deps: [], tabName: d.tab, change: d.onChange });
+      const byId = (id) => allSettings.find((x) => x.id === id);
+      const own = { onEnable: (fn) => { enableFns.push(fn); }, setting: (id) => (byId(id) ? byId(id).value : null), setSetting: (id, v) => { const x = byId(id); if (!x) return false; x.value = v; return true; } };
+      return new Proxy({}, { get: (t, k) => own[k] || (() => {}) });
+    }, get: () => null, export() {} },
     packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n, d, fn) => Object.assign(setting(n, null), { click: fn }), MultiBoolSetting: (n, d, opts) => setting(n, []),
     SliderSetting: (n, d, a, b, v) => setting(n, v),
@@ -319,15 +347,21 @@ function mount(lobbyTest) {
   if (lobbyTest) g.script.log = (m) => { if (/\[GOV\] LOBBY/.test(m)) console.log(m); };
   load("main.js");
   if (lobbyTest) {
+    // the lobby is the server id: structures moving under it (a second pete, scanner estimates firming up) or a world
+    // load on the same server don't change it, a new id does
     const S = (name, x, z) => ({ name, x, y: 100, z });
-    const phase = (label, list) => { console.log(`-- ${label}`); structs = list; for (let i = 0; i < 20; i++) for (const h of hooks.tick || []) h(); };
-    phase("lobby A", [S("Pete", 300, 600), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
-    // the scanner reports a second pete 153 away instead of the first (same lobby)
-    phase("second pete", [S("Pete", 446, 681), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
-    phase("both petes", [S("Pete", 300, 600), S("Pete", 446, 681), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
-    phase("lobby B", [S("Pete", 600, 300), S("Jungle Temple", 700, 700), S("Goblin King", 300, 300)]);
+    const phase = (label, id, list) => { console.log(`-- ${label}`); serverId = id; structs = list; for (let i = 0; i < 60; i++) for (const h of hooks.tick || []) h(); };
+    phase("lobby A", "mini1A", [S("Pete", 300, 600), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
+    phase("second pete", "mini1A", [S("Pete", 446, 681), S("Jungle Temple", 400, 300), S("Goblin King", 254, 606)]);
+    // one cut-off read of the id mid-world (11-11: "m74CV" read as "m74C" while a restart notice redrew it)
+    console.log("-- cut-off read");
+    serverId = "mini1";
+    for (let i = 0; i < 20; i++) for (const h of hooks.tick || []) h();
+    phase("lobby B", "mini2B", [S("Pete", 600, 300), S("Jungle Temple", 700, 700), S("Goblin King", 300, 300)]);
     for (const h of hooks.worldLoad || []) h();
-    phase("after a world load", [S("Jungle Temple", 200, 200)]);
+    phase("world load, same server", "mini2B", [S("Jungle Temple", 200, 200)]);
+    phase("no server id yet", null, []);
+    phase("back to lobby A", "mini1A", []);
     return;
   }
   for (const fn of enableFns) fn();
@@ -348,7 +382,9 @@ function mount(lobbyTest) {
   for (const h of hooks.chatSend || []) h("/nucstorage", { cancel: () => { cancelled++; } });
   for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
   console.log(`storage menu opens: ${panelOpens}, commands cancelled: ${cancelled}`);
-  const section = byName("Section");
+  // settings sit on macro tabs ("Settings", "Areas/<area>"); a row shows on its tab while its condition holds
+  const tabs = [...new Set(allSettings.map((x) => x.tabName).filter(Boolean))];
+  console.log(`untabbed: ${allSettings.filter((x) => !x.tabName).map((x) => x.name).join(", ") || "none"}`);
   for (const toggles of [false, true]) {
     byName("Jungle Grabber").value = toggles;
     byName("Precursor Grabber").value = toggles;
@@ -356,11 +392,19 @@ function mount(lobbyTest) {
     byName("Tools From Storage").value = toggles;
     byName("Loadout Swap").value = toggles;
     byName("Divan Loadout Swap").value = toggles;
-    for (const sec of section.options) {
-      section.value = sec;
-      const shown = allSettings.filter((x) => x !== section && x.vis && x.vis() && x.deps.every((dep) => !!dep.value)).map((x) => x.name);
-      console.log(`VISIBLE toggles=${toggles} [${sec}]: ${shown.join(", ")}`);
+    byName("Detailed Trace").value = toggles;
+    for (const tab of tabs) {
+      const shown = allSettings.filter((x) => x.tabName === tab && (!x.vis || x.vis()) && x.deps.every((dep) => !!dep.value)).map((x) => x.name);
+      console.log(`VISIBLE toggles=${toggles} [${tab}]: ${shown.join(", ")}`);
     }
+  }
+  const hj = allSettings.find((x) => x.id === "helperSlotJungle"), hb = allSettings.find((x) => x.id === "helperSlotBal");
+  if (hj && hb) {
+    hj.value = 4;
+    hj.change(4);
+    hb.value = 6;
+    hb.change(6);
+    console.log(`helper slot copies: jungle tab ${hj.tabName}, bal tab ${hb.tabName}; set jungle 4 then bal 6 -> jungle ${hj.value}, bal ${hb.value}`);
   }
   console.log(`dependsOn calls: ${allSettings.reduce((a, x) => a + x.deps.length, 0)}`);
 }

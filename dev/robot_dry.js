@@ -1,4 +1,5 @@
 // already-completed dry run for precursor_city/run.js: robot beside you, the click answers with one of his lines
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const mode = process.argv[3]; // done (no apparatus, already done) | give (apparatus, normal) | none (no apparatus, not done) | unplaced (apparatus, crystal claimed not placed)

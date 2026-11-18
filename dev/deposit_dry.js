@@ -1,6 +1,7 @@
 // dry run of governor/deposit.js (putting listed items into /ec and /bp through polinex's helper.deposit) and
 // governor/deposit_editor.js with a fake inventory, a fake deposit helper and fake panel clicks.
 // usage: node deposit_dry.js <governor dir> <spread|full|unread|busy|none|rows|editor>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);

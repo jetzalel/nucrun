@@ -1,5 +1,6 @@
 // dry run of routemem's trims on recorded routes. prints "OK <name>" or "BAD <name>: why" per case
 // usage: node routemem_dry.js <routemem.js>
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 global.on = () => {};
 global.skyblock = { chStructures: () => [{ name: "Goblin King", x: 520, y: 89, z: 643 }] };

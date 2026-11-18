@@ -78,7 +78,7 @@ function clearLobby() {
 
 function fillRows(c, cx, cz, lo, hi) {
   const rows = hi - lo + 1;
-  const w = G.saved.window(cx * 16, lo, cz * 16, 16, rows, 16);
+  const w = Array.from(G.saved.window(cx * 16, lo, cz * 16, 16, rows, 16));
   const yFirst = G.order === "yzx";
   const codes = c.codes;
   for (let y = 0; y < rows; y++) {
@@ -368,4 +368,22 @@ function searchBox(from, goal, avoid, deep) {
   };
 }
 
-module.exports = { keep, clearLobby, search, chunks };
+function reader(minY, maxY, log) {
+  if (!keep(log) || !detectOrder(log)) return null;
+  const lo = Math.max(MIN_Y, Math.floor(minY)), hi = Math.min(MAX_Y, Math.ceil(maxY));
+  const columns = new Map();
+  let lastKey = NaN, last = null;
+  // the landing scan reads ~170k blocks: no string keys, and the chunk read last is kept to hand
+  return (x, y, z) => {
+    if (y < lo || y > hi) return -1;
+    const cx = x >> 4, cz = z >> 4, key = cx * 100000 + cz;
+    if (key !== lastKey) {
+      last = columns.get(key);
+      if (!last) { last = column(cx, cz, lo, hi); columns.set(key, last); }
+      lastKey = key;
+    }
+    return last[((y - MIN_Y) * 16 + (z & 15)) * 16 + (x & 15)];
+  };
+}
+
+module.exports = { keep, clearLobby, search, chunks, reader };

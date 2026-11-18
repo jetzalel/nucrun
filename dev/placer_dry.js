@@ -1,4 +1,5 @@
 // crystal placer dry run: five slot stands around the nucleus, Jade already placed. usage: node placer_dry.js <crystal_placer dir> [far]
+const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 const far = process.argv[3] === "far";

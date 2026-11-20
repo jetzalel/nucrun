@@ -105,6 +105,7 @@ if (mode === "exitkept") globalThis.__nucCoarse = { paths: [], tried: {}, job: n
 if (mode === "ahead") { structs.push({ name: "Bal", x: 300, y: FLOOR, z: 20 }); globalThis.__nucCoarse = { paths: [], tried: {}, job: null, tripAt: 0, driver: null, nextAt: 0, starts: [{ x: 0, y: FLOOR, z: 0 }] }; }
 if (mode === "bounds" || mode === "maze" || mode === "prefix") structs.push(TEMPLE);
 // skyblock.mana() is taken as live (polinex counts casts itself); MANA_LAG=1 reads it half a second behind like the bar
+if (process.env.BLATANT) globalThis.__nucBlatant = () => true;
 global.skyblock = { mana: () => (MANA_MODES.includes(mode) ? { current: process.env.MANA_LAG ? (manaShown.length ? manaShown[Math.max(0, manaShown.length - 10)] : manaNow) : manaNow, max: mode === "tight" || mode === "mana" ? 500 : 1382, overflow: 0, live: true } : null), location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => structs.map((s) => ({ ...s, pos: { x: s.x, y: s.y, z: s.z }, bounds: s.bounds || null })), tablist: () => [],
   scoreboard: () => [mode === "queen" && Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z) <= 35 ? "⏣ Goblin Queen's Den" : "⏣ Goblin Holdout"] };
 

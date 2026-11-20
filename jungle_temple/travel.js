@@ -115,6 +115,19 @@ const IT_FALL = 6;
 const IT_SEG_MIN_MS = 1500;
 const IT_SEG_SLACK = 3;
 const MAX_WARP_CHAIN = 1;
+// Blatant Etherwarp (Nuc Run's travel mode, user 11-20): etherwarp every leg a warp can reach, walking only where none
+// can or for a few blocks; no instant transmission, no warp-chain limits, shortcuts asked as often as they come up.
+// the governor sets globalThis.__nucBlatant to its setting's getter; standalone modules never set it (off)
+const BLATANT_WALK_MAX = 10;
+const BLATANT_SHORTCUT_EVERY_MS = 250;
+function blatant() {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+}
 const MIX_HOP_FLAT = 60;
 const MIX_HOP_DY = 8;
 const MIX_MAX_TELEPORTS = 5;
@@ -820,7 +833,7 @@ module.exports = function createTravel(opts) {
   const userWalkOnly = () => (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
   const castBlocked = (p) => zones.blocking(t.zones, p, "noCast");
   const walkOnlyAt = (q) => userWalkOnly() || player.etherwarpSlot() < 0 || !!castBlocked(q);
-  const itAt = (q) => !userWalkOnly() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q);
+  const itAt = (q) => !userWalkOnly() && !blatant() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q);
   const itCheap = (from, feet) => d3(from, feet) <= IT_SHORT || openLine(from, feet);
 
   function blindBlocker(p) {
@@ -867,7 +880,7 @@ module.exports = function createTravel(opts) {
 
   // cheap only on a live reading with mana in hand; no reading keeps the walk-first price
   const manaInHand = () => !!mana && !manaTight();
-  const warpPenalty = () => (manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
+  const warpPenalty = () => (blatant() ? 0 : manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
   const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty();
 
   // seconds of the walk to this goal last planned from near q, 0 when there's none
@@ -887,7 +900,7 @@ module.exports = function createTravel(opts) {
     const walk = walkAsk ? yield* walkAsk() : null;
     const ys = walk ? walk.nodes.map((n) => n.y) : [];
     const ledgy = walk && walk.length > WALK_OUTRIGHT_MAX && Math.max(...ys) - Math.min(...ys) > WALK_FLAT_SPAN;
-    const quickWalk = walk && !walk.dips && !ledgy && walk.est <= ETHER_S + warpPenalty();
+    const quickWalk = walk && !walk.dips && !ledgy && (blatant() ? walk.length <= BLATANT_WALK_MAX : walk.est <= ETHER_S + warpPenalty());
     if (quickWalk && !itAsk) return walk;
     const warp = warpAsk && !quickWalk ? yield* warpAsk() : null;
     const best = pickWalkOrWarp(walk, warp);
@@ -899,6 +912,11 @@ module.exports = function createTravel(opts) {
 
   function pickWalkOrWarp(walk, warp) {
     if (!warp || !walk) return warp || walk;
+    // short of mana it walks like the normal mode (user 11-20: walk until the mana is back, then warp again)
+    if (blatant() && walk.length > BLATANT_WALK_MAX && !manaTight()) {
+      log("PLAN", `${warp.label}: blatant etherwarp, warping (${warp.warps} warp${warp.warps === 1 ? "" : "s"} ~${manaPrice(warp).toFixed(1)}s) over walking ${walk.length.toFixed(0)} blocks ~${routeCost(walk).toFixed(1)}s`);
+      return warp;
+    }
     if (walk.dips) {
       log("PLAN", `${warp.label}: the walk dips ${walk.dips.toFixed(0)} under both ends, warping`);
       return warp;
@@ -980,7 +998,7 @@ module.exports = function createTravel(opts) {
 
   function* mixInIt(route, from) {
     const start = from || player.pos();
-    if (route.warps <= MAX_WARP_CHAIN || !itAt(start)) return route;
+    if (route.warps <= MAX_WARP_CHAIN || blatant() || !itAt(start)) return route;
     const nodes = route.nodes;
     const swaps = new Map();
     let spare = Math.max(0, manaLeft()) + regenRate() * route.est - (route.warps + MANA_RESERVE_WARPS) * manaCost();
@@ -1638,13 +1656,20 @@ module.exports = function createTravel(opts) {
       t.walkDeadSaid = true;
       return null;
     }
+    const etherOnly = kind === "ether" && blatant();
     const start = kind === "ether"
-      ? () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
+      ? () => etherwarp.findPathAsync(fromArg, goal, etherOnly ? { etherOnly: true, budgetMs: PLANNER_BUDGET_MS } : { budgetMs: PLANNER_BUDGET_MS })
       : kind === "it"
         ? () => transmission.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
         : () => nav.findPathAsync(fromArg, goal, { allowEtherwarp: false });
     if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
     while (!box.done) yield;
+    if (etherOnly && !known && !(box.nodes && box.nodes.length)) {
+      log("PLAN", `blatant etherwarp: no warps-only route to ${info.label} ${fmt(target)} (${box.status}), asking for warps and walks`);
+      Object.assign(box, { done: false, nodes: null, error: null });
+      pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || ETHER_QUERY_MS, priority: purpose === "main" ? 0 : 1, start: () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
+      while (!box.done) yield;
+    }
     if (kind === "it" && box.nodes && box.nodes.length && !known) box.nodes = [{ x: p.x, y: p.y, z: p.z, block: supportAt(p), type: "WALK" }, ...box.nodes.map(itNode)];
     const what = `${kind === "ether" ? "etherwarp route" : kind === "it" ? "instant transmission route" : "walk"} to ${info.label} ${fmt(target)}`;
     info.status = box.status;
@@ -3178,7 +3203,7 @@ module.exports = function createTravel(opts) {
     if (!r.final && r.kind !== "bare" && !t.next && due) {
       t.nextTries++;
       startPlanner("next", { x: end.x, y: end.y, z: end.z });
-    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && !r.cutNote && Date.now() - lastCastAt > SHORTCUT_AFTER_CAST_MS && Date.now() - (t.shortcutAt || 0) > SHORTCUT_EVERY_MS && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
+    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && !r.cutNote && (blatant() || Date.now() - lastCastAt > SHORTCUT_AFTER_CAST_MS) && Date.now() - (t.shortcutAt || 0) > (blatant() ? BLATANT_SHORTCUT_EVERY_MS : SHORTCUT_EVERY_MS) && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
       startPlanner("shortcut");
     } else if (r.kind !== "replay" && r.kind !== "it" && !r.manaWalk && r.segs.slice(t.seg).every((x) => x.kind !== "warp") && !walkOnly() && Date.now() - t.betterAt > BETTER_EVERY_MS) {
       t.betterAt = Date.now();

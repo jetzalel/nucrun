@@ -1,5 +1,19 @@
 # Changelog
 
+
+## 2026-11-20: Blatant Etherwarp travel mode
+
+- **Blatant Etherwarp** (Nuc Run's Settings tab, off by default; user 11-20): every leg a warp can reach is
+  etherwarped. Warps carry no price over their own time, the planner is asked for a warps-only route first (warps and
+  walks if there's none), a walk is only taken over a warp when it's 10 blocks or less, warp chains are never swapped
+  for instant transmission and IT is not used, and warp shortcuts on a walk are asked every 0.25s with no 3s wait
+  after a cast. Short of mana it walks like the normal mode and warps again once the mana is back.
+- Shared `travel.js` reads it through `globalThis.__nucBlatant`, which only the governor sets; the standalone modules
+  stay in the normal mode.
+- Not yet: snapping the aim for each warp. The cast is Polinex's own `etherwarp.etherwarpTo`, which turns at the
+  Pathfinding Engine's speed; which setting or option makes it instant needs checking in `polinex.d.ts`.
+- Dry cases: `BLATANT=1` in `travel_dry.js` (base: 8 warps in 2.9s against walking 23.5s; mana: still walks).
+
 ## 2026-11-18: grapple reels a flying hook
 
 - grapple (user 11-18: a reel pulls toward the bobber wherever it is, flying or not): while the hook flies, its path is

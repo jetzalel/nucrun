@@ -207,6 +207,63 @@ const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight 
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
 const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
+
+// polinex's Instant Rotations, switched off once the run reaches Bal and back on when the run ends (user 11-22). it's a toggle module
+// of its own (seen in polinex/config.json, not a setting of a rotation engine), so module.get finds it. only what we
+// switched goes back; a run that ended without switching it back (reload, crash) gets it restored on the next load
+const INSTANT_ROT_MODULE = "Instant Rotations";
+const INSTANT_ROT_KEY = "balInstantRotations";
+const instantRot = { ref: undefined, off: false };
+function instantRotRef() {
+  if (instantRot.ref !== undefined) return instantRot.ref;
+  instantRot.ref = null;
+  try {
+    instantRot.ref = typeof module.get === "function" ? module.get(INSTANT_ROT_MODULE) : null;
+  } catch (e) {
+    instantRot.ref = null;
+  }
+  const ref = instantRot.ref;
+  if (!ref || typeof ref.isEnabled !== "function" || typeof ref.setEnabled !== "function") {
+    instantRot.ref = null;
+    log("WARN", `no "${INSTANT_ROT_MODULE}" module found, Bal runs with rotations as they are`);
+    return null;
+  }
+  log("ROT", `instant rotations module found, now ${ref.isEnabled() ? "on" : "off"}`);
+  try {
+    if (script.get(INSTANT_ROT_KEY)) {
+      ref.setEnabled(true);
+      script.remove(INSTANT_ROT_KEY);
+      log("ROT", "instant rotations put back on (left off by a Bal run that didn't finish)");
+    }
+  } catch (e) {
+    // no store in this context
+  }
+  return ref;
+}
+function instantRotFor(fight) {
+  const ref = instantRotRef();
+  if (!ref) return;
+  try {
+    if (fight) {
+      if (instantRot.off || !ref.isEnabled()) return;
+      ref.setEnabled(false);
+      instantRot.off = true;
+      try {
+        script.set(INSTANT_ROT_KEY, "1");
+      } catch (e) { /* no store */ }
+      log("ROT", `instant rotations off for Bal: now ${ref.isEnabled() ? "on" : "off"}`);
+    } else if (instantRot.off) {
+      ref.setEnabled(true);
+      instantRot.off = false;
+      try {
+        script.remove(INSTANT_ROT_KEY);
+      } catch (e) { /* no store */ }
+      log("ROT", `instant rotations back on after Bal: now ${ref.isEnabled() ? "on" : "off"}`);
+    }
+  } catch (e) {
+    log("WARN", `instant rotations couldn't be switched: ${e}`);
+  }
+}
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
@@ -1145,6 +1202,7 @@ function finish(ok, reason) {
   if (run.ld) loadout.reset();
   if (run.ld && inventory.isOpen()) inventory.close();
   cloakOff();
+  instantRotFor(false);
   if (run.trip) run.trip.stop();
   if (run.holding) hold(false);
   releaseControls();
@@ -1232,6 +1290,8 @@ function enter(step) {
   run.stepAt = Date.now();
   run.stepTicks = 0;
   log("STEP", step);
+  // off once we've reached him (any step past travel), on again in finish(); travel there keeps them (user 11-22)
+  if (step !== "travel") instantRotFor(true);
 }
 
 const elapsed = () => Date.now() - run.stepAt;

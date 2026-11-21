@@ -7,6 +7,19 @@
 
 
 
+## 2026-11-22: Bal switches Polinex's Instant Rotations off for the fight
+
+- Bal turns Polinex's **Instant Rotations** off once its run reaches Bal (the first step past travel: settle, or
+  the wait when it starts on the ledge) and back on when the Bal run ends, only if it was on (user 11-22). The travel
+  there keeps them. Instant Rotations is a toggle module of its own (`polinex/config.json` lists it under the boolean
+  modules, no settings), not a setting of a rotation engine: the first try searched Rotation Engine, Combat and the
+  rest for an "instant" setting, and the 11-22 log showed none of those modules exist to `module.get`. Now it's
+  `module.get("Instant Rotations")` with `isEnabled()` / `setEnabled()`.
+- A run that ends without switching it back (reload, crash) leaves store key `balInstantRotations`; the next load
+  switches the module back on.
+- Dry: three bal_dry cases (`INSTANTROT=1`: off at the ledge, on after; `INSTANTROT=far`: still on through the
+  travel; `INSTANTROT=left`: put back on at load).
+
 ## 2026-11-22: Route memory everywhere
 
 - Travel now keeps every trip that gets there, not only our own planned routes (user 11-22): trips polinex moves us on

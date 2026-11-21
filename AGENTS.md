@@ -246,6 +246,11 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `helper.loadout(n)` uses GearSwapper and shares the script's menu-operation slot with bazaar, deposit and jax.
   Another macro owning the gear menus fails the swap. A module toggle-off stops its handle.
 - `module.create({ restoreEnabled: false })` starts disabled after load/reload; only a real toggle enables it.
+- `module.get(name)` only finds **toggle modules**, and the API has no module list. To find a module's exact name,
+  read `polinex/config.json` in the game folder (`modules.boolean[].name` are the toggle modules, each with its
+  `settings`). Some things that look like settings are modules of their own: **Instant Rotations** is a toggle module
+  (Bal switches it with `setEnabled`), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
+  doesn't return.
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
 - Before any planner phase, release everything (`nav.stop`, `rotation.generalStopRotation`,
   `rotation.pathFindStopRotation`, `player.resetWASD`). A leftover rotation fought the planner and no warp was cast.

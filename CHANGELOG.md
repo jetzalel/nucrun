@@ -1,6 +1,13 @@
 # Changelog
 
 
+
+## 2026-11-21: Goblin Egg Amount up to 64
+
+- **Egg Amount** (Goblin Grabber) now goes up to 64, a full stack, instead of 10: eggs are cheap, so the grabber can
+  take or insta-buy a stack at a time when you carry none (user 11-21). Default still 1; Key and Apparatus Amount stay
+  at 10.
+
 ## 2026-11-20: Blatant Etherwarp travel mode
 
 - **Blatant Etherwarp** (Nuc Run's Settings tab, off by default; user 11-20): every leg a warp can reach is

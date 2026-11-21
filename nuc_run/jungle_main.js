@@ -37,7 +37,7 @@ const tracer = createTracer();
 // the run hands over to the skip and stays on through it, so turning the run off stops either one
 const skip = createSkip(tracer, () => runModule.toggle(false));
 const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
-const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-8) the Jungle Key is moved to", 1, 8, 7, 1);
 const grab = { item: { label: "Jungle Key", id: "JUNGLE_KEY", name: "Jungle Key" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];

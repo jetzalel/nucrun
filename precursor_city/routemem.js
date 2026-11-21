@@ -276,4 +276,10 @@ function clearLobby() {
 
 const poolSize = (route) => G.routes.filter((r) => r.lobby === route.lobby && d3(r.goal, route.goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE).length;
 
-module.exports = { POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
+// a kept route for this goal with a node within reach of `from` (no pick, no logging): blatant travel replays its
+// memorized warps rather than handing the trip to polinex's own planner
+function near(goal, from, slack) {
+  return G.routes.some((r) => d3(r.goal, goal) <= Math.max(SAME_GOAL, slack || 0) && r.nodes.slice(0, -1).some((n) => d3(n, from) <= FAR_JOIN));
+}
+
+module.exports = { near, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };

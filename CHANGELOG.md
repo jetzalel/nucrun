@@ -3,6 +3,25 @@
 
 
 
+
+## 2026-11-21: Blatant Etherwarp on polinex's blatant follower, memorized per lobby; Key and Apparatus Amount up to 64
+
+- Blatant Etherwarp tapped sneak every cast, turned before each warp and planned slowly (user 11-21). Now:
+  - once the goal's landing is loaded (from the start, or as soon as our warps bring it in) and no zone is near, the
+    trip goes to `etherwarp.blatantTo` (polinex's blatant follower: its own planner, budget 600ms, and the Etherwarp
+    Engine's **Rotate** or **1 Tick** mode; 1 Tick warps without turning). If it gives up, our own blatant routes finish
+    the trip.
+  - our own warps are cast with `etherwarpTo(..., { blatant: true })`, with sneak held through warps in a row and let go
+    on the first walk.
+  - a blatantTo trip is recorded (landings from the position jumps, walks every 4 blocks) and kept for the lobby like
+    our own routes, so the next trip from there replays its memorized warps with nothing to plan; with a kept route
+    near, it's replayed instead of handing over. The pool keeps up to 3 per start and goal and picks a different one
+    each time, as before.
+- **Key Amount** and **Apparatus Amount** go up to 64 like Egg Amount.
+- Bal: a missing "You equipped Loadout N!" no longer sends a real swap through the return loadout when no loadout line
+  has reached us since the script loaded and the swap took 0.2s or more (only polinex's instant skip is re-swapped).
+  Dry case: `LOADOUT_LATE=999999`.
+
 ## 2026-11-21: Bal waits for Hypixel's loadout line before swapping again
 
 - The fight loadout went on, then the return (mining) loadout, then the fight loadout again (user 11-21). The check for

@@ -228,6 +228,7 @@ let walkOnlyNow = false;
 const inFitted = (p) => p.x >= FITTED.x0 && p.x <= FITTED.x1 && Math.abs(p.z) <= 50;
 const inBounds = (p) => p.x >= TEMPLE.bounds[0] && p.x <= TEMPLE.bounds[3] && Math.abs(p.z) <= 60;
 const inTempleZone = (p) => (mode === "zone" || mode === "approach" || mode === "lateapproach" || mode === "badapproach" || mode === "itzone" ? inFitted(p) : ["bounds", "maze", "prefix"].includes(mode) ? inBounds(p) : false);
+let blatantCalls = 0, blatantFail = false;
 global.etherwarp = {
   findPathAsync: (from, to, opts) => {
     const S = start(from);
@@ -307,8 +308,11 @@ global.etherwarp = {
     return true;
   },
   pathfindTo(x, y, z) { nativeCalls++; if (nativeCalls < 10 || inTrap(P) || LEDGE_MODES.includes(mode)) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
-  stop() { warpReq = null; }, failed: () => !!(warpReq && warpReq.fail), pathfindFailed: () => false, range: () => 57,
+  // BLATANT_NATIVE=1: polinex's blatant follower gets there in 20 ticks; =fail: it gives up after 10
+  blatantTo(x, y, z, o) { blatantCalls++; if (process.env.BLATANT_NATIVE === "fail") { if (blatantCalls >= 10) blatantFail = true; return false; } if (blatantCalls < 20) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+  stop() { warpReq = null; blatantFail = false; }, failed: () => !!(warpReq && warpReq.fail) || blatantFail, pathfindFailed: () => false, range: () => 57,
 };
+if (!process.env.BLATANT_NATIVE) delete etherwarp.blatantTo;
 if (mode === "skipahead" && process.env.SKIP !== "0") etherwarp.canReach = (x, y, z) => Math.hypot(x + 0.5 - P.x, z + 0.5 - P.z) <= (process.env.SKIP === "hole" ? 25 : 55);
 
 const cache = {};

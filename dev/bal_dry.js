@@ -129,6 +129,8 @@ if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, ti
 if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
+// LOADOUT_SEEN=1: a loadout line from hypixel already came in before this run
+if (process.env.LOADOUT_SEEN) emit("chatReceive", "You equipped Loadout 1!");
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
 starter.toggle(true);

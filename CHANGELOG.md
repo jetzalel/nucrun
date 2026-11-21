@@ -5,6 +5,18 @@
 
 
 
+
+## 2026-11-21: Polinex's metal detector macro turned back on when it switches itself off
+
+- Polinex's Metal Detector Macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
+  turning it back on carries on fine. Divan now turns it back on (a new takeover) up to 3 times a run, unless it ran
+  under 3s or a failsafe line ("DISABLING CURRENT MACRO", Cerberus, "INCORRECT ETHERWARP") came in the last 5s; then it
+  ends the run as before.
+- The governor waits 2s after a takeover ends without handing back before ending Nuc Run, so that restart can take
+  over; a takeover started while Nuc Run was already off hands back with nothing to resume, so the governor starts the
+  Nuc Run macro again itself.
+- Dry: `NATIVE=selfoff|selfoffsafe` in `locate_dry.js`.
+
 ## 2026-11-21: Blatant Etherwarp holds sneak; Divan's keeper legs go blatant
 
 - Blatant still tapped sneak on every warp (user 11-21). Sneak is now pressed every tick while warping, before and after

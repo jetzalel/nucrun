@@ -66,6 +66,8 @@ let macroStartedAt = 0;
 // divan's Polinex Detector hands the hunt to polinex's metal detector macro with macro.takeover: that stops Nuc Run
 // and starts it again once divan hands back. true while the takeover starts, then its handle until it has ended
 let handoff = null;
+let handoffEndedAt = 0;
+const HANDOFF_GRACE_MS = 2000;
 function handingOff() {
   return handoff === true || (!!handoff && handoff.running());
 }
@@ -93,7 +95,10 @@ function storeFor(ns) {
     detailedTrace: () => detailedTrace.value,
     traceMusic: () => traceMusic.value,
     macroStartedAt: () => macroStartedAt,
-    handoff: (h) => { handoff = h || null; },
+    handoff: (h) => {
+      handoff = h || null;
+      handoffEndedAt = 0;
+    },
   };
 }
 
@@ -422,6 +427,8 @@ mac.onEnable(() => {
   // started again by the detector macro's takeover handing back: the run carries on where it was
   if (handoff && governor.running()) {
     log("HANDOFF", "Nuc Run back from the detector macro");
+    // started by us (below) after a takeover that had nothing to resume: nothing left to wait for
+    if (handoff === true) handoff = null;
     return;
   }
   macroStartedAt = Date.now();
@@ -543,11 +550,26 @@ on("tick", () => {
     }
   }
   const ref = macro.get("Nuc Run");
-  // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too
+  // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too,
+  // after HANDOFF_GRACE_MS in which divan may turn the detector macro back on (a new handle replaces this one). a
+  // takeover started while Nuc Run was already off ("done", nothing to resume) has Nuc Run started again here
   if (handoff && handoff !== true && !handoff.running()) {
     const result = handoff.result();
-    handoff = null;
-    if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+    if (!handoffEndedAt) handoffEndedAt = Date.now();
+    const nucOn = !!(ref && ref.isRunning());
+    if (result === "done" && governor.running() && !nucOn && ref) {
+      handoff = true;
+      handoffEndedAt = 0;
+      log("HANDOFF", "the detector macro handed back with nothing to resume: starting Nuc Run again");
+      ref.start();
+    } else if (result === "resumed" || nucOn || !governor.running()) {
+      handoff = null;
+      handoffEndedAt = 0;
+    } else if (Date.now() - handoffEndedAt > HANDOFF_GRACE_MS) {
+      handoff = null;
+      handoffEndedAt = 0;
+      governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+    }
   }
   const helper = helperRunning();
   if (sellWanted && helper) {

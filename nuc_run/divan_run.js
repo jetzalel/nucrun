@@ -105,6 +105,13 @@ const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
 // Polinex Detector: its own metal detector macro digs the Scavenged items; given back this long without all of them
 const NATIVE_TIMEOUT_MS = 360000;
+// polinex's metal detector macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
+// turning it back on carries on fine: started again this many times a run, unless a failsafe just went off or it
+// stopped within NATIVE_RESTART_MIN_MS of starting
+const NATIVE_RESTARTS = 3;
+const NATIVE_RESTART_MIN_MS = 3000;
+const FAILSAFE_LINE = /disabling current macro|failsafe|\[cerberus\]|incorrect etherwarp/i;
+const FAILSAFE_RECENT_MS = 5000;
 const NATIVE_MACRO = "Metal Detector Macro";
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
@@ -689,6 +696,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     return { stand: top[0], how: "planner", note: `${costs ? "none walkable" : "walk prices unavailable"} or in etherwarp sight of ${top.length}` };
   }
 
+  // polinex's failsafe state, if this build has one to read
+  function failsafeActive() {
+    try {
+      return typeof failsafe !== "undefined" && failsafe && typeof failsafe.active === "function" && !!failsafe.active();
+    } catch (e) {
+      return false;
+    }
+  }
+
   function nativeMacro() {
     if (typeof macro === "undefined" || !macro.takeover) return { why: "this Polinex build has no macro.takeover" };
     if (macro.get(NATIVE_MACRO)) return { name: NATIVE_MACRO };
@@ -1044,6 +1060,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       releaseControls();
       tracer.log("NATIVE", `${n.name} ended: ${result || "?"}${n.why ? ` (${n.why})` : ""}, ${have.length}/${owed.length} owed items carried`);
       if (have.length && have.length === owed.length) return decide();
+      // it switched itself off part way: on again from here, up to NATIVE_RESTARTS times
+      const ran = Date.now() - n.startedAt;
+      const failsafe = tracer.chatSince(Date.now() - FAILSAFE_RECENT_MS, FAILSAFE_LINE) || failsafeActive();
+      if (!n.handBack && result !== "start failed" && !failsafe && ran >= NATIVE_RESTART_MIN_MS && (run.nativeRestarts || 0) < NATIVE_RESTARTS) {
+        run.nativeRestarts = (run.nativeRestarts || 0) + 1;
+        tracer.log("NATIVE", `${n.name} switched itself off (${result || "?"}) after ${(ran / 1000).toFixed(1)}s with ${have.length}/${owed.length} items: turning it back on (${run.nativeRestarts}/${NATIVE_RESTARTS})`);
+        say(`§e${n.name} switched itself off with ${have.length}/${owed.length} items, turning it back on`);
+        return;
+      }
+      if (failsafe && !n.handBack) tracer.log("NATIVE", `${n.name} stopped (${result || "?"}) right after a failsafe: not turning it back on`);
       // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
       if (result === "start failed") {
         tracer.log("WARN", `${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}"): hunting with our own detector`);

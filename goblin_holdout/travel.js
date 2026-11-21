@@ -1388,10 +1388,10 @@ module.exports = function createTravel(opts) {
     player.resetWASD();
   }
 
-  function release() {
+  function release(keepSneak) {
     pathq.cancel(owner);
     if (t) t.planner = null;
-    if (t && t.sneakHeld) {
+    if (t && t.sneakHeld && !keepSneak) {
       player.setKey("sneak", false);
       t.sneakHeld = false;
     }
@@ -3233,6 +3233,22 @@ module.exports = function createTravel(opts) {
   }
 
   const hasBlatantTo = () => typeof etherwarp.blatantTo === "function";
+  // blatant: sneak pressed every tick while warping (polinex's follower, or our warp pieces and the warp right after a
+  // landing), so the casts in a row never let it go in between (user 11-21: it tapped sneak on every warp); let go on
+  // the first walk and at the trip's end
+  function holdSneak() {
+    const segs = t.route && t.route.segs, sg = segs && segs[t.seg], nx = segs && segs[t.seg + 1];
+    const warping = blatant() && ((t.mode === "native" && t.nativeBlatant) || (t.mode === "run" && sg && (sg.kind === "warp" || (nx && nx.kind === "warp" && !sg.startedAt))));
+    // planning the next leg between two warps keeps it held too: only a walk under way lets go
+    const walking = !blatant() || t.mode === "creep" || t.mode === "nudge" || (t.mode === "run" && sg && sg.kind !== "warp" && !!sg.startedAt);
+    if (warping || (t.sneakHeld && !walking)) {
+      player.setKey("sneak", true);
+      t.sneakHeld = true;
+    } else if (t.sneakHeld) {
+      player.setKey("sneak", false);
+      t.sneakHeld = false;
+    }
+  }
   const castInFlight = () => {
     const sg = t.route && t.route.segs[t.seg];
     return !!(sg && sg.kind !== "walk" && sg.startedAt);
@@ -3252,7 +3268,7 @@ module.exports = function createTravel(opts) {
   }
 
   function toNative(asBlatant) {
-    release();
+    release(asBlatant);
     t.mode = "native";
     if (!asBlatant) t.usedNative = true;
     else t.blatantLast = null;
@@ -3457,12 +3473,7 @@ module.exports = function createTravel(opts) {
     // are recorded and kept like ours, so the next trip has one
     if (blatant() && !t.blatantOff && hasBlatantTo() && t.ticks % 2 === 0 && (t.mode === "plan" ? !t.planner && !routemem.near(opts.walk, player.pos(), GOAL_SLACK) : t.mode === "run" && t.route && t.route.kind !== "replay" && !castInFlight()) && nativeAllowed()) toNative(true);
     if (t.mode === "native" && t.nativeBlatant) noteBlatantMove();
-    // sneak is held only through our own warps in a row
-    const sgNow = t.route && t.route.segs[t.seg];
-    if (t.sneakHeld && !(t.mode === "run" && sgNow && sgNow.kind === "warp")) {
-      player.setKey("sneak", false);
-      t.sneakHeld = false;
-    }
+    holdSneak();
       if (t.ticks % 100 === 0) terrain.keep(log);
       stepPlanner();
       if (t.prefetch && !t.planner) stepPrefetch();
@@ -3472,6 +3483,8 @@ module.exports = function createTravel(opts) {
       else if (t.mode === "nudge") res = nudgeTick();
       else if (t.mode === "creep") res = creepTick();
       else if (t.mode === "wait" && Date.now() >= t.retryAt) t.mode = "plan";
+      // again after the piece ran: a cast or polinex's follower may have let sneak go inside it this tick
+      if (res === "moving") holdSneak();
       // planned mid-fall, a round starts from where we were, not where we land (20:30: 19 back, dropped)
       const falling = t.fellAt && Date.now() - t.fellAt < FALL_LAND_MS && !player.onGround();
       if (t.mode === "plan" && !t.planner && !falling) startPlanner("main");

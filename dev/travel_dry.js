@@ -160,7 +160,8 @@ global.transmission = {
 let held = 0;
 const HOTBAR = [{ id: "ASPECT_OF_THE_END", name: "§9Warped Aspect of the End" }, { id: "DIAMOND_PICKAXE", name: "§aPickaxe" }];
 global.packet = { SERVERBOUND_USE_ITEM: "SERVERBOUND_USE_ITEM" };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
+let sneakReleases = 0;
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { if (k === "sneak" && keys.sneak && !v) { sneakReleases++; if (process.env.DBG_SNEAK) console.log("SNEAKOFF", now, new Error().stack.split("\n").slice(2,5).join(" | ")); } keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
   heldItemSlot: () => held, setHeldItemSlot(i) { held = i; return true; }, itemInfo: (i) => HOTBAR[i] || null };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {}, generalRotateToVec() {} };
 let itOn = true, itSwitches = 0;
@@ -549,5 +550,6 @@ if (mode === "refused") console.log(`refusals: ${refusals}`);
 if (MANA_MODES.includes(mode)) console.log(`casts short of mana: ${starvedCasts}`);
 if (mode === "miss") console.log(`casts that never landed: ${missed}`);
 if (mode === "native") console.log(`pathfindTo calls: ${nativeCalls}`);
+console.log(`sneak releases: ${sneakReleases}`);
 if (mode === "bare") console.log(`nav.walkTo calls: ${walkCalls}`);
 console.log(`terrain windows read: ${windows}, total ${((now - startAt) / 1000).toFixed(1)}s`);

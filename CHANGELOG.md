@@ -4,6 +4,18 @@
 
 
 
+
+## 2026-11-21: Blatant Etherwarp holds sneak; Divan's keeper legs go blatant
+
+- Blatant still tapped sneak on every warp (user 11-21). Sneak is now pressed every tick while warping, before and after
+  the piece runs (our warps in a row, the warp after a landing, planning the next leg between warps, and the whole of a
+  blatantTo trip, including the handover), and let go once: on the first walk, a creep, or the trip's end. Dry: `sneak
+  releases: 1` for an 8-warp trip (was 4-5).
+- The walker's planner warps (`walker.ether`, every module's own warp legs) cast blatant with sneak held the same way.
+- Divan keeper legs with Blatant on: polinex's `etherwarp.blatantTo` (600ms budget, sneak held), no instant
+  transmission, warped from 4 blocks instead of 8; the etherwarp planner leg if it gives up. Dry: `BLATANT=1` in
+  `locate_dry.js`.
+
 ## 2026-11-21: Blatant Etherwarp on polinex's blatant follower, memorized per lobby; Key and Apparatus Amount up to 64
 
 - Blatant Etherwarp tapped sneak every cast, turned before each warp and planned slowly (user 11-21). Now:

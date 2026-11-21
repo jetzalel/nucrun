@@ -6,6 +6,21 @@
 
 
 
+
+## 2026-11-22: Route memory everywhere
+
+- Travel now keeps every trip that gets there, not only our own planned routes (user 11-22): trips polinex moves us on
+  (`etherwarp.pathfindTo` handovers, `etherwarp.blatantTo`, `nav.walkTo` with nothing loaded ahead) are recorded (warp
+  landings from position jumps, walks every 4 blocks) and kept for the lobby like the rest. An instant transmission
+  that gave up part way still isn't kept.
+- The walker's planner warp legs (every module's own legs: Divan's keepers and hunt warps, the grabbers' and the
+  areas' own warps) get their own per-lobby memory (`globalThis.__nucLegMem`): a leg that got there is kept by target
+  block and start, up to 3 per target and start; a leg to the same block from within 6 blocks of a kept start runs
+  from memory with nothing planned, a different one from last time when there's a choice. A kept leg that fails or
+  runs out short of the block is forgotten. Cleared on a new lobby.
+- Divan's keeper legs use a kept leg when there is one, even with Blatant on, instead of handing to blatantTo.
+- Dry: walker_dry's leg memory scenarios; travel_dry's native and bare trips now log `kept this route`.
+
 ## 2026-11-21: Polinex's metal detector macro turned back on when it switches itself off
 
 - Polinex's Metal Detector Macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and

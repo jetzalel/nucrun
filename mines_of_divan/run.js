@@ -2024,7 +2024,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
-    run.warp = { started: 0, it: !blatant() && transmission.range() > 0, blatant: blatant() && typeof etherwarp.blatantTo === "function" };
+    // a leg kept for the lobby from here is run from memory (walker.ether), blatant or not
+    const kept = walker.ether.remembered && walker.ether.remembered(support.x, support.y, support.z);
+    run.warp = { started: 0, it: !kept && !blatant() && transmission.range() > 0, blatant: !kept && blatant() && typeof etherwarp.blatantTo === "function" };
     return true;
   }
 

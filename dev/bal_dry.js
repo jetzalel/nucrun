@@ -102,6 +102,8 @@ global.etherwarp = { stop() { warpTo = null; }, failed: () => false, pathfindFai
 let menuOpen = false;
 const loadouts = [];
 let loadoutStops = 0;
+// LOADOUT_LATE=ms: hypixel's "You equipped" line lands that long after the swap reports done
+const lateChat = [];
 global.helper = { loadout(n) {
   loadouts.push(n);
   logs.push(`FAKE helper.loadout ${n}`);
@@ -111,7 +113,7 @@ global.helper = { loadout(n) {
   let stopped = false, said = false;
   const running = () => {
     const on = !stopped && now < doneAt;
-    if (!on && !stopped && !stale && !said && process.env.LOADOUT !== "silent") { said = true; emit("chatReceive", `You equipped Loadout ${n}!`); }
+    if (!on && !stopped && !stale && !said && process.env.LOADOUT !== "silent") { said = true; if (process.env.LOADOUT_LATE) lateChat.push({ at: now + Number(process.env.LOADOUT_LATE), text: `You equipped Loadout ${n}!` }); else emit("chatReceive", `You equipped Loadout ${n}!`); }
     return on;
   };
   return { running, successful: () => !stopped && process.env.LOADOUT !== "silent",
@@ -127,11 +129,14 @@ if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, ti
 if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
+// LOADOUT_SEEN=1: a loadout line from hypixel already came in before this run
+if (process.env.LOADOUT_SEEN) emit("chatReceive", "You equipped Loadout 1!");
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
 starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
+  while (lateChat.length && lateChat[0].at <= now) emit("chatReceive", lateChat.shift().text);
   const t = (now - 1e6) / 1000;
   if (process.env.MOB && P.y < 46) {
     if (!mob) { mob = { id: 4242, type: "minecraft:zombie", name: "Goblin", x: P.x + 4, y: P.y, z: P.z, health: 20, maxHealth: 20, at: now }; logs.push(`MOB zombie turns up at ${mob.x} ${mob.y} ${mob.z}`); }

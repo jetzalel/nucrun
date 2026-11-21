@@ -255,6 +255,12 @@ global.etherwarp = {
   stop() { warp = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
+// BLATANT=1: Nuc Run's Blatant Etherwarp on, polinex's blatantTo lands like pathfindTo
+if (process.env.BLATANT) {
+  globalThis.__nucBlatant = () => true;
+  etherwarp.blatantTo = (x, y, z) => { return etherwarp.pathfindTo(x, y, z); };
+}
+
 require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (t) => { navT = { x: t.x, y: t.y, z: t.z }; navRange = 1; }, now: () => now });
 let aimedAt = null;
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x, y, z }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };

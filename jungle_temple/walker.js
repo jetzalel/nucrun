@@ -208,11 +208,29 @@ function planEther() {
   });
 }
 
+// Nuc Run's Blatant Etherwarp (globalThis.__nucBlatant, set by the governor): polinex's blatant casts, sneak held
+// through warps in a row and let go on the first walk (user 11-21: divan's keeper legs tapped sneak every warp)
+function blatant() {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+}
+
+function sneakOff() {
+  if (!E.sneak) return;
+  player.setKey("sneak", false);
+  E.sneak = false;
+}
+
 function stepEther() {
-  if (E.state !== "running") return;
+  if (E.state !== "running") return sneakOff();
   if (onTarget()) {
     E.state = "arrived";
     etherwarp.stop();
+    sneakOff();
     return;
   }
   const sg = E.segs[E.seg];
@@ -227,6 +245,7 @@ function stepEther() {
   if (sg.kind === "walk") {
     const last = sg.nodes[sg.nodes.length - 1];
     const more = E.seg + 1 < E.segs.length;
+    if (!sg.at) sneakOff();
     if (!sg.at) {
       if (d3(p, last) <= NODE_REACHED) return next();
       sg.at = Date.now();
@@ -274,7 +293,11 @@ function stepEther() {
   }
   let landed = false;
   try {
-    landed = etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
+    if (blatant()) {
+      player.setKey("sneak", true);
+      E.sneak = true;
+    }
+    landed = blatant() ? etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z, { blatant: true }) : etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
   } catch (e) {
     say(`etherwarpTo threw (${e})`);
   }
@@ -321,6 +344,7 @@ function pathfindTo(x, y, z, options) {
 }
 
 function stopEther() {
+  sneakOff();
   pathq.cancel(owner, "ether");
   if (E.state === "running" || E.state === "legacy") nav.stop();
   etherwarp.stop();

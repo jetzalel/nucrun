@@ -128,6 +128,19 @@ const VANISH_LIMIT = 3;
 // no chest anywhere near the spot means the guess was wrong, so re-read quickly instead of waiting out DIG_WAIT_MS
 const NO_CHEST_WAIT_MS = 700;
 const WARP_MIN_DIST = 8;
+// Nuc Run's Blatant Etherwarp (user 11-21): keeper legs warp from this close, go by polinex's blatant follower
+// (etherwarp.blatantTo, the Etherwarp Engine's Rotate or 1 Tick mode, sneak held) and skip instant transmission;
+// if the follower gives up, the usual etherwarp planner leg
+const BLATANT_WARP_MIN_DIST = 4;
+const BLATANT_BUDGET_MS = 600;
+const blatant = () => {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+};
 const WARP_LEG_TIMEOUT_MS = 20000;
 const WARP_QUICK_FAIL_MS = 1500;
 const REPOSITION = 5;
@@ -423,6 +436,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function stopWarps() {
     walker.ether.stop();
     transmission.stop();
+    if (run && run.warp && run.warp.blatant && run.warp.started) {
+      etherwarp.stop();
+      player.setKey("sneak", false);
+    }
   }
 
   function findItem(match) {
@@ -1874,6 +1891,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       return true;
     }
     if (w.it) return itLeg(w, t);
+    if (w.blatant) return blatantLeg(w, t);
     if (!w.started) {
       releaseControls();
       w.started = Date.now();
@@ -1911,6 +1929,29 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, walking instead`);
       return null;
     }
+    return false;
+  }
+
+  function blatantLeg(w, t) {
+    if (!w.started) {
+      releaseControls();
+      w.started = Date.now();
+      tracer.log("WARP", `blatant etherwarp onto ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)} from ${fmt(player.pos())}`);
+    }
+    if (etherwarp.blatantTo(t.x, t.y, t.z, { budgetMs: BLATANT_BUDGET_MS })) {
+      etherwarp.stop();
+      player.setKey("sneak", false);
+      tracer.log("WARP", `blatant etherwarp arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
+      return true;
+    }
+    player.setKey("sneak", true);
+    const ef = etherwarp.failed(), pf = etherwarp.pathfindFailed();
+    if (!ef && !pf && Date.now() - w.started <= WARP_LEG_TIMEOUT_MS) return false;
+    etherwarp.stop();
+    player.setKey("sneak", false);
+    tracer.log("WARN", `blatant etherwarp gave up at ${fmt(player.pos())} (failed=${ef}, pathfindFailed=${pf}) after ${Date.now() - w.started}ms, etherwarp planner instead`);
+    w.blatant = false;
+    w.started = 0;
     return false;
   }
 
@@ -1955,11 +1996,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // start a warp leg if all four items are carried, there's an etherwarp item and it's far enough to be worth it
   function planWarp(point, dist, preferred) {
-    if (!run.allCarried || player.etherwarpSlot() < 0 || dist < WARP_MIN_DIST) return false;
+    if (!run.allCarried || player.etherwarpSlot() < 0 || dist < (blatant() ? BLATANT_WARP_MIN_DIST : WARP_MIN_DIST)) return false;
     const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
-    run.warp = { started: 0, it: transmission.range() > 0 };
+    run.warp = { started: 0, it: !blatant() && transmission.range() > 0, blatant: blatant() && typeof etherwarp.blatantTo === "function" };
     return true;
   }
 

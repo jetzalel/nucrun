@@ -349,3 +349,5 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 the real module files, tick by tick, with PASS/FAIL per scenario (see `dev/README.md`). Run it before every in-game
 test, and add a scenario when a bug is fixed. The harnesses only catch logic mistakes; modules are still tuned from
 in-game `latest.log` traces, and each module README lists what is verified in game and what still needs checking.
+- Blatant Etherwarp travel mode: `governor/main.js` sets `globalThis.__nucBlatant` to its setting's getter and shared
+  `travel.js` reads it through `blatant()`. Keep every copy of travel.js identical.

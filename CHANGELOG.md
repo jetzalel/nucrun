@@ -1,5 +1,66 @@
 # Changelog
 
+
+
+
+
+
+## 2026-11-21: Blatant Etherwarp holds sneak; Divan's keeper legs go blatant
+
+- Blatant still tapped sneak on every warp (user 11-21). Sneak is now pressed every tick while warping, before and after
+  the piece runs (our warps in a row, the warp after a landing, planning the next leg between warps, and the whole of a
+  blatantTo trip, including the handover), and let go once: on the first walk, a creep, or the trip's end. Dry: `sneak
+  releases: 1` for an 8-warp trip (was 4-5).
+- The walker's planner warps (`walker.ether`, every module's own warp legs) cast blatant with sneak held the same way.
+- Divan keeper legs with Blatant on: polinex's `etherwarp.blatantTo` (600ms budget, sneak held), no instant
+  transmission, warped from 4 blocks instead of 8; the etherwarp planner leg if it gives up. Dry: `BLATANT=1` in
+  `locate_dry.js`.
+
+## 2026-11-21: Blatant Etherwarp on polinex's blatant follower, memorized per lobby; Key and Apparatus Amount up to 64
+
+- Blatant Etherwarp tapped sneak every cast, turned before each warp and planned slowly (user 11-21). Now:
+  - once the goal's landing is loaded (from the start, or as soon as our warps bring it in) and no zone is near, the
+    trip goes to `etherwarp.blatantTo` (polinex's blatant follower: its own planner, budget 600ms, and the Etherwarp
+    Engine's **Rotate** or **1 Tick** mode; 1 Tick warps without turning). If it gives up, our own blatant routes finish
+    the trip.
+  - our own warps are cast with `etherwarpTo(..., { blatant: true })`, with sneak held through warps in a row and let go
+    on the first walk.
+  - a blatantTo trip is recorded (landings from the position jumps, walks every 4 blocks) and kept for the lobby like
+    our own routes, so the next trip from there replays its memorized warps with nothing to plan; with a kept route
+    near, it's replayed instead of handing over. The pool keeps up to 3 per start and goal and picks a different one
+    each time, as before.
+- **Key Amount** and **Apparatus Amount** go up to 64 like Egg Amount.
+- Bal: a missing "You equipped Loadout N!" no longer sends a real swap through the return loadout when no loadout line
+  has reached us since the script loaded and the swap took 0.2s or more (only polinex's instant skip is re-swapped).
+  Dry case: `LOADOUT_LATE=999999`.
+
+## 2026-11-21: Bal waits for Hypixel's loadout line before swapping again
+
+- The fight loadout went on, then the return (mining) loadout, then the fight loadout again (user 11-21). The check for
+  Polinex skipping a swap it thinks is already on looked for Hypixel's "You equipped Loadout N!" the instant the swap
+  reported done; when that line came a moment later, the swap counted as skipped and went through the return loadout.
+- It now waits up to 1.5s for the line (`fightConfirm` step, still tracking Bal) and only goes through the return
+  loadout if none comes. Dry cases: `LOADOUT_LATE=600|2500` in `bal_dry.js`.
+
+## 2026-11-21: Goblin Egg Amount up to 64
+
+- **Egg Amount** (Goblin Grabber) now goes up to 64, a full stack, instead of 10: eggs are cheap, so the grabber can
+  take or insta-buy a stack at a time when you carry none (user 11-21). Default still 1; Key and Apparatus Amount stay
+  at 10.
+
+## 2026-11-20: Blatant Etherwarp travel mode
+
+- **Blatant Etherwarp** (Nuc Run's Settings tab, off by default; user 11-20): every leg a warp can reach is
+  etherwarped. Warps carry no price over their own time, the planner is asked for a warps-only route first (warps and
+  walks if there's none), a walk is only taken over a warp when it's 10 blocks or less, warp chains are never swapped
+  for instant transmission and IT is not used, and warp shortcuts on a walk are asked every 0.25s with no 3s wait
+  after a cast. Short of mana it walks like the normal mode and warps again once the mana is back.
+- Shared `travel.js` reads it through `globalThis.__nucBlatant`, which only the governor sets; the standalone modules
+  stay in the normal mode.
+- Not yet: snapping the aim for each warp. The cast is Polinex's own `etherwarp.etherwarpTo`, which turns at the
+  Pathfinding Engine's speed; which setting or option makes it instant needs checking in `polinex.d.ts`.
+- Dry cases: `BLATANT=1` in `travel_dry.js` (base: 8 warps in 2.9s against walking 23.5s; mana: still walks).
+
 ## 2026-11-18: grapple reels a flying hook
 
 - grapple (user 11-18: a reel pulls toward the bobber wherever it is, flying or not): while the hook flies, its path is

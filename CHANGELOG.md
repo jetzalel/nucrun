@@ -2,6 +2,15 @@
 
 
 
+
+## 2026-11-21: Bal waits for Hypixel's loadout line before swapping again
+
+- The fight loadout went on, then the return (mining) loadout, then the fight loadout again (user 11-21). The check for
+  Polinex skipping a swap it thinks is already on looked for Hypixel's "You equipped Loadout N!" the instant the swap
+  reported done; when that line came a moment later, the swap counted as skipped and went through the return loadout.
+- It now waits up to 1.5s for the line (`fightConfirm` step, still tracking Bal) and only goes through the return
+  loadout if none comes. Dry cases: `LOADOUT_LATE=600|2500` in `bal_dry.js`.
+
 ## 2026-11-21: Goblin Egg Amount up to 64
 
 - **Egg Amount** (Goblin Grabber) now goes up to 64, a full stack, instead of 10: eggs are cheap, so the grabber can

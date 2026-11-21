@@ -567,6 +567,16 @@ function cloakOff() {
   run.cloak.seq = null;
 }
 
+// the fight loadout is on: find the bow and the cloak in its hotbar, then where the swap was owed from
+function fightOn() {
+  run.bowSlot = undefined;
+  run.cloak = cloakSetup();
+  run.ldOwed = false;
+  const next = run.ldNext;
+  run.ldNext = null;
+  return next || null;
+}
+
 function loadoutStep(target, next, onDone) {
   if (!run.ld) {
     loadout.reset();
@@ -582,6 +592,9 @@ function loadoutStep(target, next, onDone) {
   enter(to || next);
 }
 const LOADOUT_CONFIRM = /you equipped loadout \d+|loadout \d+ is already equipped/i;
+// hypixel's "You equipped Loadout N!" can land after polinex's swap reports done: wait this long for it before
+// calling the swap skipped and going through the return loadout (user 11-21: bal, mining, bal again for no reason)
+const LOADOUT_CONFIRM_WAIT_MS = 1500;
 
 const loadoutSwap = () => !!swapSetting.value;
 const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
@@ -617,7 +630,7 @@ function owedLoadout(next, why) {
 
 // knocked or slipped off the ledge mid-fight (into the lava, 2026-10-21: it kept aiming and shooting from there).
 // the steps that need the ledge check it every tick: in lava, below it or wandered off means travel back first
-const LEDGE_STEPS = ["settle", "fightLoadout", "wait", "grow", "fight", "claim"];
+const LEDGE_STEPS = ["settle", "fightLoadout", "fightConfirm", "wait", "grow", "fight", "claim"];
 const LEDGE_DROP = 1.5;
 const LEDGE_WANDER = 3;
 const LEDGE_FALLS = 4;
@@ -642,7 +655,7 @@ function checkLedge() {
   }
   log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
   // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
-  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : run.step === "settle" ? run.settleNext : "wait");
+  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" || run.step === "fightConfirm" ? "fightLoadout" : run.step === "settle" ? run.settleNext : "wait");
   return true;
 }
 
@@ -1966,20 +1979,27 @@ const STEPS = {
       });
     }
     loadoutStep(fight, "wait", () => {
-      // polinex skips a loadout it thinks is on: 18:18 and 18:21 "equipped loadout 12" in 0.06s with no chat line,
-      // then the claim's swap got "Loadout 11 is already equipped!". unconfirmed: through the return loadout first
-      if (!run.unstuck && back !== fight && !chatSince(run.ldAt, LOADOUT_CONFIRM)) {
-        log("LOADOUT", `no "You equipped Loadout ${fight}!" from hypixel: polinex took it as already on, going through loadout ${back} to really put it on`);
-        run.unstick = true;
-        return "fightLoadout";
-      }
-      run.bowSlot = undefined;
-      run.cloak = cloakSetup();
-      run.ldOwed = false;
-      const next = run.ldNext;
-      run.ldNext = null;
-      return next || null;
+      if (run.unstuck || back === fight || chatSince(run.ldAt, LOADOUT_CONFIRM)) return fightOn();
+      run.ldConfirmFrom = Date.now();
+      return "fightConfirm";
     });
+  },
+
+  // polinex skips a loadout it thinks is on: 18:18 and 18:21 "equipped loadout 12" in 0.06s with no chat line, then
+  // the claim's swap got "Loadout 11 is already equipped!". hypixel's line can also come a moment after the swap
+  // reports done, so it gets LOADOUT_CONFIRM_WAIT_MS; still nothing: through the return loadout to really put it on
+  fightConfirm() {
+    if (run.stepTicks % 5 === 1) trackBal();
+    const fight = loadoutNo(fightLoadout), back = loadoutNo(returnLoadout);
+    const line = chatSince(run.ldAt, LOADOUT_CONFIRM);
+    if (line) {
+      log("LOADOUT", `hypixel confirmed loadout ${fight} ${((line.at - run.ldConfirmFrom) / 1000).toFixed(2)}s after the swap reported done`);
+      return enter(fightOn() || "wait");
+    }
+    if (Date.now() - run.ldConfirmFrom < LOADOUT_CONFIRM_WAIT_MS) return;
+    log("LOADOUT", `no "You equipped Loadout ${fight}!" from hypixel ${LOADOUT_CONFIRM_WAIT_MS / 1000}s after the swap: polinex took it as already on, going through loadout ${back} to really put it on`);
+    run.unstick = true;
+    enter("fightLoadout");
   },
 
   returnLoadout() {

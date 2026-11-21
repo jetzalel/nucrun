@@ -102,6 +102,8 @@ global.etherwarp = { stop() { warpTo = null; }, failed: () => false, pathfindFai
 let menuOpen = false;
 const loadouts = [];
 let loadoutStops = 0;
+// LOADOUT_LATE=ms: hypixel's "You equipped" line lands that long after the swap reports done
+const lateChat = [];
 global.helper = { loadout(n) {
   loadouts.push(n);
   logs.push(`FAKE helper.loadout ${n}`);
@@ -111,7 +113,7 @@ global.helper = { loadout(n) {
   let stopped = false, said = false;
   const running = () => {
     const on = !stopped && now < doneAt;
-    if (!on && !stopped && !stale && !said && process.env.LOADOUT !== "silent") { said = true; emit("chatReceive", `You equipped Loadout ${n}!`); }
+    if (!on && !stopped && !stale && !said && process.env.LOADOUT !== "silent") { said = true; if (process.env.LOADOUT_LATE) lateChat.push({ at: now + Number(process.env.LOADOUT_LATE), text: `You equipped Loadout ${n}!` }); else emit("chatReceive", `You equipped Loadout ${n}!`); }
     return on;
   };
   return { running, successful: () => !stopped && process.env.LOADOUT !== "silent",
@@ -132,6 +134,7 @@ const starter = mods.find((m) => m.cfg.name === "Bal Starter");
 starter.toggle(true);
 for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
+  while (lateChat.length && lateChat[0].at <= now) emit("chatReceive", lateChat.shift().text);
   const t = (now - 1e6) / 1000;
   if (process.env.MOB && P.y < 46) {
     if (!mob) { mob = { id: 4242, type: "minecraft:zombie", name: "Goblin", x: P.x + 4, y: P.y, z: P.z, health: 20, maxHealth: 20, at: now }; logs.push(`MOB zombie turns up at ${mob.x} ${mob.y} ${mob.z}`); }

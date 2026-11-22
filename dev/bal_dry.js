@@ -102,7 +102,10 @@ global.etherwarp = { stop() { warpTo = null; }, failed: () => false, pathfindFai
 let menuOpen = false;
 const loadouts = [];
 let loadoutStops = 0;
+let busyThrows = 0;
 global.helper = { loadout(n) {
+  // LOADOUT=busy: the return loadout is first asked while a jax refill holds polinex's one helper op (11-18 20:40)
+  if (process.env.LOADOUT === "busy" && n === 1 && busyThrows < 6) { busyThrows++; throw new Error("helper.loadout: a Bazaar, auction, deposit, Jax or loadout operation from this script is already running"); }
   loadouts.push(n);
   logs.push(`FAKE helper.loadout ${n}`);
   // LOADOUT=stale: polinex thinks the fight loadout is already on, so the first one "finishes" at once and hypixel says nothing

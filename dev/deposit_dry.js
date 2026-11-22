@@ -43,10 +43,14 @@ let guiOpen = true;
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.math = { randomInt: (a) => a };
 const clean = (it) => util.stripColor(it.name);
+// fullseen: the deposit shows each page it opens; a page with no room reads as a full ender chest page
+let shown = null;
 global.inventory = {
   items: () => inv.map((it, slot) => (it ? { slot, ...it } : null)).filter(Boolean),
-  isOpen: () => guiOpen,
-  close: () => { guiOpen = false; },
+  isOpen: () => guiOpen || !!shown,
+  close: () => { guiOpen = false; shown = null; },
+  name: () => (shown ? `Ender Chest (${shown.split(" ")[1]}/9)` : ""),
+  openItems: () => (shown && ROOM[shown] === 0 ? Array.from({ length: 45 }, (_, i) => ({ slot: 9 + i, name: "Cobblestone", count: 64 })) : []),
 };
 // each call runs 1s, then moves matching stacks (hotbar only with hotbar: true) into its pages in order
 let busyOnce = which === "busy";
@@ -71,7 +75,8 @@ global.helper = {
       }
     };
     let ran = false;
-    const settle = () => { if (!ran && now >= doneAt) { ran = true; run(); } };
+    if (which === "fullseen") shown = cfg.pages[0];
+    const settle = () => { if (!ran && now >= doneAt) { ran = true; run(); shown = null; } };
     return {
       running: () => (settle(), !ran),
       deposited: () => n,
@@ -167,14 +172,31 @@ if (which === "editor") {
   process.exit(0);
 }
 
-const deposit = createDeposit({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows });
-const began = deposit.begin();
+if (which === "fullseen") { ROOM["ec 2"] = 0; guiOpen = false; }
+let since = 1;
+const deposit = createDeposit({ log: (k, m) => logs.push(`${k} ${m}`), rows: () => rows, since: () => since });
+let began = deposit.begin();
 let res = null;
 for (let i = 0; i < 4000 && !res; i++) {
   now += 50;
   res = deposit.tick();
 }
 deposit.stop();
+// fullseen: two more stores with new helix fossils; the second skips the full page, a restart opens it again
+if (which === "fullseen") {
+  for (const restart of [false, true]) {
+    inv[5] = stack("Helix Fossil", "HELIX", 1);
+    if (restart) since = 2;
+    logs.push(`-- store again${restart ? " after a restart" : ""}`);
+    began = deposit.begin();
+    res = null;
+    for (let i = 0; i < 4000 && !res; i++) {
+      now += 50;
+      res = deposit.tick();
+    }
+    deposit.stop();
+  }
+}
 for (const l of logs) console.log(l);
 console.log(`began: ${began}`);
 console.log(`deposits: ${calls.join(" | ")}`);

@@ -1,5 +1,479 @@
 # Changelog
 
+## 2026-11-18: instant transmission first, etherwarp for the shortcuts, walks into place
+
+- profit, from the 11-21 review against SkyHanni's Crystal Nucleus tracker (its item counts over the same 733 runs
+  match ours exactly except these two). alpha 20:02, 434/434, not seen live:
+  - our Bal pet is credited again: hypixel added the rarity word ("[Lvl 1] §5§lEPIC §5Bal") and the pattern missed
+    every pet since 11-17 (SkyHanni: 6 in that window).
+  - Bal shards ("You caught x2 Bal Shards!", 60 in 733 runs) are credited as "Bal Shard"; polinex's own shard
+    counting is off (profit shards: false) so they aren't counted twice. the tick after logs UNPRICED if the name fails.
+  - nuc_history.json in the script folder (owner's install only, not in the build) adds runs from before the lifetime
+    once: 1205 runs from SkyHanni (1163 to 11-16 + 42 on 11-17 before 17:41:38), items priced like the tracker at
+    import time, a key, apparatus and egg per run, no meter shares (the 11-20 payout's +0.56B over alpha's own
+    shares already holds them). waits 3 min for prices, then refuses naming the unpriced ids; a "value" per item
+    overrides. kept as lifetime.imported in the store.
+
+- jungle skip, from the 11-20 review (11-19..20: ~600 skips, 97% ok; today 181/190, m181AC 13/17 with other players
+  doing the skip in the same corner). alpha 16:09, 434/434, not seen live:
+  - the skip's floor is found up to 2 over or under red's usual one (user: "dynamic across 2 higher and 2 under red,
+    usually just on red"): red's usual top first, then +1, -1, +2, -2, where red and the block before red are both
+    open; a floor under red needs the block before red open too (a skip set high has air under it). skip_floor_dry low.
+  - a wall mount whose armadillo puts us back in red (rel x 0.2+ for 2 ticks) wedges again from there, twice at most,
+    instead of holding W for the 12s push timeout: 5 of 5 push fails (rel x 0.26-0.6; good pushes never past 0.11),
+    each followed by a /warp nucleus and the whole jungle again, 2 of them -> jungle skipped that run.
+  - the corner only counts as wedged on the floor (riding height within 0.03): both "slipped into the wrong wall
+    block" wedged mid-jump (1.453, 1.484 over red); all 411 wedges at 1.390 got through.
+  - a flush wedge counts up to 0.25 off the west wall, not 0.2: 3 runs gave up at 0.205-0.246 after ~15s.
+  - the "through the wall" check is from the floor in use, not red. no dry run covers the push or the wedge (steps).
+- travel: an IT that ends 1+ below its landing (a warp swapped to IT at cast time, the warp kept) warps onto the
+  landing from where it ended instead of jumping toward it, and the kept route keeps the warp: 11-20 12:47 m5DU bal
+  from the nucleus ended 2 off and 1 below (473, 100, 521), the jump fell 16 to y 84, ~7s back up (22.7-39s trips
+  against ~11s in m112DC; 11-19 22:03 bal the same). alpha 13:1x, 433/433, not seen live.
+- zones: a trip past the Jungle Temple (goal outside its box) keeps to the box shrunk by 20 each side; the jungle's own
+  trips keep the whole box. 07:02-07:03 m40AR divan: the north hole every trip had used ((580-585, 97, 345-358)) was
+  walled up again, and every route in from the west landed 7-16 inside the box's east edge (x 521): refused, both
+  tries failed, the run ended again. a refused teleport there is learned. alpha 07:1x, 432/432, not seen live.
+- from the 11-20 06:43-06:45 m40AR divan failures (run ended: divan skipped after 2 tries, both stuck 55-80 out by
+  the north entry), alpha 06:5x, 432/432 (no dry run covers these), not seen live. divan's wall regenerates and is
+  mined out now and then:
+  - travel: etherwarp.pathfindTo is stopped once it has us 15 further out than where it took over (it went 57 -> 103
+    out aiming at a far landing; the trip never recovered).
+  - routemem: a kept route's warp landing that isn't floor any more is moved onto floor within 2 (1 up or down),
+    logged with the block that was there; forgotten only when there's none ((583, 97, 350), (592, 112, 350)).
+- from the m40AR precursor -> goblin and divan trips, alpha 06:3x, 432/432 (no dry run covers these three), not seen
+  live:
+  - goblin: the den plans are asked within 30 of the king, not at the trip's start: the nucleus one took 0.7-1.4s on
+    the native planner the trip to the king waited on (no_path 4 of 4 there).
+  - travel: a warp cast from where it was planned that lands nowhere (no reason seen, not out of mana) isn't cast
+    again: the route plans on. 06:04 the slab (535, 129, 740) took 2 casts of 2s and the kept route went anyway.
+  - divan: the landings seen loaded this lobby are aimed at from the next trip's start; the mines' middle (what it
+    aimed at until they loaded) was "not standable" 8x, every trip planned in pieces from 240 out (11-18s).
+    fixed 06:5x: the list is sorted nearest from where it's used and only kept when seen within 40 of the mines.
+    06:45 a west-first list kept while stuck west of the mines sent the retry round the Jungle Temple box (beside
+    the mines in m40AR), both tries failed and the run ended.
+- from the 05:48-06:06 m40AR review (4 runs; jungle 22-32s with ~18s walking, bal from the nucleus 15-20s), alpha
+  06:2x, 432/432, not seen live:
+  - grapple: a hop held for the feet to come down keeps its planned look while that still lands on the walk from
+    where we are: the walk carried us 0.5 on and both chosen hops (1.7s, 19 blocks) were dropped, 0 hops in 4 trips.
+  - grapple: a hop has to save 1s, not 1.5s (it only hops inside the temple, where the other way is the walk).
+  - travel: a kept route slower than the explore pace is replayed and its start studied after the trip (at that
+    pace), not planned afresh first: bal's fresh look cost ~5s and went back onto the 15.3s route (20.3s trip).
+    removed the two fresh-look dry runs; landmiss no longer reaches its 3-miss rule (the replay avoids the landing).
+- from the 05:00-05:11 runs (3, 212/185/192s; goblin warped 3 of 3 once both den trips were timed, 4.8-9.2s against
+  9.8s): alpha 05:3x, 434/434, not seen live:
+  - governor: an untimed straight leg from an area has to beat the warp by the margin (the warp had to): goblin ->
+    bal was priced 9.2s against 8.0s warping, went straight, took 16.2s (the speed is learned on legs that teleport).
+  - travel: a trip starting in the Goblin Queen's den drops the den's zones until 5 past its edge: bal from the den
+    roof refused the first warp (it landed by the crystal) and both hop scans (17, then 55 spots dropped), 3.3s on 2
+    empty rounds. not covered by a dry run.
+- governor: no /warp nucleus between modules when the next area is near (150 or less, straight line): an untimed leg
+  is priced at 1.6x the straight line (#16's precursor maze), a timed one (`<area>@<area it left>`, from and to both
+  within 15) at what it took. after jungle it always warps (the temple can't be walked out of), so a near jungle is
+  planned after the area it's near; a bal set aside, a skip and a retry far off still warp. alpha 04:58, 434/434,
+  not seen live.
+- goblin: the Nucleus Shortcut setting is gone, the route from the nucleus is always priced. both sides take the
+  den trip timed from there last time (same king and claim spot within 15), else the plan, else the straight line at
+  the den speed learned from those trips: a failed plan was priced at infinity, so the warp won whenever the king's
+  plan failed (11-20: no_path 3 of 4) and lost whenever the nucleus one did (161 of 249, 11-04..11).
+- from the 11-20 03:29-04:05 review (10 runs, median ~172s; 501.9s once), alpha 04:24, 434/434, not seen live:
+  - divan: a detector macro taken back for standing still is handed the hunt again once our hunt digs that one
+    treasure (3 times a run at most): 03:52 we kept the hunt after its stall and dug 32 treasures for the 4 tools in
+    238s, ~7s each against its ~3.6s. the hand-back after our dig isn't covered by a dry run (locate_dry stops at hunt).
+  - governor: bal's timer is saved when it changes (per lobby) and restored on a reload into the same lobby within
+    20 min: every reload left him unknown, 57-88s at his ledge (03:06, 03:29, 03:51). baltimer snapshot()/restore().
+  - storage: a page seen full while polinex's deposit has it open (no empty slot, no part stack of 2-63 of an item
+    being stored) isn't listed again until the script reloads or Nuc Run restarts, like divan's empty tool storages;
+    a list with every page full leaves the items and says so. /ec 7 and 8 were full, each store 6-14s for 1-3 items.
+  - not done: waiting out contested bal (11-19..20: 95 of 108 contested arrivals found him, 41 of 46 even 40s+ late;
+    a set-aside trip costs ~8s).
+- travel: every kept IT landing is checked for floor when it's recorded, else the floor under where it stood is kept:
+  an IT that landed on its target kept the target block, and precursor's goal guessed before his area loaded,
+  (661, 109, 782), was kept for a landing at y 111; both replays of the new route forgot it 40 out (17.7s, 16.7s
+  against 12.9s). 03:06-03:21 (4 runs) on the 03:05 set: no dive, IT onto the ledge at 1.5s (lands 2.2 off, 1s
+  nudge), the detector stall hand-back fired once (03:08:53, 1.6m for 15s, last tool in 17.8s). alpha 03:26,
+  432/432. seen live 03:29-03:45 (5 runs): precursor travel 7.4-8.4s after the first (11.8s), no route forgotten,
+  IT stalls 2/190; runs 152-173s after the reload one.
+- from the 11-20 02:11-02:34 review (m75BV, 3 runs), precursor trips 16-17s with ~4s of it routing. alpha 03:05,
+  432/432, not seen live:
+  - travel: an IT chain handed off at a cramped spot keeps the floor under the player, not the mid-air spot (y
+    120.31): the next trip forgot every such route ("isn't floor any more", 26 precursor + 3 bal since 11-18) and
+    fell back to an older one.
+  - routemem: a hop-to-hop detour coming back within 30 of where it left (path 2x the straight way, 15+ saved, under
+    8 up) is cut to one IT from there, warp as fallback: precursor's kept route dived to (578, 111, 705) and came back
+    onto (572, 116, 681), 24 from (573, 126, 659), every replay (~1.7s).
+  - routemem: an IT landing, then a walk of 16 or less that gets under half of it closer to the next hop, then that
+    hop: IT onto the walk's end (precursor: the chain stopped at (568, 117, 564), then climbed 8 steps onto the ledge,
+    ~2s). a kept IT hop by the Goblin Queen's den replays as its warp. on the saved routes: 5 of 20 change (both
+    precursor, one divan mid-air IT then a drop, two jungle walks between IT hops).
+  - divan: Polinex's detector macro standing still (same spot, same reading) for 15s since its last owed item is
+    taken back and the rest hunted with our own detector (02:33: 45s at (757.5, 73, 377.5) reading 3.5m; it dug the
+    item only once turned off). locate_dry NATIVE=stall.
+- pathq: an ask that's long by design (the whole-trip IT chain ask, 1.5s; route studies) running to its own limit no
+  longer starts a slow spell. with no cast waiting to probe, its timeout stopped all planning for the full 5s
+  (11-20 m75BV: goblin and bal stood 5s each; 14x, ~70s since 11-19 00:00). travel_dry itchainslow 9.9s (14.2s
+  before). alpha 02:10, 431/431, not seen live.
+- from the 11-20 00:16 review (m197J), travel, alpha 00:3x, 430/430, not seen live:
+  - a route planned in the background is tidied for 0.7s at most (also inside the short-warp walk asks), and short
+    warps inside the Goblin Queen's den aren't asked as walks: goblin's den route stood 2-5s on 7-8 short walk asks.
+  - an IT piece that drops us 5+ warps back up to where it began first (00:03 precursor fell 11 into a cave at
+    (544, 82, 553), ~20s of planning from there). a fall remembered for 10s at most.
+  - the every-5-uses look past a kept route is off where opts.slowExplore is false (jungle: two looks, 27-30s trips).
+- goblin den (user 11-19: "IT most of the way, just inside den switch to ew + mini walks"): inside the Goblin Queen's
+  den (scanner queen point r30, or the learned den) no IT is asked, swapped in, chained or cast blind; walks onto the
+  goal inside it only up to 10; IT legs run to the den's edge. 11-17..19: 34 of 106 IT pieces by the queen stalled,
+  23 IT asks for the goal failed (19s), 22 walk asks no_path (7s); 2 of 109 warps missed. zones.dens().
+- route studies wait for 6s of no trip, not 1.5s: one started in goblin's ~2s king hand-in held the den trip's
+  planning 6.8s (23:06; a study's native IT query ran 3.0s on a 1s budget). alpha 23:21, 429/429.
+- divan: the detector macro giving up no longer ends the run (11-19 17:53, 18:09, 22:46: "no IT route, giving up",
+  "no progress for 5 s"; each ended the whole run with 0-2 of 4 tools). the divan step takes the hunt back with what it
+  dug (our own detector), and the governor starts Nuc Run again 1.5s after the takeover ended without handing back.
+  Polinex's panic key (its "Macro Panic" keybind, P by default, read from its config; its chat lines never reach
+  chatReceive) or a failsafe reacting in that window (a claim refused) still stops it (22:38 was a PANIC). governor/
+  handback.js, dev/handback_dry.js; locate_dry NATIVE=stopped now hunts on. alpha 22:56, 428/428, not seen live.
+- from the 11-19 21:52-22:24 log (m197J), travel (shared travel.js, zones.js), alpha 22:41, not seen live:
+  - a fresh look past a slow kept route is judged on the way covered too (kept time x share of the way + 3s), and
+    also while it plans: 22:00 bal's stood 8.7s at 142 of 183 out and ran on to 22.3s against 18.9s.
+  - a jump toward an IT landing that drops us 5+ under where it began drops the next route and warps back up first
+    (22:03 bal fell 16 into a pocket at (503, 108, 563), 19s of no route twice, ~41s).
+  - a warp landing missed 3 times in a lobby is a refused landing there (no cast-spot ban): m197J divan's kept
+    (712, 108, 431) set us back ~30 on 4 of 4 misses. barrier landings in general land fine (78 of 82).
+  - near the goal (40) the IT ask waits 300ms with a route in hand, not 800ms (goblin stood 0.8s 34 out of the king).
+  - a trip that ends in a walk-only zone is studied up to where the zone began, the walk inside priced as walked
+    (every jungle study planned into the bomb zone and was refused).
+  - IT first teleport: busy native time not counted (IT_BUSY_MAX_MS 3000); chain-ahead only from pieces 1.2s+
+    (113 asks, 6 taken, 12.4s of cast waits). unloaded goals aren't learned as not standable.
+  travel_dry itbusy, landmiss, explorestall, nudgefall; entry study. 427/427.
+- from the 11-19 16:50-20:14 log (49 runs, m193A then m197J), travel (shared travel.js), alpha 20:54, not seen live:
+  - instant transmission gets 1.5s to its first teleport (IT_FIRST_MS; a jump of 2.5+ in a tick is one), and nothing
+    of ours starts on the native side until then. 58 of 73 'stopped getting closer' fails had never moved: cut at 0.9s
+    while polinex was still planning or turning (first teleport median 0.53s, p95 0.84s), 14 of them with our
+    chainahead/next query running, and each banned that IT target for the lobby (313 warps kept as warps).
+  - a walk pressed still on a block's corner for 0.4s steps round it: our block's middle, then the open block beside it
+    nearest the next node (no diagonal past a solid side), then the walk on; 2 a walk. m193A jungle pinned at
+    (399.3, 117, 417.8) on (398, 117, 418) in 13 trips, up to 10s (passes only got by at z < 417.7).
+  - a goal landing the etherwarp planner calls not standable from 2 starts 5+ apart is landed beside for the lobby
+    (nearest landable blocks within 2, 3 a round). divan (756, 86, 332) 23x, m197J precursor (656, 117, 770) 13x.
+  - kept routes doing 20+ b/s aren't looked past every 5 uses (EXPLORE_POOL_BPS): 35 such looks in m193A, none beat the
+    kept route (goblin king 7.8s vs 15-28s, bal 10s vs 20-25s), ~4s a run.
+  travel_dry itlatestart, corner, badgoal (itslow now 1.5s). 422/422.
+- jungle grapple aim, flatter (user 11-19 "grappling has been aiming TOO high"): every hop since 14:14 was an air reel at
+  tick 6 thrown up at pitch -36..-60 (the shortest reel the aim search offered, for a ~5 block hook); at -50 a degree
+  of aim moves the landing ~0.5, and 4 hops were dropped after 6 re-aims at the cast. now settled hooks onto a floor at
+  the anchor's column are offered too (looks solved onto it), reel 5 is allowed, the looks go flattest first and are
+  scored gain - |pitch|/60 (a second per 60 degrees), and a spot keeps its runner-up looks for the safety checks and the
+  recheck to fall back on. at the cast the look held is taken if it lands on the walk worth the trip, not only within 3
+  of the spot. the live stairs hop (379, 114, 404) now reels at 5 at pitch ~-36 (was 6 at -46); walks unchanged
+  (m193A 4.8s, m34DP 4.3s, m105BP 9.8s / 11.8s, m105AS 3.9s).
+- travel route studies actually run: walker.js pumped pathq every tick as a trip, so idle never came (6 queued 16:32-16:48,
+  none ran); now only a walk or warp of ours under way counts, goblin's den planning pumps as idle, and a study's result
+  goes straight to the script log as [STUDY] (the module's own log is shut by then). alpha 16:47.
+- travel, goblin's way to the king (user 11-19 "the route itself looks bad"): every trip off /warp nucleus replayed one
+  kept route, ~300 blocks of path for 196 straight: a warp 33 out onto (502, 106, 557), 8 back to the next warp's cast
+  spot, 50 west to x 462, then five 17-22 block swings east and west; 9.3s at best, 16-19s most trips. right after the
+  warp every 400ms query timed out in the native slow spell, so nothing straighter was ever found to keep.
+  - studied later: a trip that arrived under 12 b/s (60+ straight) has its start asked of the instant transmission and
+    etherwarp planners again with a 1s budget, as idle-only pathq jobs (they start once no trip has ticked for 1.5s,
+    pumped by pathq's own tick hook). a plan priced x1.2 and still 15% under the kept way's cost is kept beside it
+    (replayed and failed, it's forgotten like any kept route). once per start and goal per 10 min.
+  - no overshoot: skip-ahead won't land where the route then walks back toward us, and routemem rewrites a kept warp past
+    the next warp's cast spot plus the walk back as a warp onto that spot.
+  - a fresh look behind the kept route turned off for the trip when it gives up mid-route: left on, every route after
+    it was dropped 0.5s apart for ~5s (15:26, 16:14).
+  419/419. alpha, not seen live.
+- claims and placing: another player standing in us (11-19 16:05 goblin: a script user on our exact claim spot, the
+  crosshair on them, 12s of re-aims and no click; divan before). shared crystal.js (goblin, divan, precursor, jungle
+  claims): spots someone stands on aren't planned, and at the claim a player within 1.0 of us with the crosshair off
+  the box gets a random 0.6-2.4s to move (as bal's ledge, 11-17), then we walk to the nearest free claim spot 1.5+
+  from them within 5 and aim again; after 2 moves the click gives up with why for the module's own retry. the nucleus
+  placer does the same on the roofs (no taken roof or floor spot picked; warp to a free one). claim_crowd_dry (stays /
+  leaves / follows), placer_dry CROWD=1. 418/418. alpha 16:11 (shared_crystal, placer_run), not seen live.
+- bal: the wait spot outside Khazad-dûm (11-19 15:35: a trip to (304.5, 85, 400.5) failed after 26.6s, "stopped getting
+  closer (4.2 blocks away)"; the native planner calls it not standable, by a red glass pane, and it was noted as the best
+  spot 10 times today). spots on panes, fences, walls or bars aren't noted any more, and the outside trip counts as
+  there within 5 flat / 3 up of the spot on the ground and out of Khazad-dûm. alpha, not seen live.
+- travel: casts wait out a slow native side instead of freezing the game (user 11-19: the goblin freeze). every goblin
+  run froze 2-5s on its first warp 4-6s after /warp nucleus (502,106,557 / 480,114,548; 507,140,725 by the king):
+  etherwarpTo held the game thread ~2s with nothing of ours running, then the next tick's call 3.0s behind a
+  chainahead query started in between. just before, a 400ms-budget query had taken 1.5s: the native side is busy on its
+  own after a long teleport. pathq now marks it slow when a query runs 900ms+ or times out, or a cast call holds the
+  game thread 600ms+, and probes it with a 5ms-budget query (async, doesn't block the game) until one comes back within
+  150ms. while slow a cast waits up to 6s (CAST_SLOW_MAX_MS) and nothing of ours starts during a cast. travel_dry
+  slownative: the cast waited 3.85s, no freeze. 414/414. alpha 15:27 (shared_pathq, shared_travel), not seen live.
+  15:28-15:36 live: no freeze at all (was 2-5s every goblin run), but the first goblin trip's casts waited 8.1s: chain
+  queries cut at their own 1s limit while instant transmission ran counted as slow. now slow is a query 1400ms+ (back
+  or still running), any query back within 500ms clears it, and a cast waits 4s at most. alpha 15:38.
+  15:53 live: froze again (1.3s, then 2.8s): the probe (our own block to itself) got an instant "not standable" and
+  cleared the spell, and a chain query started in the same tick as the slow call. now only a route found within
+  300ms clears it (the probe aims at the block the waiting cast warps onto), no query of ours starts while it's slow,
+  a frozen cast call holds new queries at once, and a spell ends by itself after 5s. alpha.
+- jungle grapple: one look grid scored by the walk, in place of the landing areas, the shipped hop table and the fan
+  (user 11-19: "we're overcomplicating the grapple hook"). m193A (13:00, guardian 370, 117, 370) walked both trips
+  16.8s with no cast: no table there, the area fan never tried the hop, and the stairs the walk climbs weren't a
+  landing area. on its capture an air reel from (390.5, 119, 416.8) onto the stairs saves ~6s and holds at yaw/pitch
+  +-3 and reel +-1. now the guardian walk tries every direction within 60 of the guardian's and the walk's heading
+  (3 deg, pitch -45..60), one hook flight each with reels 6-14 read off it; a landing counts by the walk it skips
+  (on the walk's line within 3, or the guardian's floor), and a hop is kept only if yaw +-3, pitch +-3, reel +-1 and
+  pull 0.9/1.1 all still land on the walk losing at most 5 blocks. the best safe hops are rechecked from where we
+  really are, 1.5s+ gain to cast. 6ms a tick, likeliest directions first, cut at 2.5s; the first search logs
+  "grid search cost" (directions, ms, us a direction) since the live engine's pace is unknown (node ~20us a direction).
+  the gap rule (user 11-12) is not applied on the guardian walk; the gain is. grid tests (dev/grapple_grid_dry.js,
+  m193A fixture from jungle_m193A_130115.pnw): m193A 6.3s at the capture's spot both walks, m34DP 3 hops 10.2s,
+  m105BP south 14.2s, east 5.7s, m29AE 5.6s, m105AS basin climb kept; grapple_dry grid mode runs the whole loop.
+  removed: jungle_temple/hoptable.js, dev/jungle_hop_table.js and the area/table/lobby/climb/walk/m34dp tests (kept in
+  .alpha-backups/grapple-grid-removed-20261119 with the old grapple.js). 410/410. alpha 13:33, not seen live.
+- jungle grapple grid, after its first live trips (13:36-13:47 m193A, 4 walks, 2 casts both abandoned at the cast, user:
+  "it seems kind of laggy when doing grapple calcs"): open ground ran 135-161us a direction, but on the stairs the
+  safety checks ran inside 4-direction batches, ~35ms a tick. now the search runs in phases each held to 6ms a tick:
+  the 6 deg coarse grid, then only the 3 deg directions next to a coarse hop (best first, ~1/4 the work); then safety
+  checks on the 24 best landings, those whose grid neighbours the scan saw miss the walk last; then rechecks from
+  where we are, each also nudged 3 deg. walk progress is arc length along the walk's line from where we stand (from
+  the nearest node, one 10 behind gave "skips 18 blocks" to a 3.7 block hop). an air reel from the grid may lose
+  GRID_SAFE_LOSS at the reel, as its safety check allowed (was EARLY_GIVE 2: the grid loop test never reeled). sim
+  at 200us a direction: m193A 5.7s hop, worst tick 7ms; at 2ms the 2.5s cap cuts it (worst tick 20ms). m29AE grid
+  case dropped (its fixture walk jumps 32 blocks to the guardian, the hop landed on that line). 410/410. alpha 13:58.
+- jungle grapple: aimed from the landing back, in place of the look grid (14:00-14:03 live, m193A: 2 walks, no hop;
+  on the stairs a direction cost ~7ms live, ~400x node, so the 2.5s cap covered 77-95 of ~430 and its hops failed the
+  recheck 6 blocks on). most of that is the landing flight (~1.5ms: 3 body sweeps a tick). now: landing spots every 2
+  along the walk ahead (8-64 out) and the guardian's floor; the pull that comes down on each is solved directly (its
+  pull up is always 1.0, so the drop sets the ticks and the ticks the pull across); the yaw and pitch putting the hook
+  at that anchor at reel 6-14 are solved too (hook flat travel 1.5 cos(pitch) (1-0.92^k)/0.08, thrown up or down,
+  a capped axis also stretched x1.3/1.7), nudged once for the hook leaving beside the eye; up to 3 of those per spot
+  get the real flight. safety checks and the recheck (aiming at the same spot again from where we are) run one flight a
+  step, 6ms a tick. sim at live cost (200us a hook flight, 1.6ms a landing): m193A 2.9s, worst tick 8ms (node: m193A
+  4.8s at (388.6, 119, 416.1), m34DP 4.2s, m105BP south 7.5s / east 11.7s, m105AS 3.9s; the grid had found more but
+  can't run live). first search logs "aim search cost" (us a spot). alpha 14:12, not seen live.
+- jungle grapple aim, the cast and the reel (14:14-14:20 live, m193A: 1 of 3 hops landed, 0.5 off). 14:17 and 14:20: the
+  walk carried us 3 blocks while the look swung round, so the held look's hook went 4.9 from the planned one; the
+  nudge re-aim found nothing (14:17), and at 14:20 every early reel lead was unsafe, the hook never settled, abandoned.
+  now a grid hop keeps its landing spot: at the cast the held look has to land within 3 of it from where we are, else
+  the spot is aimed at again from here (solved, up to 6 times) and the walk is held for that turn, as chasing the walk
+  with the look never caught up on a slow turn. and within 1.5 ticks of a grid air reel's planned tick only the middle
+  lead has to land (the plan proved reel +-1), not all three. griddrift test modes (TURN_TICKS 4 / 14). 412/412.
+  alpha after 14:30, not seen live.
+- jungle grapple aim: the walk stops for a grid hop's turn (user 11-19 "yes stop the walk for the turn"). 14:40-14:52
+  live: the re-aim kept 14:40:22's hop (held look still 2.5 from the spot, landed 2.1 off), but 14:40:43, 14:48 and
+  14:52 were lost the same way: planned at y113/112 at pitch -54..-60, the 0.7-0.9s turn walked us 2.5 on and 2 down
+  the stairs, and no look reached the spot 3-4 above from there. now begin() stops the walk for any hop with a landing
+  spot, and the cast waits up to 600ms for the slide to stop (under 0.03 b/t) before it's judged from where we are.
+  griddrift harness: SLIDE_TICKS. 413/413.
+- jungle grapple table: outer hops may land on keeper-side ground short of the floor (user 11-19: "if that same grapple
+  was aimed more to the right, it would land much closer, potentially on the stairs"). on m101DQ's capture an air reel
+  at yaw 132 (tick 8) from the 01:44 spot lands 9.7 from the guardian on keeper-side ground; tonight's look landed 26.4
+  out. the builder only took landings on the floor (r7) or a shared start. now an outer landing the live areas call
+  keeper-side ground counts, priced by that lobby's own walk from the landing cell to the guardian; outer ground also
+  gets air reels on a coarser grid (6 deg, reel 6/8/10/12). live, a table look carries its own recorded landing
+  (shipLand): that hop alone counts a landing within 1.5 of it (3 for its early/late reels) as a landing area, before
+  and after the scan. 2038 hops (1799 outer, 1372 of them air), better at 452 spots (+0.45s), none worse, 642 new; the
+  walk past (563.5, 120, 403.5) now has yaw 131 onto keeper ground 11.1 out (8.8s) beside the 107 chain (8.6s).
+  ~24 min to build. alpha 03:05, not seen live.
+- jungle grapple table: loose agreement and hook points (user 11-19: "find common grapple hook points from all loosely
+  and where to aim"). a shared hop is kept when it lands safely on the floor in 3 of the 4 shared lobbies (a lobby: half
+  its captures or more, the search base's own lobby required), not the same way within 1.0 in every capture
+  (STRICT=1 for the old rule; live rechecks each on real blocks anyway). every entry carries its hook point
+  (settled or at the reel tick, relative to the guardian, values 12-14), and live first aims straight at that point
+  from where we really stand (pitch tried -6..6 round the table's, within 1.5) before the table's own look and nudges.
+  m101DQ (2 captures) added as outer ground; duplicate outer hops from overlapping captures kept once. 1032 hops (was
+  945; 239 shared, 206 air reels, 793 outer), better at 281 spots (+1.05s), 131 new, 9 a little worse (<=0.3s), 4
+  gone. in the table test the hook-point aim got within reach 406 of 442 times (median 0.28 off) and won 14 rechecks.
+  from m101DQ's (560, 120, 401) every hop still aims ~107 onto the shared start at (521, 112, 386): outer hops may only
+  land on the floor or a shipped start, and none aimed further right does. ~15.5 min to build. alpha 02:18.
+- jungle grapple: air stall reels (user 11-19 01:44, "aimed a little too far to the left"). m101DQ's outer hop from
+  (560, 120, 401) aims onto a shared hop's start; its hook paused 2 samples in the air (0.04 b/t), was reeled there as
+  stopped, then moved on 0.9: the pull capped at -3.9 x (planned -3.46) and landed 6 left of the plan on a y115 ledge,
+  15.7 off the walk, no second hop from there (15.1s trip). now a stall needs 3 samples (AIR_STALL_TICKS) and its pull
+  has to land safely from a tick further along its last flying motion too (AIR_RESUME_TICKS), else it waits ("stalled,
+  unsafe if it moves on"). the 03:19 wall-slide test now reels later while still flying, both hops landing as before.
+  alpha 01:48, not seen live.
+- jungle grapple review (11-19): landed share by day 18% (11-14), 30% (11-17), 57% (11-18), 61% (11-19, 38 hops).
+  tonight six hops off the ledge at (386, 111, 334) had the hook settle at (384, 109, 327), 5-7 short, each dropped and
+  put down to a stale floor read. a catch on a plant (short grass etc.), or a second catch within 1.2 of an earlier
+  one, is now kept solid for the hook like an unfloored one, so the search aims over it. no air reel went live after
+  the 01:09 reload: the shipped one at that ledge (pitch -3, tick 7) passes on the m249S capture, kept blockers and all,
+  so the hop line now says why shipped air reels lost ("shipped air reel(s) here passed over: ..."). measured
+  early-reel leads since 11-14: median 0.9 ticks (expected 1.25), p10 -0.4, p90 2.4: wider than REEL_JIT 1. alpha
+  01:37, not seen live.
+- divan keepers: IT legs (kept, user 11-19) rescued sooner and aimed at open floor. 11-10..19 logs: ~40% of keeper legs
+  fell 3+ blocks; the bad ones lost the aim onto a floor block under the keeper's alcove roof, arced high, fell to the
+  lower floor (y69) and climbed back (11-18 gold -> lapis 7.6s), polinex itself giving up only after ~6.2s. same
+  landing blocks either always worked (max ~2.4s) or kept failing (max 8-14s). now an IT leg that started on the floor
+  and drops 3 under it, or stops closing in for 1.2s (1.8s on a climb from the treasure floor, judged after 1.5s), hands
+  to the etherwarp planner; that landing, or one that took 3.5s+, is not aimed for again this lobby; keeperFloorStand
+  prefers a block with nothing solid 3-8 above it. log: "dropped N under the keepers' floor", "(covered)", "not aimed
+  for again this lobby". no divan harness: syntax-checked only. alpha 01:22 11-19, not seen live. 01:30: the keeper leg climbing 8+ off the
+  treasure floor goes by etherwarp (user: yes), not IT (IT fell back on 21 of 22, 2.8s; the planner's 1.6s, no falls);
+  log "N up to (x, y, z): etherwarp for the climb". keeper to keeper and the claim warp unchanged.
+- jungle grapple: air reels (user 11-18: "aiming higher would result in better results"). a reel pulls toward the
+  bobber wherever it is (0.5 a block, each axis capped at 3.9, always 1.0 up), so a hook thrown high and reeled k
+  ticks after the cast pulls hard without waiting for it to land on the ground 5-8 ahead (11-18: 116 hops, hook median
+  7.7 out; ones at the axis cap landed 68% vs 53%, 0.8 vs 1.3 off). a look may carry `reel`: the hook's flight at k,
+  checked reeled 1 tick early and late too (REEL_JIT) into the same landing area. the table builder searches air reels
+  for shared hops (pitch -45..48, ticks 3..18, gated by the base capture's live landing areas: r7 round the guardian
+  let edge landings through); 945 hops (was 800), 199 air reels, better at 483 start spots (+0.46s), 158 new. the
+  live search adds air looks (pitch -12/-22/-32 at ticks 6/9/12) on its first two aims; table air reels are nudged
+  finer (1 yaw, 1.5 pitch, reel +-1) and keep the nudge landing nearest the plan; a planned air reel fires through
+  the early reel once its landing is predicted safe, else the settled checks let go. PITCH_UP stays -10 for the
+  sweeps (a -45 start took a steep 3s hop over a 4.2s one). log: "reeled in the air at tick N", "planned air reel at
+  tick N, jumping at ~X". alpha 01:02 11-19, not seen live.
+- travel: IT hand-offs a tick sooner. an IT piece standing within 1.5 flat of its target ends there (transmission.stop)
+  instead of waiting for polinex's finished() a tick later, and a next IT piece starts in that same tick (TRIP: "N IT
+  hand-off(s) in the landing tick"). the 11-18 log had each piece wait ~0.5s for its first cast, about a tick of it
+  ours. harness ITLATE=1. alpha 23:02, not seen live.
+- travel/pathq: game freezes on casts. the 11-18 log had 30 warp casts (all goblin) where the first etherwarpTo call
+  held the game thread 0.6-4.8s, 53.6s in all: polinex plans that call behind its native mutex, and a query of ours
+  (or one cancelled or timed out, which keeps running natively) still had it. the freeze also ate the 2s landing
+  timeout, so the warp was cast again ("no landing ... casting again" right after each). now pathq starts nothing for
+  600ms after cancelling a running query, a cast (warp or IT) waits up to 1.5s for the planner to come free with
+  nothing new started meanwhile, a cast call over 150ms is logged ("held the game thread") and the landing timeout
+  counts from when it returns. TRIP lines add native query counts by kind, holds and frozen time. skip-ahead's one
+  warp is no longer swapped for a multi-teleport IT (22:40 goblin: a 55-block skip became 5 teleports, stalled, and
+  the warp after froze 1.9s). harness modes frozencast/busycast. alpha 22:56, not seen live.
+- jungle skip, corner: 4 of ~57 skips today ran the 25s out "never wedged into the corner". 21:11 sat flush at x 0.171
+  (just over CORNER_FRAC 0.16) with z 0.148 for 8s: a stall of 20 ticks at x <= 0.2 now counts as wedged. 15:57,
+  20:05, 20:06 hit the west wall at red's south end (z 0.93-0.96), leaned north to the +15 cap and sat 23s: still for
+  30 ticks there backs off north-east (yaw 215) for 6 ticks and steers at the corner again, up to twice, then gives up
+  at 3s still instead of 25s. not seen live.
+- travel: chain pricing honest (22:28-22:35 live): a hand-off taught the chain pace on the whole chain's length, so
+  instant hand-offs set it to 0.5 and chains looked half price (bal 21.5s, den 12-13s, precursor 8.3s). it now learns
+  only from 30%+ covered, by the part covered, and never goes under 1.4 (seeded 1.8; finished chains ran 1.7-2.1x). a
+  walk run within 10 of the chain's start isn't "cramped". nodes handed to nav.followPath are WALK/JUMP/ETHERWARP with a
+  block (22:30 jungle's near-miss walk began on an IT node: "No enum constant", kept route dropped, 6.8s replanning). a
+  far join onto a kept route starts where we stand (precursor planned the same join 7 times, staleStart 4 back).
+- travel: more IT. planned climbs up to 24 (IT_UP_MAX, was 14: 16 of 35 warps 22:19-22:25 stayed warps for 14-28 up,
+  planned climbs failed 0 of 5), hops asked of the IT planner out to 80 flat (was 60: goblin's den kept a 61-flat hop
+  a warp that never landed in two casts, 4.4s), and no edge for chains (precursor took a ~3.2s chain over ~2.8s of
+  warps and it ran cramped). 22:19-22:25: IT 58 of 93 casts (62%), 4 of 41 tracked hops failed.
+- travel: a jump onto an IT hop's landing that gets within 3 of it carries the route on instead of planning afresh
+  (22:08 precursor, 22:00 bal, 22:12 jungle: each landed a block low and off, jumped, then replanned, 1.5-3s each).
+  22:06-22:13 live: bal's shaft drop as IT 1.4-1.5s again (was 3.8s replayed), bal 7.1-8.1s, jungle 16.7s.
+- travel: an IT hop that lands on its target is kept as its target block, not where it stood (bal's shaft drop onto
+  (471,61,545) planned took 1.1-1.2s x3; replayed onto where it had landed, (473,61,544), 3.8s, 3.8s, 1.6s). a chain
+  lost from a spot isn't asked again for a goal within 10 (bal's stand moves 319-326 x; at 3 the same three chains
+  were asked every trip). 21:58-22:01 live: jungle's zig-zag gone (zone edge in 6.7s), goblin den chain handed off
+  "cramped" at 43 out, 8.2s.
+- routemem: hops out and back are cut on replay: a warp or IT landing within 8 of an earlier node, after 15+ more
+  blocks of hops than the straight way, is cast from that node instead (11-18 jungle, every replay: IT onto (410,114,
+  422), on to (396,114,433), then a warp back onto (413,116,417)). walked-out-and-warped-back stays cutBacktracks'.
+- travel: an IT ask for the goal with nothing else in hand stops at 1s, not 3s (21:49 goblin's den roof stood 3s on one
+  at 33 out, then fell back anyway).
+- travel: an IT chain is handed off where it gets cramped (user 11-18: bal's chain was good through the open tunnel,
+  then crawled and fell 10 at (348, 96, 682) on all 3 tries): within 4 of where its plan starts a run of 8+ walk
+  steps, or once it closes under 6 b/s over 1.5s. the leg so far is kept, no chain is asked from there again this
+  lobby, IT stays on, and the trip plans on from there. a chain ask that times out isn't repeated from that spot (21:45
+  goblin's den stood 1.5s on one every trip).
+- jungle skip, corner: the back-off now fires on any 1.5s stand-still in the corner step (21:45 sat 9s south of red at
+  (0.77, 1.48, 1.13), turned fully west).
+- travel: chains only on a trip planned from scratch (21:35 bal's background look switched a running trip onto a 13s
+  chain found with "nothing else", which gave up 12.5s later: a 20.1s trip), and a kept route is weighed by what it
+  really took when that's under its price (21:39 precursor's kept route priced ~7.7s arrives in 2.5s; an 8.0s chain
+  was taken). 21:35-21:41 on the length-priced build: goblin king 3.5s, chain pace learned 1.97 -> 1.82.
+- travel: chain pricing fixed again (21:27 live). routemem.length counts only walking, so bal's chains priced ~2.0s
+  and were taken from the nucleus and from (502,107,545): the first closed 217 blocks in 7.3s (~30 b/s, against
+  ~48 b/s stitched) and stalled at 87.7 out replanning mid-fall; the second stalled 0.9s while polinex replanned it
+  (361ms). chains are now priced on their full length at the hop rate times a chain pace (1.6 to start, learned from
+  chains that finish), and get 2.5s before counting as stalled.
+- travel: an IT hop closing in over the ground isn't stalled (21:24 bal's shaft drop rose 14 on its first hop, was cut
+  at 0.9s, and the warp onto the hidden landing took 2.5s: an 11.2s trip). chains are priced by length (0.26 +
+  0.022s/block, the hop-measured rate), not 0.25s per polinex teleport times the per-hop pace, which put bal's
+  22-25 teleport chains at 20-30s against ~8-10s.
+- travel: IT chains part way. while a piece runs, the rest of the trip is asked as one chain from where that piece
+  ends (up to 3 asks a trip, one at a time), and taken on arrival there when it beats the rest of the route by the
+  0.5s edge. 21:20 bal: from the nucleus polinex's chain was 25 teleports and ~58 walk steps (~40.6s against ~8.1s),
+  while the tunnel past the shaft is open. a chain that loses or finds nothing isn't asked from that spot again this
+  lobby; timeouts don't count.
+- travel: long IT chains. past 40 out (IT_SHORT, which now only gates blind IT) the whole trip, up to 400 out, is asked
+  of polinex's IT planner (1.5s) and run as one transmission.travelTo, like divan's keeper legs (user 11-18: bal's open
+  tunnel). it's weighed against the route in hand, and on a trip with a kept route against that, taken unless priced
+  0.5s slower (one call skips each hop's hand-off). a chain that loses, finds nothing or gives up isn't asked from that
+  start to that goal again this lobby, and a kept one that gives up is forgotten. a kept IT leg over 60 replays with no
+  warp fallback. goals in the jungle's bomb zone never get one; a chain into it keeps the teleports before it.
+- travel: planned IT drops down to 50 (IT_PLAN_DROP, was 30): bal's 45-down drop into the shaft at (471, 61, 545) was
+  the trip's slowest piece, a warp polinex couldn't see and routed as 3 warps, 1.7s every trip. 20:57-21:03: IT 67 of
+  85 casts (79%), 0 failures in 51 hops; bal 6.6-7.2s.
+- travel: an IT plan ending up to 3 below its warp's landing is taken when the next piece is a warp or IT (the next
+  warp cast, and its IT asked, from where it ends); before a walk it still stays a warp. 20:35-20:51: IT 152 of 224
+  casts (68%), 6 failures in 107 hops; 21 of the 64 kept warps were plans ending 2 below, the same 4 spots every trip
+  (jungle 413,116,417, precursor 583,121,641, divan 608,134,457), each followed by a hop on down.
+- bal/governor: a loadout swap or storage deposit asked while another polinex helper op of ours runs waits for it (up
+  to 20s) instead of failing. 20:40 bal's kill set off the quiver-low /call jax refill; returnLoadout hit polinex's
+  one-op-at-a-time lock, bal failed, the governor's swap back failed the same way and the run went on in bal's fight
+  loadout; the store after the placer failed every storage list for the same reason. shared loadout.js (bal, divan).
+- travel: a near-miss IT plan (walk after it) that lands on its warp's own spot is arrived there and its walk dropped.
+  20:24 goblin's king trip landed on the warp's block, was judged 2 off the plan's end, jumped toward it and fell 21
+  into a pit with no route out (21.8s, a retry). 20:23-20:30 on the 20:07 build: IT 73 of 105 casts (70%, was 55%),
+  3 failures in 49 hops (was ~15%).
+- travel (19:50 lobby, red 407,81,343: 78 IT hops, 82 warps, 75 kept as warps): kept-route IT legs onto a landing IT
+  already failed onto this lobby now go as their warp (one jungle leg onto (376,110,366) failed on 4 trips running,
+  the replay never checked the ban). planned IT drops down to 30 (IT_PLAN_DROP, was 14: 24 of 25 drops worked, 22
+  warps stayed warps for being 15-23 down; the label said "climb"). the rest after a mixed-hop IT failure is 1s (3s
+  kept 17 warps as warps; the target is banned anyway). IT plans ending up to 3 above the landing are taken and
+  dropped in the walk. open-ground IT climbs at most 1 (a 7-out hop 3 up ended 2 below and fell 9 off goblin's stairs).
+- grapple (user 11-18: "we aim way too low"): a hook more than 6 under the feet on a hop that lands as high or higher
+  is a pit hook. 11-18 on the fitted physics, hooks 0-6 under landed 14/14 and pit hooks 12/20, all 8 failures the
+  hook settling where the model didn't put it (the stair foot, 303-310,114-117,283-287 in m67BF). its saving counts at
+  60% less 1.5s, live and in the table builder (grapple.js deepSave), so a higher aim wins where there is one. a hop
+  down off a platform isn't a pit hook. hop table rebuilt from the same 10 captures: 800 hops (957), 581 the same, 100
+  aimed higher, 22 lower, 105 dropped; the stair foot's hops average pitch 11.5 down (39.2). grapple_table_dry's
+  stair foot moved a cell over (its own cell kept only the 36-down hook).
+- travel: an IT plan ending up to 8 flat / 1.5 up or down off its warp's landing is taken: IT to where it ends, then
+  walk the rest (17:17 goblin's king trip kept 3 of 5 warps for "lands off"; rejected plans now log how far off).
+  travel_dry itnear. a fresh look at a kept route gives up when 3s behind it while moving, not only when it next
+  plans (17:24 goblin: the look ran 22.7s against 9.3s kept).
+- travel (user 11-18: fix the hand-offs instead of keeping climbs off IT): IT hops are judged on getting closer, not on
+  the planned teleport count. one that hasn't closed 1 block in 0.9s has stalled (16:34 goblin's +10 hop never
+  teleported and walked off sideways, dropped at 2.4s); one that keeps closing runs on, up to 60ms a block (16:36
+  divan's +7 hop teleported every ~0.25s and was cut off at 2.4s still closing). the hand-off goes on from where the
+  IT left us: past its landing by 3, no fallback warp; otherwise the warp is cast from there, not walked back to its
+  old cast spot. climbs go back to IT up to 14 (planner-checked; successful climbs median 0.5-0.7s like a warp),
+  climbing IT routes priced 0.2s up. travel_dry itcreep, itslow now 0.9s, itclimb as IT.
+- travel (user 11-18: "ends an IT phase with a warp, then IT again, then a warp on the last point", confirmed 16:33-16:36
+  goblin and divan): each switch was an IT hop failing to its warp. 2,423 logged hops: level 2% failed (0.55s each),
+  down 4+ 4%, up 2-4 12%, up 4-8 12%, up 8+ 13% (1.29s each), a failure ~3.0s to the fallback warp landing. no IT hop
+  now climbs more than 2: warp swaps, walk swaps, mixing and kept IT nodes (replayed as their warp, 16:34/16:36 the
+  kept +10 IT onto the king's platform stalled 2.4s and 3.1s); IT routes to the goal that climb are priced 0.6s up.
+  travel_dry itclimb.
+- travel: background IT asks are dropped after 1s and when the route changes; a mixing ask only gets what's left of
+  mixing's 700ms (16:28-16:36 goblin's den trips stood 3.5-4.0s before moving, 1.6-1.9s before). the IT line counts
+  teleports, not the walk steps between them ("27 teleport(s), ~12.6s" for a 1.8s hop), and swapped hops are priced
+  in the pace learner's units.
+- precursor (a player's log 11-18): in reach of Professor Robot now needs to be under 4 off his height too. 16:12 travel
+  called the roof 9 over his spot arrived (flat distance only), then 38 aims never landed on him through it over 3
+  tries x3; now that's travelled again (2 at most), as goblin does for the king. hand-ins from 3 over still count.
+  robot_dry roof.
+- precursor: "You have already placed the Sapphire Crystal!" / "Come back when you need to collect it again!" ends
+  the run at the first click, left for later (16:26: 9 clicks over 14s, ~110s after his last hand-in, the tab list
+  saying Sapphire missing). robot_dry placed.
+- travel (user 11-18: IT mainly, etherwarp on major shortcuts, walking to get into place): a planned warp about to be
+  cast goes as instant transmission when the hop is 6-45 out, at most 3 up or 6 down, the straight line is open and
+  there's ground within 4 under it all the way. the warp stays its fallback if IT gives up. warps are kept for climbs,
+  longer hops, closed lines, gaps, and the last landing onto the goal. 11-16..18 logs: IT 13 blocks 0.55s, 26 0.81s,
+  43 1.23s against a warp's ~0.6s, so the long open hops cost up to ~0.6s more each. travel_dry itopen.
+- travel (16:03-16:09 live: 1 swap in ~60 warps, IT 23% of casts as before; 40 of the warps were 3-12 up or down and
+  the straight-line test is strict for the Hollows): the next warp is also asked of polinex's own IT planner while
+  the piece before it runs (a route's first warp waits up to 300ms for it). a planned route of at most 5 teleports
+  that lands within 4 flat / 1.5 up or down of the warp's landing, never turning back, takes it, up to 14 up or down.
+  each warp left as a warp logs why ("staying a warp, (x, y, z): ..."). travel_dry itbent.
+- travel: an IT hop with its warp in hand that gives up bans IT onto that spot for the lobby and rests IT 3s, not 15s
+  (16:15 goblin: one 12-block hop by the den gave up and the next 7 warps stayed warps). 16:15-16:20 in m67BF with
+  the planner swap: IT 27 of 46 casts (was 23-25%), swapped 30-55 block hops 0.3-0.8s; travel times flat or a little
+  lower (goblin to the king 18.9s -> 16.4/15.6s, bal 8.2 -> 6.6/5.4s), small samples.
+- travel (user 11-18: a lot of the Hollows is bob-ombed out, IT most of the way): a walk stretch of 12 or more is asked
+  of polinex's IT planner while the piece before it runs (a route's first one waits up to 300ms). taken when the
+  logs' IT time (0.26s + 0.022s a block) beats the walk by 0.5s: IT onto the walk's last node outside any no-landing
+  or no-cast zone and, on the walk onto the goal, still 10 out; the rest is walked into place. the walk is the
+  fallback if IT gives up. jungle's bomb zone stays walk only. 16:21 jungle walked 17.1s of a 23.1s trip, ~2.6s of
+  it open ground before the temple. travel_dry itwalk: a 69-block walk (~6.7s) arrives in 2.8s.
+- travel: instant transmission that finishes without moving is a failure (blind: not tried from there again this
+  lobby, 15s without IT), no longer a landing within 4 (11-18 15:37 bal: 3 short of the stand, 23 casts in 3.3s
+  until paused, and the learnt whole-trip IT pace dragged to its floor). a walk of 10 or less to the goal is taken
+  without asking IT, and no whole-trip IT under 6. travel_dry itstill (old code: 17 casts, stalled 20s), itshort.
+- travel: mixing IT into a warp route stops asking after 700ms (11-18 goblin stood 2.2s and 3.3s there with the warp
+  route in hand).
+- travel: a kept route under way isn't dropped for walking through a dead end when the zones change (11-18 goblin: run
+  1's route replayed, cut to its big warps, dropped 3s in when the queen's point moved, ~10s lost finding a way).
+- goblin: with the king's area unloaded the travel landing is his own floor block, not the one under it (11-18: every
+  etherwarp ask from 174 out said "not standable" until his area loaded at 72).
+
 ## 2026-11-18: grapple reels a flying hook
 
 - grapple (user 11-18: a reel pulls toward the bobber wherever it is, flying or not): while the hook flies, its path is

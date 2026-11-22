@@ -1,5 +1,5 @@
 // credits nuc run loot to polinex's macro hud profit tracker: the loot bundle, claim costs, our bal pet, a divan's alloy
-// rng meter share per run, and profit per run plus a lifetime total kept in the script store
+// rng meter share per run, bal shards, and profit per run plus a lifetime total kept in the script store
 // util.formatNumber leaves negatives raw ("-742136.3455926849", 11-14)
 const coins = (n) => `${n < 0 ? "-" : ""}${util.formatNumber(Math.abs(n))}`;
 const BUNDLE_START = /CRYSTAL NUCLEUS LOOT BUNDLE/;
@@ -8,7 +8,9 @@ const LOOT_LINE = /^(.+?)(?: x([\d,]+))?$/;
 const CRYSTAL_FOUND = /crystal found/i;
 const CRYSTAL_NAME = /^(amethyst|sapphire|amber|jade|topaz) crystal$/i;
 const CLAIM_COSTS = { amethyst: "JUNGLE_KEY", sapphire: "PRECURSOR_APPARATUS", amber: "GOBLIN_EGG" };
-const BAL_PET = /has obtained (?:§.)*\[Lvl 1\] (?:§.)*§([56])Bal/;
+// hypixel added the rarity word ("[Lvl 1] §5§lEPIC §5Bal", 11-17): the old pattern missed every pet since
+const BAL_PET = /has obtained (?:§.)*\[Lvl 1\] (?:§.)*(?:(?:EPIC|LEGENDARY) (?:§.)*)?§([56])Bal/;
+const BAL_SHARD = /^You caught (?:a|x([\d,]+)) Bal Shards?!$/;
 const METER_ITEM = { id: "DIVAN_ALLOY", name: "Divan's Alloy", runs: 909 };
 const METER_PAID = /RNG METER! Reselected the Divan's Alloy for Crystal Nucleus RNG Meter/;
 const ALLOY_FOUND = /^ALLOY! (?:\[[^\]]+\] )?(\S+) just found a Divan's Alloy!/;
@@ -18,6 +20,11 @@ const METER_WAIT_MS = 60000;
 const BOOK = /^Enchanted Book \((.+)\)$/;
 // credited as coins at hypixel's npc sell price (items api, 11-17): the egg's bin often has no listings at all
 const NPC_VALUE = { "Prehistoric Egg": 1000 };
+const NPC_IDS = { PREHISTORIC_EGG: "Prehistoric Egg" };
+// runs from before this lifetime (skyhanni's tracker, 11-17 17:41 cutoff), added once from a file only the owner's
+// install has; priced like the tracker at the time of the import, waiting a while for prices to load
+const HISTORY_FILE = "nuc_history.json";
+const HISTORY_PRICE_WAIT_MS = 180000;
 
 function createProfit(mac, log, active, store) {
   let bundle = null;
@@ -27,6 +34,8 @@ function createProfit(mac, log, active, store) {
   const unpricedSeen = new Set();
   const runProfits = [];
   let alloyWait = null;
+  let history = null;
+  let historyFrom = 0;
   const supported = typeof mac.addLoot === "function";
   if (!supported) log("LOOT", "this Polinex build has no macro profit API (addLoot): loot isn't tracked until you update");
 
@@ -39,6 +48,14 @@ function createProfit(mac, log, active, store) {
     log("LOOT", `lifetime profit unreadable, starting over: ${e}`);
   }
   const save = () => store && store.set("lifetime", JSON.stringify(saved));
+  if (!saved.imported && store && store.readJson) {
+    try {
+      history = store.readJson(HISTORY_FILE);
+      historyFrom = Date.now();
+    } catch (e) {
+      log("LOOT", `${HISTORY_FILE} unreadable: ${e}`);
+    }
+  }
 
   const total = () => {
     const p = macro.profit();
@@ -166,6 +183,42 @@ function createProfit(mac, log, active, store) {
     }
   }
 
+  function unitPrice(entry) {
+    if (entry.value > 0) return { id: entry.ids[0], unit: entry.value };
+    for (const id of entry.ids) {
+      const unit = NPC_IDS[id] ? NPC_VALUE[NPC_IDS[id]] : id === METER_ITEM.id ? skyblock.lowestBin(id) : skyblock.price(id) || skyblock.lowestBin(id);
+      if (unit > 0) return { id, unit };
+    }
+    return { id: entry.ids[0], unit: 0 };
+  }
+
+  function importHistory() {
+    const h = history;
+    if (h.player !== player.name()) {
+      history = null;
+      return log("LOOT", `${HISTORY_FILE} is ${h.player}'s history, not ${player.name()}'s: not added`);
+    }
+    const items = h.items.map((e) => ({ count: e.count, ...unitPrice(e) }));
+    const costs = Object.entries(h.costs).map(([id, count]) => ({ id, count, unit: skyblock.price(id) }));
+    const missing = [...items, ...costs].filter((x) => !(x.unit > 0)).map((x) => x.id);
+    if (missing.length) {
+      if (Date.now() - historyFrom < HISTORY_PRICE_WAIT_MS) return;
+      history = null;
+      return log("LOOT", `${HISTORY_FILE} not added: no price for ${missing.join(", ")} (give the item a "value" there)`);
+    }
+    const sum = (xs) => xs.reduce((a, x) => a + x.count * x.unit, 0);
+    const loot = sum(items);
+    const cost = sum(costs);
+    saved.imported = { runs: h.runs, earned: loot - cost, loot, costs: cost, at: new Date().toISOString(), source: h.source };
+    saved.earned += loot - cost;
+    saved.runs += h.runs;
+    save();
+    history = null;
+    for (const x of [...items].sort((a, b) => b.count * b.unit - a.count * a.unit)) log("LOOT", `history ${x.id} x${x.count} at ${coins(x.unit)} = ${coins(x.count * x.unit)}`);
+    for (const x of costs) log("LOOT", `history cost ${x.id} x${x.count} at ${coins(x.unit)} = -${coins(x.count * x.unit)}`);
+    log("LOOT", `history added: ${h.runs} run(s) from ${h.source}, ${coins(loot - cost)} (loot ${coins(loot)}, costs ${coins(cost)}); lifetime ${coins(saved.earned)} over ${saved.runs} run(s)`);
+  }
+
   function perRun() {
     return runProfits.length ? runProfits.reduce((a, b) => a + b, 0) / runProfits.length : null;
   }
@@ -174,6 +227,7 @@ function createProfit(mac, log, active, store) {
     tick() {
       if (!supported) return;
       if (alloyWait && Date.now() >= alloyWait.until) settleAlloy(false);
+      if (history) importHistory();
       const p = macro.profit();
       if (!p) return;
       if (unpricedCheck) {
@@ -208,6 +262,12 @@ function createProfit(mac, log, active, store) {
         foundAt = 0;
         const cost = CLAIM_COSTS[crystal[1].toLowerCase()];
         if (cost) charge(cost);
+        return;
+      }
+      const shard = BAL_SHARD.exec(s);
+      if (shard) {
+        credit("Bal Shard", shard[1] ? Number(shard[1].replace(/,/g, "")) : 1, "Bal shards");
+        unpricedCheck = ["Bal Shard"];
         return;
       }
       const pet = BAL_PET.exec(raw);

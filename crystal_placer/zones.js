@@ -7,6 +7,7 @@ const AVOID_AREA = /goblin queen'?s den/i;
 const QUEEN = /queen/i;
 // guards kicked us 22 out from the queen point with no stench (11-01), 30 leaves room
 const AVOID_RADIUS = 30;
+const TEMPLE_PASS_INSET = 20;
 // and this far up or down from the queen point (user 11-03: warps 25-45 under the den kept every route out)
 const AVOID_DY = 30;
 // spots where the sidebar said we walked into the den while the scanner had no queen point yet
@@ -116,6 +117,11 @@ function templeBoxes(log, fallback) {
   return out;
 }
 
+// the Goblin Queen's den centres (scanner or learned from the sidebar), kept even on goblin's own trips into it
+function dens() {
+  return G.den.map((d) => ({ x: d.x, z: d.z, r: LEARNED_RADIUS })).concat(queenPoints().map((st) => ({ x: st.x, z: st.z, r: AVOID_RADIUS })));
+}
+
 // every zone that applies to a trip to `goal`. the den is dropped for goblin's own trip (allowQueenDen) and when the
 // goal is inside it; a no-warp box stays even with the goal inside (warps stop at its edge, then walk)
 function forTrip(goal, opts) {
@@ -126,9 +132,15 @@ function forTrip(goal, opts) {
     for (const st of queenPoints()) den.push({ kind: "cyl", name: "the Goblin Queen's crystal", noWalk: true, noLand: true, x: st.x, z: st.z, r: AVOID_RADIUS, ...(Number.isFinite(st.y) ? { y: st.y, dy: AVOID_DY } : {}) });
     for (const zn of den) if (!contains(zn, goal)) out.push(zn);
   }
-  for (const zn of templeBoxes(o.log, o.templeFallback)) out.push(contains(zn, goal) ? zn : { ...zn, name: "the Jungle Temple", noWalk: true });
+  // a trip past the temple keeps to its box shrunk by TEMPLE_PASS_INSET: the scanner's box is far bigger than the
+  // temple (11-20 m40AR: divan's way in from the west lands 7-16 inside its edge, every route refused, the run ended).
+  // a teleport the server refuses there is learned like any other
+  for (const zn of templeBoxes(o.log, o.templeFallback)) {
+    if (contains(zn, goal)) out.push(zn);
+    else out.push({ ...zn, name: "the Jungle Temple", noWalk: true, x0: zn.x0 + TEMPLE_PASS_INSET, x1: zn.x1 - TEMPLE_PASS_INSET, z0: zn.z0 + TEMPLE_PASS_INSET, z1: zn.z1 - TEMPLE_PASS_INSET });
+  }
   for (const r of G.refused) {
-    out.push({ kind: "cyl", name: "a refused teleport spot", noCast: true, x: r.at.x, z: r.at.z, r: REFUSED_CAST_RADIUS });
+    if (r.at) out.push({ kind: "cyl", name: "a refused teleport spot", noCast: true, x: r.at.x, z: r.at.z, r: REFUSED_CAST_RADIUS });
     if (r.landing) out.push({ kind: "cyl", name: "a refused landing", noLand: true, x: r.landing.x + 0.5, z: r.landing.z + 0.5, r: REFUSED_LAND_RADIUS });
   }
   for (const d of G.dead) out.push({ kind: "cyl", name: "a dead end", noVia: true, x: d.x, y: d.y, z: d.z, r: DEAD_END_RADIUS, dy: DEAD_END_Y });
@@ -173,7 +185,7 @@ function vet(nodes, zs, from, partWay) {
 
 // the server refused a teleport here: no casting near this spot, nor landing on that target, for the lobby
 function learnRefusal(at, landing) {
-  G.refused.push({ at: { x: at.x, z: at.z }, landing: landing ? { x: landing.x, z: landing.z } : null });
+  G.refused.push({ at: at ? { x: at.x, z: at.z } : null, landing: landing ? { x: landing.x, z: landing.z } : null });
 }
 
 // the sidebar only matters while the scanner has no queen point: with one, the crystal radius alone keeps us out.
@@ -223,4 +235,4 @@ function passSnags(nodes, from) {
   return cleared;
 }
 
-module.exports = { learnSnag, passSnags, learnDeadEnd, forTrip, vet, contains, distance, entry, blocking, learnRefusal, learnDen, sidebarArea, clearLobby, AVOID_RADIUS };
+module.exports = { dens, learnSnag, passSnags, learnDeadEnd, forTrip, vet, contains, distance, entry, blocking, learnRefusal, learnDen, sidebarArea, clearLobby, AVOID_RADIUS };

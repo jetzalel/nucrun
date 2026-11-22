@@ -81,6 +81,7 @@ function lobbyId() {
 }
 
 // an IT node is a jump like a warp: no walking to it, its landing has to still be there (11-14: IT legs kept)
+const fmtB = (n) => (n.block ? `${n.block.x}, ${n.block.y}, ${n.block.z}` : `${n.x}, ${n.y}, ${n.z}`);
 const jumps = (n) => n.type === "ETHERWARP" || n.type === "IT";
 const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && !jumps(nodes[i]) ? d3(nodes[i - 1], n) : 0), 0);
 // ground covered, warps included: how much of a route's time is still ahead of a node
@@ -120,8 +121,80 @@ const BACK_DY = 2;
 const BACK_MIN_SAVED = 6;
 const standOf = (n) => (jumps(n) && n.block ? { x: n.block.x + 0.5, y: n.block.y + 1, z: n.block.z + 0.5 } : n);
 
-function cutBacktracks(nodes) {
+// hops out and back: a warp or IT that lands within HOP_LOOP_RANGE of an earlier node after HOP_LOOP_SAVED more blocks
+// of hops and walks than the straight way is cast from that node instead (11-18 jungle, every replay: IT onto
+// (410, 114, 422), IT on to (396, 114, 433), then a warp back onto (413, 116, 417) 6 from the first)
+const HOP_LOOP_RANGE = 8;
+const HOP_LOOP_SAVED = 15;
+// a far one goes as IT, a warp from there may not see it (11-20 precursor, every replay: (573, 126, 659) down to
+// (578, 111, 705), then back up onto (572, 116, 681), 24 from the first, 71 blocks of hops between)
+const HOP_LOOP_FAR = 30;
+const HOP_LOOP_FAR_RATIO = 2;
+const HOP_LOOP_FAR_RISE = 8;
+const pathLen = (nodes) => nodes.reduce((sum, n, i) => sum + (i ? d3(nodes[i - 1], n) : 0), 0);
+
+function cutHopLoops(nodes) {
   let out = nodes.slice();
+  for (let j = 2; j < out.length; j++) {
+    if (!jumps(out[j])) continue;
+    const land = standOf(out[j]);
+    for (let i = 0; i < j - 1; i++) {
+      const n = standOf(out[i]);
+      // walked out and warped back is cutBacktracks' (walk only that far); this is for hops out
+      if (!out.slice(i + 1, j).some(jumps)) continue;
+      const d = d3(n, land), between = pathLen(out.slice(i, j + 1).map(standOf));
+      if (between - d < HOP_LOOP_SAVED) continue;
+      const far = d > HOP_LOOP_RANGE;
+      // a far one is hop to hop: a walk on then a warp back down is a level change, not a loop
+      if (far && (!jumps(out[i]) || !jumps(out[i + 1]) || d > HOP_LOOP_FAR || between < d * HOP_LOOP_FAR_RATIO || land.y - n.y > HOP_LOOP_FAR_RISE)) continue;
+      const hop = { ...out[j] };
+      if (far) hop.type = "IT";
+      delete hop.castAt;
+      out = [...out.slice(0, i + 1), hop, ...out.slice(j + 1)];
+      j = i + 1;
+      break;
+    }
+  }
+  return out;
+}
+
+// a warp past the next warp's cast spot, then a walk back to it: warped onto that spot instead (11-19 goblin, every
+// replay: warp 33 out onto (502, 106, 557), walk 8 back to (499.5, 106, 549.5), warp on from there)
+const OVERSHOOT_MIN = 5;
+function cutOvershoots(nodes) {
+  const out = nodes.slice();
+  for (let j = 1; j + 2 < out.length; j++) {
+    const a = standOf(out[j - 1]), land = out[j], w = out[j + 1];
+    if (!jumps(land) || jumps(w) || !jumps(out[j + 2])) continue;
+    if (d3(a, w) > d3(a, standOf(land)) - OVERSHOOT_MIN) continue;
+    const block = w.block || { x: Math.floor(w.x), y: Math.floor(w.y - 0.2), z: Math.floor(w.z) };
+    out.splice(j, 2, { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5, block, type: land.type });
+  }
+  return cutSideWalks(out);
+}
+
+// an IT landing, a short walk that gets little closer to the next hop's landing, then that hop: IT onto the walk's
+// end instead (11-20 precursor, every trip: the chain stopped at (568, 117, 564), then climbed 8 steps back onto
+// (563, 121, 566) to IT on north)
+const SIDE_WALK_MAX = 16;
+function cutSideWalks(nodes) {
+  const out = nodes.slice();
+  for (let j = 1; j + 2 < out.length; j++) {
+    if (out[j].type !== "IT" || jumps(out[j + 1])) continue;
+    let k = j + 1;
+    while (k + 1 < out.length && !jumps(out[k + 1])) k++;
+    if (k + 1 >= out.length) break;
+    const land = standOf(out[j]), w = out[k], next = standOf(out[k + 1]);
+    const walked = pathLen([land, ...out.slice(j + 1, k + 1)]);
+    if (walked > SIDE_WALK_MAX || d3(land, next) - d3(w, next) >= walked / 2) continue;
+    const block = w.block || { x: Math.floor(w.x), y: Math.floor(w.y - 0.2), z: Math.floor(w.z) };
+    out.splice(j, k - j + 1, { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5, block, type: "IT" });
+  }
+  return out;
+}
+
+function cutBacktracks(nodes) {
+  let out = cutOvershoots(cutHopLoops(nodes));
   for (let j = 2; j < out.length; j++) {
     if (!jumps(out[j])) continue;
     const land = standOf(out[j]);
@@ -250,6 +323,16 @@ function find(goal, from, landable, log, slack, o) {
   const nodes = cutBacktracks(cutRepeats(best.route.nodes.slice(best.at)));
   // standing on a warp's landing means that warp is behind us
   if (jumps(nodes[0])) nodes[0] = { ...nodes[0], type: "WALK" };
+  // a landing a block or two off one that's gone (divan's wall regenerates and gets mined out): moved there, the
+  // route kept; o.nearLandable(n) -> the node moved onto standable floor nearby, or null
+  for (let i = 0; i < nodes.length && o && o.nearLandable; i++) {
+    const n = nodes[i];
+    if (!jumps(n) || landable(n)) continue;
+    const moved = o.nearLandable(n);
+    if (!moved) break;
+    if (log) log("PLAN", `kept route's landing at (${fmtB(n)}) ${moved.was} isn't floor any more: landing on (${fmtB(moved.block)}) beside it instead`);
+    nodes[i] = moved.node;
+  }
   const gone = nodes.find((n) => jumps(n) && !landable(n));
   if (gone) {
     forget(best.route);
@@ -259,6 +342,22 @@ function find(goal, from, landable, log, slack, o) {
   best.route.uses++;
   G.lastUsed = best.route;
   return { route: best.route, nodes, at: best.at, gap: best.d, cost: best.cost };
+}
+
+// the cheapest kept route to this goal joined within JOIN_RANGE of `from`, its cost in seconds, or null; nothing counted
+// as a use (a route studied in the background is weighed against it)
+function bestCost(goal, from, slack) {
+  let best = null;
+  const here = lobbyId();
+  for (const r of G.routes) {
+    if (r.lobby !== here || d3(r.goal, goal) > Math.max(SAME_GOAL, slack || 0)) continue;
+    for (let i = 0; i < r.nodes.length - 1; i++) {
+      if (d3(r.nodes[i], from) > JOIN_RANGE) continue;
+      const c = cost(r, i, 0);
+      if (best === null || c < best) best = c;
+    }
+  }
+  return best;
 }
 
 function forget(route) {
@@ -276,4 +375,4 @@ function clearLobby() {
 
 const poolSize = (route) => G.routes.filter((r) => r.lobby === route.lobby && d3(r.goal, route.goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE).length;
 
-module.exports = { POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
+module.exports = { cutOvershoots, bestCost, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };

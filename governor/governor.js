@@ -69,8 +69,8 @@ const AREAS = {
   divan: { crystal: "Jade", scan: /^mines of divan$/i, guess: { x: 720, y: 90, z: 300 } },
   bal: { crystal: "Topaz", scan: /^bal$/i, guess: { x: 512, y: 50, z: 512 } },
 };
-// every leg after a module goes through /warp nucleus: straight-line pricing walked into precursor city's maze (#16)
-const ALWAYS_NUC = true;
+// the claim spot can be this far off the scanner point an area's task ends at (precursor's crystal, bal's ledge)
+const AREA_END_NEAR = 60;
 const TASK_KEYS = ["jungle", "precursor", "goblin", "divan", "bal"];
 // the jungle temple's no-teleport zone reaches about this far from the scanner point
 const JUNGLE_ZONE = 40;
@@ -217,7 +217,11 @@ module.exports = function createGovernor(env) {
     // still by the loot spot (auto sell can take you anywhere): the warp would land a few blocks away
     const fromLoot = g.fromLoot && dist(env.pos(), NUCLEUS) <= LOOT_NEAR;
     g.fromLoot = false;
-    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, false, fromLoot);
+    // still by where the last area's task ended: legs straight from there are priced as from that area
+    const lastEnd = g.lastDone && areaOf(g.lastDone).end;
+    const fromKey = !fromLoot && lastEnd && dist(env.pos(), lastEnd) < AREA_END_NEAR ? g.lastDone : null;
+    g.lastDone = null;
+    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, false, fromLoot, fromKey);
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}`);
@@ -228,7 +232,7 @@ module.exports = function createGovernor(env) {
     g.legFrom = l.warp ? NUCLEUS : env.pos();
     g.legTo = p.next.start;
     // where the leg starts, for the per-area times: the warp spot, the loot spot, or anywhere else (not kept)
-    g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : null;
+    g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : fromKey;
     g.forceWarp = false;
     leaveFor(l.warp && !model.nucWarpLocked ? "warp" : "start");
   }
@@ -250,10 +254,10 @@ module.exports = function createGovernor(env) {
     return `, at bal in ~${at.toFixed(0)}s (fightable ${f > 0 ? `in ~${f.toFixed(0)}s` : "now"})${l.missed ? `, likely killed by others by then: next chance waited for` : ""}`;
   }
 
-  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false) {
+  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false, fromKey = null) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
-      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: ALWAYS_NUC || !!AREAS[k].nucAfter };
+      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter };
       if (k === "bal") {
         t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
         const w = env.balTimer.missWindow && env.balTimer.missWindow();
@@ -268,7 +272,7 @@ module.exports = function createGovernor(env) {
     const goneBeforeWeArrive = !!bal && bal.missAtS !== undefined && balLegMs / 1000 > bal.missAtS;
     const balSoon = !goneBeforeWeArrive && (balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS));
-    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon) });
+    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), fromKey });
   }
 
   // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way
@@ -276,7 +280,7 @@ module.exports = function createGovernor(env) {
   function balRethink(mod) {
     const keys = needed();
     const stay = planFrom(keys, false, true);
-    const go = planFrom(keys, ALWAYS_NUC, false, true);
+    const go = planFrom(keys, true, false, true);
     const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
     if (go.next.key === "bal" || stay.totalS <= go.totalS) {
       if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s, staying: ~${stay.totalS.toFixed(0)}s vs ~${go.totalS.toFixed(0)}s leaving (${env.balTimer.describe()})`);
@@ -286,7 +290,7 @@ module.exports = function createGovernor(env) {
     log("BAL", `fightable in ~${left.toFixed(0)}s (${env.balTimer.describe()}): doing the rest first, ~${go.totalS.toFixed(0)}s vs ~${stay.totalS.toFixed(0)}s staying`);
     g.expectAbort = true;
     mod.stop(`Bal is fightable in ~${left.toFixed(0)}s, doing the rest first`);
-    g.forceWarp = ALWAYS_NUC;
+    g.forceWarp = true;
     g.task = null;
     enter("plan");
     return true;
@@ -370,7 +374,7 @@ module.exports = function createGovernor(env) {
       g.skipped[key] = reason;
       // from where it gave up, as after a claim (11-17 23:29: a jungle skip stuck in the temple, goblin "direct" from
       // there found no way out of the temple zone, 40s and a failed goblin)
-      g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
+      g.forceWarp = true;
       log("SKIP", `${key} skipped after ${g.attempts[key]} attempt(s): ${reason}`);
       env.say(`§e${key} skipped: ${reason}`);
     } else {
@@ -387,7 +391,8 @@ module.exports = function createGovernor(env) {
 
   function taskDone(key) {
     g.done[key] = true;
-    g.forceWarp = ALWAYS_NUC || !!AREAS[key].nucAfter;
+    g.forceWarp = !!AREAS[key].nucAfter;
+    g.lastDone = key;
     g.warpWaitUntil = Date.now() + 100 + Math.random() * 150;
     g.task = null;
     enter("plan");
@@ -493,9 +498,11 @@ module.exports = function createGovernor(env) {
     let legNote = "";
     if (g.legOrigin && g.legTo && g.arrivedAt && legS > 0.5 && legS < 120) {
       const id = `${key}@${g.legOrigin}`, old = model.legs[id];
-      const s = old && dist(old.to, g.legTo) < LEG_SAME_TO ? old.s + (legS - old.s) * EMA : legS;
-      model.legs[id] = { s, to: { x: g.legTo.x, y: g.legTo.y, z: g.legTo.z } };
-      legNote = `, from the ${g.legOrigin === "nuc" ? "warp spot" : "loot spot"} ~${s.toFixed(1)}s`;
+      const area = g.legOrigin !== "nuc" && g.legOrigin !== "loot";
+      const same = old && dist(old.to, g.legTo) < LEG_SAME_TO && (!area || (old.from && g.legFrom && dist(old.from, g.legFrom) < LEG_SAME_TO));
+      const s = same ? old.s + (legS - old.s) * EMA : legS;
+      model.legs[id] = { s, to: { x: g.legTo.x, y: g.legTo.y, z: g.legTo.z }, from: g.legFrom ? { x: g.legFrom.x, y: g.legFrom.y, z: g.legFrom.z } : null };
+      legNote = `, from the ${g.legOrigin === "nuc" ? "warp spot" : g.legOrigin === "loot" ? "loot spot" : `end of ${g.legOrigin}`} ~${s.toFixed(1)}s`;
     }
     log("LEARN", `${key}: leg ${legS.toFixed(1)}s over ${d.toFixed(0)} blocks, work ${work.toFixed(1)}s${idle ? ` (+${idle.toFixed(1)}s waiting on him, not counted)` : ""}; speed now ${model.speed.toFixed(1)} b/s, ${key} work ~${model.workS[key].toFixed(1)}s${legNote}`);
     saveModel();

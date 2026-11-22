@@ -1,6 +1,11 @@
 // puts listed items away between runs: each row is an item and the /ec page or /bp slot it goes to. an item with
 // several rows spills into the next storage once one is full. what didn't fit stays in the inventory and is reported back
 const DEPOSIT_TIMEOUT_MS = 90000;
+// a deposit asked while another polinex op of ours runs (11-18 20:40: the jax refill bal's fight started) is asked
+// again every BUSY_RETRY_MS instead of failing every storage list at once
+const BUSY = /already running/i;
+const BUSY_RETRY_MS = 500;
+const BUSY_WAIT_MS = 20000;
 // polinex's deposit takes bp 1-18
 const LIMITS = { ec: 9, bp: 18 };
 
@@ -65,10 +70,32 @@ function matcher(label) {
   return (item) => !!item && item.count > 0 && (bare(item.name) === name || (!!item.id && item.id.toUpperCase() === id));
 }
 
-// opts: { log, rows: () => [{ item, where, n }] }
-// polinex's own deposit does the storing: items with the same storage list go in one call, which spills down that list
+// an open storage menu as the page it is ("ec 7", "bp 13") and whether it can take any of the items: no empty slot and
+// no part stack of one. read while polinex's deposit has it open (its handle says only how many went in)
+const NAV_ROW = 9;
+const MAX_STACK = 64;
+const MENU_SIZES = [[/^ender chest\b/, 54], [/^small backpack\b/, 18], [/^medium backpack\b/, 27], [/^large backpack\b/, 36], [/^greater backpack\b/, 45], [/^jumbo backpack\b/, 54]];
+function readOpenPage(items) {
+  if (!inventory.isOpen() || typeof inventory.name !== "function" || typeof inventory.openItems !== "function") return null;
+  const title = norm(inventory.name());
+  const ec = /^ender chest \((\d+)\/\d+\)/.exec(title), bp = /backpack \(slot #(\d+)\)/.exec(title);
+  const page = ec ? `ec ${ec[1]}` : bp ? `bp ${bp[1]}` : null;
+  const size = (MENU_SIZES.find(([re]) => re.test(title)) || [])[1];
+  if (!page || !size) return null;
+  const held = Array.from(inventory.openItems()).filter((m) => m.slot >= NAV_ROW && m.slot < size && m.count > 0 && norm(m.name));
+  // a count of 1 can't tell a part stack from an item that doesn't stack (books), so only 2-63 counts as room
+  const part = held.some((m) => m.count > 1 && m.count < MAX_STACK && items.some((it) => it.match(m)));
+  return { page, full: held.length >= size - NAV_ROW && !part };
+}
+
+// opts: { log, rows: () => [{ item, where, n }], since?: () => when Nuc Run last started }
+// polinex's own deposit does the storing: items with the same storage list go in one call, which spills down that list.
+// a page seen full isn't listed again until the script reloads or Nuc Run restarts, like divan's empty tool storages
+// (11-20: /ec 7 and 8 full, every store opened them first, 6-14s for 1-3 items)
 function createDeposit(opts) {
   let s = null;
+  const full = new Set();
+  let fullSince = null;
 
   // inventory items (hotbar too) that match a label, as skyblock ids: the deposit takes ids, the lists are typed names
   function idsFor(items) {
@@ -108,14 +135,29 @@ function createDeposit(opts) {
       const grp = s.groups[s.index];
       const ids = idsFor(grp.items);
       if (!ids.length) continue;
-      const where = grp.pages.map((p) => `/${p}`).join(", ");
-      opts.log("STORE", `depositing ${ids.join(", ")} into ${where}`);
+      const pages = grp.pages.filter((p) => !full.has(p));
+      const skipped = grp.pages.filter((p) => full.has(p)).map((p) => `/${p}`).join(", ");
+      if (!pages.length) {
+        s.errors.push({ text: `${skipped}: all full (seen full earlier)`, items: grp.items });
+        continue;
+      }
+      const where = pages.map((p) => `/${p}`).join(", ");
+      opts.log("STORE", `depositing ${ids.join(", ")} into ${where}${skipped ? ` (skipping ${skipped}: full)` : ""}`);
       if (inventory.isOpen()) inventory.close();
       try {
-        s.handle = helper.deposit({ items: ids, pages: grp.pages, hotbar: true });
+        s.handle = helper.deposit({ items: ids, pages, hotbar: true });
         s.where = where;
+        s.seen = {};
+        s.busySince = 0;
         return;
       } catch (e) {
+        if (BUSY.test(String(e)) && (!s.busySince || Date.now() - s.busySince < BUSY_WAIT_MS)) {
+          if (!s.busySince) opts.log("STORE", `waiting: another polinex op is running (${e})`);
+          s.busySince = s.busySince || Date.now();
+          s.retryAt = Date.now() + BUSY_RETRY_MS;
+          s.index--;
+          return;
+        }
         s.errors.push({ text: `${where}: ${e}`, items: grp.items });
       }
     }
@@ -124,7 +166,16 @@ function createDeposit(opts) {
 
   function settle() {
     const h = s.handle;
+    const grp = s.groups[s.index];
+    // the last look at each page wins: one that fills up during the deposit reads full on its way out
+    const open = readOpenPage(grp.items);
+    if (open && grp.pages.includes(open.page)) s.seen[open.page] = open.full;
     if (h.running()) return;
+    for (const [page, isFull] of Object.entries(s.seen || {})) {
+      if (isFull && !full.has(page)) opts.log("STORE", `/${page} is full: not opened again until the script reloads or Nuc Run restarts`);
+      if (isFull) full.add(page);
+      else full.delete(page);
+    }
     const n = h.deposited();
     if (n > 0) s.stored.push(`${n} -> ${s.where}`);
     if (!h.successful()) s.errors.push({ text: `${s.where}: ${h.error() || "deposit failed"}`, items: s.groups[s.index].items });
@@ -134,6 +185,11 @@ function createDeposit(opts) {
   return {
     // false when nothing listed is in the inventory (no deposit started)
     begin() {
+      const since = opts.since ? opts.since() : null;
+      if (since !== fullSince) {
+        full.clear();
+        fullSince = since;
+      }
       const groups = [];
       const items = [];
       // each item's storages in row order; items sharing the same list deposit together
@@ -173,6 +229,10 @@ function createDeposit(opts) {
       }
       if (s.result) return s.result;
       if (s.handle) settle();
+      else if (s.retryAt && Date.now() >= s.retryAt) {
+        s.retryAt = 0;
+        next();
+      }
       return s.result;
     },
 

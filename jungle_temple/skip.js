@@ -56,6 +56,10 @@ const CORNER_AIM_Z = 0.58;
 // riding height on the red floor; a run on a broken temple "wedged" 2.8 blocks up mid-jump and carried on
 const RIDE_ABOVE_FLOOR = 0.39;
 const RIDE_Y_TOLERANCE = 0.2;
+// the wedge itself only on the floor: both "slipped into the wrong wall block" (11-20 15:06, 15:09) wedged mid-jump
+// at 1.453 / 1.484 over red; all 411 wedges at 1.390 got through the swap
+const WEDGE_Y_TOLERANCE = 0.03;
+// the skip's floor can sit up to this far over or under red's usual one (user 11-20: dug a block or two off red)
 const FLOOR_SHIFT = 2;
 // at the wall: yaw 89.9, pitch 54.8 in the recording; the user moved it lower after the wall mount kept missing
 const WALL_YAW = 90;
@@ -75,6 +79,11 @@ const PUSH_TIMEOUT_MS = 12000;
 // have been seen down to -0.736 and at -0.757 one tick before moving on, so -0.76 separates them
 const PUSH_END_REL_X = -0.76;
 const PUSH_END_CONFIRM_TICKS = 2;
+// the wall mount's armadillo can come out in red and carry us back east (11-20: 5 of 5 push fails, rel x 0.26-0.6,
+// another player's armadillo at the corner each time; 407 good pushes never went past 0.11): wedge again from there
+const PUSH_OUT_FRAC = 0.2;
+const PUSH_OUT_TICKS = 2;
+const REWEDGE_MAX = 2;
 const FINAL_SWAP_DELAY_MS = [60, 150];
 // out of the wall block for real: west of it or dropped into the temple
 const TEMPLE_DROP = 2;
@@ -114,6 +123,19 @@ const SLIDE_NORTH_LEAN_Z = CORNER_FRAC_Z;
 const SLIDE_NORTH_LEAN_MAX = 15;
 const SLIDE_NORTH_LEAN_STEP = 4;
 const STALL_MOVE = 0.01;
+// pressed flush into the west wall short of CORNER_FRAC: 11-18 21:11 sat at x 0.171 (z 0.148, past the cutoff) for
+// 8s pushing west, never moving, and ran out the 25s. a stall this long at most this far out is flush. 0.25 since
+// 11-20: 3 runs gave up stuck at 0.205-0.246 (crowded corner); flush wedges at 0.183 / 0.198 clipped fine
+const CORNER_FLUSH_FRAC = 0.25;
+const CORNER_FLUSH_TICKS = 20;
+// flush on the wall at red's south end and not moving: 11-18 15:57, 20:05, 20:06 hit the wall at z 0.93-0.96, leaned
+// north to the +15 cap and sat 23s. back off north-east for a few ticks, then steer at the corner again
+const UNSTICK_TICKS = 30;
+const UNSTICK_HOLD_TICKS = 6;
+const UNSTICK_YAW = 215;
+const UNSTICK_MAX = 2;
+// stuck past every unstick: give up here, not at 25s
+const CORNER_GIVE_UP_TICKS = 60;
 const MAX_CLICKS_PER_STEP = 12;
 
 const rand = (a, b) => a + Math.random() * (b - a);
@@ -142,7 +164,7 @@ function crystalStillNeeded(name) {
 }
 
 module.exports = function createSkip(tracer, onEnd) {
-  // no retries here: redoing a clip from inside the wall isn't safe, so this only times the steps
+  // no retries from inside the wall (not safe); only a wall mount that put us back in red wedges again
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
   let run = null;
 
@@ -193,15 +215,18 @@ module.exports = function createSkip(tracer, onEnd) {
     return Date.now() - run.stepAt;
   }
 
-  // the floor top at or up to FLOOR_SHIFT over the usual one; never lower, a skip set high has air under it, and
-  // one free block is enough: the ride clips into the wall anyway (11-13: block at 88 over red, it fell to 83)
-  function floorTop(x, z, usual) {
-    const solid = (y) => world.isSolid({ x, y, z });
-    for (let d = 0; d <= FLOOR_SHIFT; d++) {
-      const y = usual + d;
-      if (solid(y - 1) && !solid(y)) return y;
-    }
-    return usual;
+  // red's floor top: the usual one first, then nearest up or down within FLOOR_SHIFT. one free block over red is
+  // enough (the ride clips into the wall anyway), but the block before red has to be open there too: a skip set
+  // high has air under it, and red alone found a floor down there (11-13: block at 88 over red, it fell to 83)
+  function pickFloor(red, usual) {
+    const solid = (x, y, z) => world.isSolid({ x, y, z });
+    const open = (z, y) => solid(red.x, y - 1, z) && !solid(red.x, y, z);
+    const standOpen = (y) => open(red.z + 1, y) && !solid(red.x, y + 1, red.z + 1);
+    const order = [0];
+    for (let d = 1; d <= FLOOR_SHIFT; d++) order.push(d, -d);
+    for (const d of order) if (open(red.z, usual + d) && standOpen(usual + d)) return { y: usual + d, standOpen: true };
+    for (let d = 0; d <= FLOOR_SHIFT; d++) if (open(red.z, usual + d)) return { y: usual + d, standOpen: false };
+    return { y: usual, standOpen: false };
   }
 
   function relRed(p) {
@@ -441,6 +466,20 @@ module.exports = function createSkip(tracer, onEnd) {
     return true;
   }
 
+  // still riding, back in red by the corner: the same state as after the first mount, so wedge and clip again
+  function rewedge(p) {
+    run.rewedges = (run.rewedges || 0) + 1;
+    player.setKey("jump", false);
+    tracer.log("PUSH", `the wall mount put us back in red at ${relRed(p)}, wedging again (${run.rewedges}/${REWEDGE_MAX})`);
+    Object.assign(run, {
+      heading: undefined, sliding: false, slideStartYaw: undefined, stalledOnce: false, still: 0, stillPos: null,
+      unstick: 0, unsticks: 0, farFloorStalls: 0, moleAt: 0, preReeled: false, reelAfterMount: false, pushedOut: 0, atEnd: 0,
+    });
+    enter("corner");
+    run.reelDuringCorner = tracer.rodOut();
+    run.nextClick = Date.now() + rand(150, 250);
+  }
+
   const STEPS = {
     // 1. mole out before walking
     mole() {
@@ -572,9 +611,32 @@ module.exports = function createSkip(tracer, onEnd) {
       const p = player.pos();
       const inRed = Math.floor(p.x) === run.red.x && Math.floor(p.z) === run.red.z
         && Math.abs(p.y - run.standPoint.y - RIDE_ABOVE_FLOOR) <= RIDE_Y_TOLERANCE;
-      if (inRed && frac(p.x) <= CORNER_FRAC && frac(p.z) <= CORNER_FRAC_Z) {
-        tracer.log("CORNER", `wedged at ${relRed(p)} frac=(${frac(p.x).toFixed(3)}, ${frac(p.z).toFixed(3)}), recorded run had (0.139, 0.141)`);
+      if (run.unstick > 0) {
+        if (--run.unstick === 0) {
+          Object.assign(run, { sliding: false, slideStartYaw: undefined, stalledOnce: false, stall: 0, still: 0, stillPos: null });
+          tracer.log("CORNER", `backed off to ${relRed(p)}, steering at the corner again`);
+        }
+        return;
+      }
+      // its own count: the turning-west stall below resets run.stall every few ticks
+      run.still = run.stillPos && flatDist(p, run.stillPos) < STALL_MOVE ? (run.still || 0) + 1 : 0;
+      run.stillPos = p;
+      const stalled = run.still;
+      const onFloor = Math.abs(p.y - run.standPoint.y - RIDE_ABOVE_FLOOR) <= WEDGE_Y_TOLERANCE;
+      if (inRed && onFloor && frac(p.z) <= CORNER_FRAC_Z && (frac(p.x) <= CORNER_FRAC || (frac(p.x) <= CORNER_FLUSH_FRAC && stalled >= CORNER_FLUSH_TICKS))) {
+        tracer.log("CORNER", `wedged at ${relRed(p)} frac=(${frac(p.x).toFixed(3)}, ${frac(p.z).toFixed(3)})${frac(p.x) > CORNER_FRAC ? `, flush (still ${stalled} ticks)` : ""}, recorded run had (0.139, 0.141)`);
         return enter("face");
+      }
+      // anywhere it stands still, not only at red's south end: 21:45 sat 9s south of red at (0.77, 1.48, 1.13),
+      // turned fully west, before it slid on by itself
+      if (stalled >= UNSTICK_TICKS) {
+        if ((run.unsticks || 0) < UNSTICK_MAX) {
+          run.unsticks = (run.unsticks || 0) + 1;
+          run.unstick = UNSTICK_HOLD_TICKS;
+          setHeading(UNSTICK_YAW, `corner stuck at ${relRed(p)}, backing off north-east (${run.unsticks}/${UNSTICK_MAX})`);
+          return;
+        }
+        if (stalled >= CORNER_GIVE_UP_TICKS) return finish(false, `never wedged into the corner, stuck at ${relRed(p)} after ${UNSTICK_MAX} back-offs`);
       }
       // steer at the corner until it stalls on the wall, then keep turning west like the manual run did
       // (165 -> 142 -> 124 -> 112 -> 100). every heading change is one-way west: re-aiming at the corner or
@@ -679,6 +741,12 @@ module.exports = function createSkip(tracer, onEnd) {
       const travelled = flatDist(p, run.stepStartPos);
       const deepInWall = p.x <= run.red.x - 1 + PUSH_DONE_FRAC;
       run.atEnd = p.x - run.red.x <= PUSH_END_REL_X ? (run.atEnd || 0) + 1 : 0;
+      const backInRed = Math.floor(p.x) === run.red.x && frac(p.x) >= PUSH_OUT_FRAC;
+      run.pushedOut = backInRed ? (run.pushedOut || 0) + 1 : 0;
+      if (run.pushedOut >= PUSH_OUT_TICKS) {
+        if ((run.rewedges || 0) >= REWEDGE_MAX) return finish(false, `the wall mount put us back in red ${REWEDGE_MAX + 1}x (at ${relRed(p)})`);
+        return rewedge(p);
+      }
       const stalledDeep = trackStall() >= PUSH_STALL_TICKS && deepInWall;
       if (run.atEnd >= PUSH_END_CONFIRM_TICKS || stalledDeep) {
         player.setKey("jump", false);
@@ -834,7 +902,7 @@ module.exports = function createSkip(tracer, onEnd) {
       player.setKey("jump", run.stepTicks >= 2 && run.stepTicks <= 4);
       const p = player.pos();
       // dropping below the floor means you're over the edge into the temple; W stays held until then
-      const through = p.y < run.standPoint.y - FALLING_BELOW_FLOOR || (elapsed() > 1000 && (p.x < run.red.x - 1 || p.y < run.red.y + 1 - TEMPLE_DROP));
+      const through = p.y < run.standPoint.y - FALLING_BELOW_FLOOR || (elapsed() > 1000 && (p.x < run.red.x - 1 || p.y < run.standPoint.y - TEMPLE_DROP));
       if (through) {
         tracer.log("SKIP", `through the wall at ${relRed(p)} after ${((Date.now() - run.startedAt) / 1000).toFixed(2)}s, heading for the crystal`);
         return enter("land");
@@ -864,8 +932,8 @@ module.exports = function createSkip(tracer, onEnd) {
       const usualTopY = redSolid ? red.y + 1 : red.y;
       // lobbies where whoever set the skip placed it a block high (11-13: air at red, cobblestone over it) work the
       // same one up, so stand and wedge on the floor that is really there
-      const topY = floorTop(red.x, red.z, usualTopY);
-      const standTopY = floorTop(red.x, red.z + 1, usualTopY);
+      const floor = pickFloor(red, usualTopY);
+      const topY = floor.y;
       run = {
         red, rodSlot, step: null, jumpTimer: 0, jumpDown: false, settleAt: 0, lastClickAt: 0, lastClickCast: false,
         standPoint: { x: red.x + STAND_X, y: topY, z: red.z + STAND_Z },
@@ -878,8 +946,9 @@ module.exports = function createSkip(tracer, onEnd) {
       tracer.setRodOut(player.fishingHook() !== null, "hook at start");
       tracer.log("SETUP", `orange=${JSON.stringify(wp.orange)} red=${JSON.stringify(red)} redBlock=${world.blockAt(red.x, red.y, red.z)} `
         + `above=${world.blockAt(red.x, red.y + 1, red.z)} redSolid=${redSolid} topY=${topY}`
-        + (topY !== usualTopY ? ` (set high: its floor is ${topY - red.y} over red, usually 1)` : ""));
-      if (standTopY !== topY) tracer.log("WARN", `the block before red has its floor at ${standTopY}, red at ${topY}`);
+        + (topY > usualTopY ? ` (set high: its floor is ${topY - red.y} over red, usually 1)` : "")
+        + (topY < usualTopY ? ` (set low: its floor is ${usualTopY - topY} under the usual one)` : ""));
+      if (!floor.standOpen) tracer.log("WARN", `the block before red isn't open at red's floor ${topY}`);
       for (let y = topY - 1; y <= topY + 2; y++) {
         const rows = [];
         for (let z = red.z - 1; z <= red.z + 1; z++) {

@@ -165,6 +165,15 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   `.getSetting(...)`) and back on past 30 or when the trip ends; a run that dies with it off gets it switched back
   on by the next load (store key `travelInstantTransmissionOff`). `module.get` only finds toggle modules, so the switch
   never finds the Pathfinding Engine and the zone guard falls back to dropping item uses.
+- **Instant transmission first.** Routes are still planned with etherwarp (it sees the whole Hollows), but each warp
+  is looked at again as it's about to be cast: 6-45 out, at most 3 up or 6 down, an open straight line with ground
+  within 4 under it the whole way (`openHop`) and it goes as instant transmission instead, the warp kept as its
+  fallback (`itInstead`). Hops that test fails go as Polinex's own IT planner route when it was asked in time
+  (`prefetchIt`, while the piece before runs; at most 5 teleports, lands within 4 flat / 1.5 in y, 14 up or down at
+  most). Warps stay for big climbs, long hops, no IT route, and the last landing onto the goal; each logs why. Walk
+  stretches of 12+ get the same planner check (`prefetchWalkIt` / `walkIt`): IT onto the walk's last node outside
+  no-landing/no-cast zones and 10+ from the goal when it beats walking by 0.5s, the rest walked into place. A
+  walk of 10 or less to the goal is taken without asking IT. IT that finishes without moving is a failure.
 - Polinex's walker casts its own instant transmission along a walk. With a climb or drop of 2.5 within 20 ahead, a cast
   goes through only on a **free tunnel onto the walk** (`tunnelOntoWalk`): no block in the full range, feet at most
   0.5 into a slope or 3 above the floor, that floor within 1.5 of the walk's level and 1.75 of it flat, 4 on along it.

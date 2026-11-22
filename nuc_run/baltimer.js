@@ -270,6 +270,25 @@ module.exports = function createBalTimer(log, opts = {}) {
       contestedLogged = false;
       lobbyKills = [];
     },
+
+    // kept across a script reload, which otherwise leaves him unknown (11-20: 57-88s waited at his ledge per reload)
+    snapshot: () => ({ state, killAt, upAt, shakeAt, fullAt, killExact, dudAt, others: others.slice(), lobbyKills: lobbyKills.slice(), growMs, respawnMs }),
+    restore(snap) {
+      if (!snap || !["dead", "up"].includes(snap.state)) return false;
+      const num = (v, d) => (typeof v === "number" && isFinite(v) ? v : d);
+      state = snap.state;
+      killAt = num(snap.killAt, 0);
+      upAt = num(snap.upAt, 0);
+      shakeAt = num(snap.shakeAt, 0);
+      fullAt = num(snap.fullAt, 0);
+      killExact = !!snap.killExact;
+      dudAt = num(snap.dudAt, 0);
+      growMs = num(snap.growMs, growMs);
+      respawnMs = num(snap.respawnMs, respawnMs);
+      others = Array.isArray(snap.others) ? snap.others.slice() : [];
+      lobbyKills = Array.isArray(snap.lobbyKills) ? snap.lobbyKills.slice() : [];
+      return true;
+    },
   };
 };
 

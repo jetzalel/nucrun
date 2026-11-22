@@ -25,6 +25,12 @@ const STUCK_NEAR = 5;
 const PLANNER_RANGE = 90;
 const EDGE_RANGE_STRETCH = 1.4;
 const ALT_LANDING_TRIES = 6;
+// a goal landing the native planner calls not standable from two starts this far apart is swapped, for the lobby, for
+// the nearest landable blocks beside it, a few a round (11-19: divan (756, 86, 332) 23x, m197J precursor (656, 117,
+// 770) 13x, trips 23-25s while every etherwarp ask failed and a goal ring spot was only tried ~18s in)
+const UNSTANDABLE_STARTS = 5;
+const BESIDE_R = 2;
+const BESIDE_TRIES = 3;
 const LANDING_ASKS = 4;
 const LANDING_LOOK = 16;
 const OPEN_BLOCK = /(^|:)(cave_)?air$/;
@@ -43,6 +49,9 @@ const FRONTIER_MIN = 20;
 const BETTER_EVERY_MS = 1500;
 const BETTER_SAVES_S = 1.5;
 const EXPLORE_EVERY = 5;
+// a kept route this quick isn't looked past every EXPLORE_EVERY uses (11-19 m193A: 35 such looks, none beat the kept
+// route; goblin king 7.8s kept vs 15-28s fresh, bal 10s vs 20-25s, ~4s a full run)
+const EXPLORE_POOL_BPS = 20;
 const ASIDE_MIN = 3.5;
 const ASIDE_MAX = 5.5;
 const ASIDE_TRIES = 6;
@@ -64,6 +73,15 @@ const FALL_DY = 5;
 const FALL_LAND_MS = 3000;
 const FALL_BACK_MAX = 60;
 const EXPLORE_BPS = 12;
+// a slow kept route's start studied later (see studyLater): budgets far over a trip's, as no trip waits on it
+const STUDY_BUDGET_MS = 1000;
+const STUDY_QUERY_MS = 8000;
+const STUDY_MIN = 60;
+const STUDY_AGAIN_MS = 10 * 60 * 1000;
+// a plan's estimate, never run: priced up, and kept only well under the kept way's real time
+const STUDY_PESSIMISM = 1.2;
+const STUDY_BETTER = 1.15;
+const STUDIED = globalThis.__nucStudied || (globalThis.__nucStudied = new Map());
 // with mana in hand (11-11: bal's kept walk ran ~14 b/s, 22s, while a fresh plan with warps and IT did 227 in 9.2s)
 const EXPLORE_BPS_FULL = 18;
 // fresh looks past a slow kept route, per goal per lobby: the warp price flips 1s/4s with mana, and every flip used to
@@ -75,6 +93,7 @@ const KEPT_BEATEN_MS = 3000;
 // an exploring trip this far behind the kept route it looked past goes back onto it (11-17 23:47 precursor: the fresh
 // plan followed recorded terrain into the tunnels under the robot, no way up: 63s and a failed run)
 const EXPLORE_BEHIND_S = 3;
+const EXPLORE_CHECK_MS = 500;
 const EXPLORE_BACK_MIN = 30;
 // warp shortcuts on a walk (user 11-03: walking stays the main thing, but a straight warp that cuts out a good chunk
 // of it is taken): while walking, the furthest node of the walk one warp can reach (SHORTCUT_RANGE straight) whose
@@ -95,6 +114,7 @@ const SKIP_MIN_S = 0.5;
 // each piece cut out also saves its turn and settle, which estimate() leaves out (11-17 divan: IT into the hole at
 // (610, 99, 398) then a warp straight back up cost 1.55s, priced 0.5s; one warp from the walk's end did it)
 const SKIP_PIECE_S = 0.3;
+const SKIP_BACK = 3;
 const SKIP_SIGHT_CHECKS = 12;
 const SKIP_SIGHT_APART = 2;
 // hop spots a walk reaches at most this cost per block gained (straight prices ~1.3) are tried before the warps
@@ -107,17 +127,102 @@ const IT_MANA = 45;
 const IT_PACE_MIN = 0.5;
 const IT_PACE_MAX = 4;
 const IT_RETRY_MS = 15000;
+// the failed target is banned anyway; 3s here kept 17 later warps as warps in the 19:50 lobby
+const IT_MIXED_RETRY_MS = 1000;
 const IT_BLIND_CLEAR = 12;
 const IT_BLIND_STEP = 4;
 const IT_SHORT = 40;
+// past IT_SHORT the whole trip is still asked of polinex's IT planner, run as one travelTo chain like divan's keeper
+// legs (user 11-18: bal's open tunnel "nearly the whole way instant transmissioning"); IT_SHORT only gates blind IT
+const IT_CHAIN_RANGE = 400;
+const IT_CHAIN_MS = 1500;
+// a chain is taken unless priced this much slower than the route in hand: one call skips every hop's hand-off
+// 0 (22:21): with the edge precursor took a ~3.2s chain over ~2.8s of warps and it ran cramped; chains run slower
+// than priced (pace learned 1.8-2.0), so one is taken only when it's priced quicker
+const IT_CHAIN_EDGE_S = 0;
+// a kept IT leg longer than this replays with no warp onto its landing to fall back on (none could be cast from there)
+const IT_CHAIN_HOP_FAR = 60;
+const CHAIN_SKIP_FROM = 8;
+// a chain asked part way, from where the piece under way ends (11-18 21:20 bal: from the nucleus polinex's chain walked
+// 58 steps, ~40.6s, while down the shaft it's an open tunnel): one ask at a time, a few a trip, taken on arrival there
+const CHAIN_AHEAD_MS = 1000;
+const CHAIN_AHEAD_ASKS = 3;
+const CHAIN_AHEAD_NEAR = 4;
+const CHAIN_AHEAD_SEGS = 2;
+// asked only from a piece expected to run this long: the native side can't be stopped mid-query, and one asked from a
+// short piece still held it at the next cast (11-19: 15 casts waited 12.4s on a cancelled chainahead, 10 went ahead)
+const CHAIN_AHEAD_MIN_S = 1.2;
+// bal's stand moves a few blocks trip to trip (319-326 x): the same chain was asked again every trip at 3
+const CHAIN_SKIP_GOAL = 10;
 // a hop ending level but a couple off is fine (11-11 goblin: 2.2 off, level, walked on); a block low was the pit
 const IT_LAND_FLAT = 4;
 const IT_LAND_LOW = 0.6;
+// on the target this close mid-flight ends the piece without waiting for polinex's finished()
+const IT_THERE_FLAT = 1.5;
 const IT_FALL = 6;
 const IT_SEG_MIN_MS = 1500;
 const IT_SEG_SLACK = 3;
+// a planned warp onto open ground this close and this level goes as instant transmission (user 11-18: IT mainly,
+// etherwarp on major shortcuts). 11-16..18 logs: IT 13 blocks 0.55s, 26 0.81s, 43 1.23s; a warp ~0.6s at any length
+const IT_OPEN_MIN = 6;
+const IT_OPEN_MAX = 45;
+// 11-18 20:02 goblin: a 7-out open-ground hop 3 up ended 2 below its landing and fell 9 off the stairs
+const IT_OPEN_UP = 1;
+const IT_OPEN_DOWN = 6;
+const IT_OPEN_FLOOR = 4;
+const IT_OPEN_STEP = 3;
+const IT_GOAL_KEEP = 3;
+const IT_NO_MOVE = 0.5;
+const IT_PLAN_WAIT_MS = 300;
+// a hop polinex's IT planner routes and lands within 1.5 of: climbs past this stay warps (11-18: 16:03-16:09 warps
+// were 3-12 up or down 40 times out of 60, the Hollows' usual; 18 and 34 are the warp's real shortcuts)
+const IT_PLAN_DY = 14;
+// drops the planner routes go as IT down to this (11-18 19:50 lobby: 24 of 25 IT hops 3+ down worked, median 0.5s,
+// while 22 warps stayed warps for being 15-23 down). 50: bal's 45-down drop into the open shaft at (471, 61, 545) was a
+// warp polinex couldn't see, routed as 3 warps, 1.7s every trip (20:57-21:03: 0 of 20 IT drops failed)
+const IT_PLAN_DROP = 50;
+// IT climbs up to this, planner-checked: 2,423 logged hops failed 2% level, 12-13% climbing, but a climb that works is
+// as quick as a warp (median 0.5-0.7s) and failures cost ~2-3s only while a stall was waited out on a timer
+// 24 (11-18 22:19-22:25): 16 of 35 warps stayed warps for 14-28 up while planned climbs failed 0 of 5; polinex's
+// planner still has to route each one, and the warp stays as the fallback
+const IT_UP_MAX = 24;
+// an IT route to the goal that climbs is priced up this much for its failures, so a warp in hand can still win
+const IT_CLIMB_S = 0.2;
+// an IT hop that hasn't got this much closer for IT_STALL_MS has stalled; it may run on while it keeps closing,
+// up to IT_SEG_MS_PER_BLOCK of its length; a fallback warp onto a landing we're already this much past is skipped
+const IT_PROGRESS = 1;
+const IT_STALL_MS = 900;
+// before its first teleport an IT piece gets this long: polinex plans and turns first (11-19 first teleport median
+// 0.53s, p95 0.84s), and 58 of 73 'stopped getting closer' at 0.9s had never moved; a jump this long in a tick is one
+const IT_FIRST_MS = 1500;
+const IT_JUMP = 2.5;
+// time a query of ours still holds the native side doesn't count against an IT piece before its first teleport, up to
+// this: 21:15/21:19 a cancelled next/chainahead ran on ~1.5s past the cast and polinex routed the IT just as we cut it
+const IT_BUSY_MAX_MS = 3000;
+const IT_SEG_MS_PER_BLOCK = 60;
+const IT_PAST_LANDING = 3;
+// a walk stretch this long or more is asked of the IT planner; it goes as IT when that saves this much
+const WALK_IT_MIN = 12;
+const WALK_IT_SAVE_S = 0.5;
+const WALK_IT_EXTRA_TELEPORTS = 2;
+// a walk this short is the way into place, IT isn't asked over it
+const POSITION_WALK = 10;
+// mixing's IT asks stop here: 11-18 goblin stood 2.2s and 3.3s on them with a warp route in hand
+const MIX_BUDGET_MS = 700;
+// a planned IT hop may end this far (flat) off its warp's landing and walk the rest
+const IT_LAND_LOOSE = 8;
+// and this far above it, dropping onto it in the walk (ending below needs a climb back, still refused)
+const IT_LAND_ABOVE = 3;
+// and this far below it when the next piece is a warp or IT, cast from wherever we stand (20:35-20:51: 21 warps stayed
+// warps for plans ending 2 below, the same 4 spots every trip, each followed by a hop on down)
+const IT_LAND_BELOW = 3;
+// one mixing ask still gets this long when the budget's nearly gone (its found routes come in ~140ms)
+const MIX_QUERY_MIN_MS = 200;
+// a background IT ask for a piece ahead: past this it's dropped (95% answer in under 300ms), the queue is one at a time
+const IT_AHEAD_MS = 1000;
 const MAX_WARP_CHAIN = 1;
-const MIX_HOP_FLAT = 60;
+// 80: 22:24 goblin's den kept a 61-flat hop a warp ("too far"), it never landed in two casts, 4.4s
+const MIX_HOP_FLAT = 80;
 const MIX_HOP_DY = 8;
 const MIX_MAX_TELEPORTS = 5;
 const MIX_LAND_FLAT = 4;
@@ -160,6 +265,16 @@ const LANDING_SWAP_CHECKS = 12;
 const SEG_STUCK_MS = 2000;
 const HOP_STALL_GRACE_MS = 4000;
 const WARP_TIMEOUT_MS = 2000;
+// a cast's first call plans on the game thread behind polinex's native mutex: with one of our queries still running
+// the game froze 0.6-4.8s (11-18 goblin, 30 casts). the cast waits for it here instead, up to this long
+const CAST_HOLD_MAX_MS = 1500;
+const CAST_HOLD_TICK_MS = 150;
+// a cast waits this long at most for the native side to come back from a slow spell (it froze the game 2-5s instead)
+const CAST_SLOW_MAX_MS = 4000;
+// a cast call that held the game thread this long says the native side is slow, as a query far over budget does
+const NATIVE_FREEZE_MS = 600;
+// a call this slow held the game thread: logged, and the landing timeout starts after it
+const SLOW_CALL_MS = 150;
 // a walk that hasn't got this far from where it was SEG_STUCK_MS ago is stuck: a follower jittering back and forth
 // at the nucleus (a player's log 11-03, 19:11: +-1 block for 35s, retried the same kept route) kept a 1 block test happy
 const STUCK_RADIUS = 3;
@@ -175,6 +290,11 @@ const NUDGE_TURN_MS = 200;
 // (11-04: a kept route's first walk at the nucleus shuffled in place 2s, then the route was forgotten, divan 19s)
 const START_KICK_MS = 1000;
 const START_KICK = 0.6;
+// a walk pressed still against a block's corner this long steps round it through the block beside us: the walker cuts
+// diagonals into corners (11-19 m193A: 13 jungle trips pinned at (399.3, 117, 417.8) on (398, 117, 418), up to 10s)
+const PIN_MS = 400;
+const PIN_STILL = 0.1;
+const PIN_MAX = 2;
 // a kept route that dropped us off the same walk this often is forgotten (goblin 11-04: 2 of 3 replays fell at
 // (498, 109, 537) by the nucleus, ~4s each to warp back up)
 const FALLS_TO_FORGET = 2;
@@ -222,6 +342,8 @@ const MAX_WIDEN = 2;
 const NATIVE_AFTER = 2;
 const NATIVE_CLEAR = 40;
 const NATIVE_TRIES = 4;
+// etherwarp.pathfindTo is stopped once it has us this much further out than where it took over
+const NATIVE_BACK_MAX = 15;
 // the hop scan when the terrain search has nothing: open floors in a fan of columns along the way (every
 // SAMPLE_STEP out to SAMPLE_MAX, SAMPLE_LATERAL to each side) plus rings around the goal, priced together
 const SAMPLE_STEP = 15;
@@ -368,6 +490,21 @@ function openLine(fromFeet, toFeet) {
   return true;
 }
 
+// an open line with ground under it the whole way: a teleport along it can't drop into a hole
+function openHop(fromFeet, toFeet) {
+  if (!openLine(fromFeet, toFeet)) return false;
+  const steps = Math.max(1, Math.ceil(d3(fromFeet, toFeet) / IT_OPEN_STEP));
+  for (let i = 1; i < steps; i++) {
+    const k = i / steps;
+    const x = Math.floor(fromFeet.x + (toFeet.x - fromFeet.x) * k), z = Math.floor(fromFeet.z + (toFeet.z - fromFeet.z) * k);
+    const y = Math.floor(fromFeet.y + (toFeet.y - fromFeet.y) * k);
+    let ground = false;
+    for (let dy = 1; dy <= IT_OPEN_FLOOR && !ground; dy++) ground = world.isSolid({ x, y: y - dy, z });
+    if (!ground) return false;
+  }
+  return true;
+}
+
 const blocked = (c) => unloaded(c) || world.isSolid(c);
 
 function tunnelLanding(p, yaw, pitch, range) {
@@ -444,6 +581,43 @@ function landable(n) {
   return world.isSolid(s) && !world.isSolid({ x: s.x, y: s.y + 1, z: s.z }) && !world.isSolid({ x: s.x, y: s.y + 2, z: s.z });
 }
 
+// a kept warp landing that isn't floor any more, moved onto the nearest floor within LANDING_MOVE_R (same height
+// or a block either way): { node, block, was } or null
+const LANDING_MOVE_R = 2;
+function nearLandable(n) {
+  const s = supportOf(n);
+  let best = null;
+  for (let dx = -LANDING_MOVE_R; dx <= LANDING_MOVE_R; dx++) for (let dz = -LANDING_MOVE_R; dz <= LANDING_MOVE_R; dz++) for (let dy = -1; dy <= 1; dy++) {
+    const b = { x: s.x + dx, y: s.y + dy, z: s.z + dz };
+    if ((!dx && !dz && !dy) || unloaded(b) || !landable({ block: b, x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 })) continue;
+    const d = Math.hypot(dx, dz) + Math.abs(dy) * 0.5;
+    if (!best || d < best.d) best = { d, b };
+  }
+  if (!best) return null;
+  const b = best.b;
+  return { block: b, was: world.blockAt(s.x, s.y, s.z), node: { ...n, x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5, block: b } };
+}
+
+// the first floor with room above at or below p, null when there's none within FLOOR_UNDER_MAX
+const FLOOR_UNDER_MAX = 6;
+function floorUnder(p) {
+  const x = Math.floor(p.x), z = Math.floor(p.z), top = Math.floor(p.y - 0.2);
+  for (let y = top; y >= top - FLOOR_UNDER_MAX; y--) {
+    const c = { x, y, z };
+    if (unloaded(c)) return null;
+    if (world.isSolid(c) && !world.isSolid({ x, y: y + 1, z }) && !world.isSolid({ x, y: y + 2, z })) return c;
+  }
+  return null;
+}
+
+// an IT landing as kept: its block if that's floor, else the floor under where it stood (11-20 precursor: the goal
+// guessed before his area loaded, (661, 109, 782), kept for a landing at y 111; every replay forgot it mid-trip)
+function keptItNode(p, n) {
+  if (n.block && landable(n)) return n;
+  const f = floorUnder(p);
+  return f ? { x: p.x, y: f.y + 1, z: p.z, block: f, type: "IT" } : null;
+}
+
 // distance from p to the polyline through nodes
 function offRoute(nodes, p) {
   let best = nodes.length ? flat(nodes[0], p) : Infinity;
@@ -489,6 +663,36 @@ const walkCost = (nodes) => walkCosts(nodes)[nodes.length - 1] || 0;
 
 const IT_PACE = globalThis.__nucItPace || (globalThis.__nucItPace = { ratio: 1, runs: 0 });
 const IT_BLIND_PACE = globalThis.__nucItBlindPace || (globalThis.__nucItBlindPace = { ratio: 1, runs: 0 });
+// seconds an IT hop of d blocks really takes, fitted on 2124 casts 11-16..18 (13 blocks 0.55s, 26 0.81s, 43 1.23s)
+const itGuess = (d) => 0.26 + 0.022 * d;
+// a whole chain by its full length (teleport legs too: routemem.length counts only walking) at the hop rate, times a
+// chain pace: 11-18 21:27 bal's chain (25 teleports, 56 walk steps) closed 217 blocks in 7.3s, ~30 b/s, while our
+// stitched hops did ~48 b/s, so it starts at 1.6 and is learned from chains that finish
+const CHAIN_PACE = globalThis.__nucChainPace || (globalThis.__nucChainPace = { ratio: 1.8, runs: 0 });
+if (CHAIN_PACE.ratio < 1.4) CHAIN_PACE.ratio = 1.8;
+const pathLength = (nodes) => nodes.reduce((sum, n, i) => sum + (i ? d3(nodes[i - 1], n) : 0), 0);
+const chainBase = (from, nodes) => itGuess(pathLength([from, ...nodes]));
+const chainEst = (from, nodes) => chainBase(from, nodes) * CHAIN_PACE.ratio;
+// polinex replans a chain at travelTo (361ms at 21:29) and mid-fall: a chain gets this long before it counts as stalled
+const IT_CHAIN_STALL_MS = 2500;
+// a chain is ended where its plan turns into a long run of walk steps, the cramped part (user 11-18: bal's chain was
+// good through the open tunnel, then crawled and fell 10 at (348, 96, 682) on all 3 tries): the trip plans on from there
+const CHAIN_CRAMP_WALKS = 8;
+const CHAIN_CRAMP_NEAR = 4;
+// or once it has closed under this many blocks over the last CHAIN_SLOW_MS, wherever it is
+const CHAIN_SLOW_BPS = 6;
+const CHAIN_SLOW_MS = 1500;
+// a walk run this close to where the chain starts isn't the cramped part ahead (22:28 goblin's den handed off at once)
+const CHAIN_CRAMP_SKIP = 10;
+// chains that finished ran 1.7-2.1x the hop rate; hand-offs taught it 0.5 (22:28: chains then looked half price and
+// were taken all over the run). it never goes under this, and a hand-off teaches it only by the part it covered
+const CHAIN_PACE_MIN = 1.4;
+const CHAIN_LEARN_MIN = 0.3;
+// polinex's walker takes WALK, JUMP and ETHERWARP only: anything else (an IT node) goes as a walk to it (22:30 jungle's
+// near-miss walk began on an IT node, "No enum constant", and the kept route was dropped and forgotten)
+const WALKER_TYPES = new Set(["WALK", "JUMP", "ETHERWARP"]);
+const walkNodes = (nodes) => nodes.map((n) => (WALKER_TYPES.has(n.type) && n.block ? n : { ...n, type: WALKER_TYPES.has(n.type) ? n.type : "WALK", block: n.block || { x: Math.floor(n.x), y: Math.floor(n.y - 0.2), z: Math.floor(n.z) } }));
+
 function itEstimate(nodes) {
   let s = 0;
   for (let i = 1; i < nodes.length; i++) s += nodes[i].type === "IT" ? IT_HOP_S : d3(nodes[i - 1], nodes[i]) / IT_WALK_BPS;
@@ -599,6 +803,23 @@ const BLIND_BAD_FROM = 8;
 const BLIND_BAD_GOAL = 3;
 const blindBadAt = (from, goal) => BLIND_BAD.find((b) => d3(b.from, from) <= BLIND_BAD_FROM && d3(b.goal, goal) <= BLIND_BAD_GOAL) || null;
 const IT_WAIT_WITH_ROUTE_MS = 800;
+// only inside the den itself (user 11-19: "IT most of the way, just inside den switch to ew + mini walks")
+const DEN_WARP_MARGIN = 0;
+// a trip that starts in the den lands anywhere in it until this far past its edge
+const DEN_LEAVE_MARGIN = 5;
+const TIDY_MAX_MS = 700;
+const FALL_BACK_RECENT_MS = 10000;
+const DEN_WALK_MAX = 10;
+// near the goal the wait is shorter: 96% of IT routes that come back do within 300ms (11-17), and the last 35 blocks
+// were 29% of goblin's trip time (11-19: stood 0.8s 34 out of the king on a timeout with a warp in hand)
+const IT_WAIT_NEAR_MS = 300;
+const IT_WAIT_NEAR = 40;
+// a start and goal whose IT chain lost to the route in hand, found none, or gave up: not asked again this lobby
+const CHAIN_SKIP = globalThis.__nucChainSkip || (globalThis.__nucChainSkip = []);
+const chainSkipAt = (from, goal) => CHAIN_SKIP.find((b) => d3(b.from, from) <= CHAIN_SKIP_FROM && d3(b.goal, goal) <= CHAIN_SKIP_GOAL) || null;
+const chainSkip = (from, goal, why) => {
+  if (!chainSkipAt(from, goal)) CHAIN_SKIP.push({ from: { x: from.x, y: from.y, z: from.z }, goal: { x: goal.x, y: goal.y, z: goal.z }, why });
+};
 
 // the quickest way out of the nucleus per start and goal, for the lobby: one warp cast straight from where the trip
 // began. 11-12 divan walked 9-22 to a wall spot and cast from there every trip (3-4s) while one trip warped 52 straight
@@ -611,6 +832,11 @@ const EXITS = globalThis.__nucExits || (globalThis.__nucExits = []);
 // onto it as a "better" route and walked off again, 8s back and forth)
 const APPROACH_BAD = globalThis.__nucApproachBad || (globalThis.__nucApproachBad = []);
 const WALK_DEAD = globalThis.__nucWalkDead || (globalThis.__nucWalkDead = []);
+const GOAL_UNSTANDABLE = globalThis.__nucGoalUnstandable || (globalThis.__nucGoalUnstandable = []);
+// a warp landing that's missed this many times in a lobby (2s with no landing each) isn't landed on again there: 11-19
+// m197J divan's kept (712, 108, 431) set us back ~30 four times, 2-6s each, from the same cast spots
+const LANDING_MISSES = globalThis.__nucLandingMisses || (globalThis.__nucLandingMisses = []);
+const LANDING_MISS_MAX = 3;
 const WALK_DEAD_AFTER = 2;
 const WALK_DEAD_RANGE = 60;
 const WALK_DEAD_GOAL = 3;
@@ -624,8 +850,11 @@ on("worldLoad", () => {
   APPROACH_BAD.length = 0;
   EXITS.length = 0;
   WALK_DEAD.length = 0;
+  GOAL_UNSTANDABLE.length = 0;
+  LANDING_MISSES.length = 0;
   IT_PITS.length = 0;
   BLIND_BAD.length = 0;
+  CHAIN_SKIP.length = 0;
   TRAIL.length = 0;
   STALLS.length = 0;
   WALKS_FROM.length = 0;
@@ -822,7 +1051,10 @@ module.exports = function createTravel(opts) {
   const userWalkOnly = () => (typeof opts.noEtherwarp === "function" ? !!opts.noEtherwarp() : !!opts.noEtherwarp);
   const castBlocked = (p) => zones.blocking(t.zones, p, "noCast");
   const walkOnlyAt = (q) => userWalkOnly() || player.etherwarpSlot() < 0 || !!castBlocked(q);
-  const itAt = (q) => !userWalkOnly() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q);
+  // by the Goblin Queen's den it's etherwarps only: 34 of 106 IT pieces there stalled (2-6% elsewhere), 23 IT asks for
+  // the goal failed (19s) and 22 walk asks found no path (7s), while 2 of 109 warps missed (11-17..19 logs)
+  const denNear = (q) => !!q && (t.dens || []).some((d) => flat(q, d) <= d.r + DEN_WARP_MARGIN);
+  const itAt = (q) => !userWalkOnly() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q) && !denNear(q);
   const itCheap = (from, feet) => d3(from, feet) <= IT_SHORT || openLine(from, feet);
 
   function blindBlocker(p) {
@@ -838,6 +1070,7 @@ module.exports = function createTravel(opts) {
 
   function blindIt(from) {
     const p = from || player.pos(), s = opts.walk;
+    if (d3(p, s) < IT_OPEN_MIN || denNear(s)) return null;
     const zn = blindBlocker(p);
     if (zn) {
       if (t.blindBlockedBy !== zn.name) log("PLAN", `no instant transmission for the whole trip: the straight line passes within ${IT_BLIND_CLEAR} of ${zn.name}`);
@@ -870,7 +1103,9 @@ module.exports = function createTravel(opts) {
   // cheap only on a live reading with mana in hand; no reading keeps the walk-first price
   const manaInHand = () => !!mana && !manaTight();
   const warpPenalty = () => (manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
-  const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty();
+  // an IT route that ends up a climb is priced like one, so a warp route wins it (IT_UP_MAX)
+  const itClimb = (route) => (route.kind === "it" && route.nodes.length > 1 && route.nodes[route.nodes.length - 1].y - (route.from || route.nodes[0]).y > IT_UP_MAX ? IT_CLIMB_S : 0);
+  const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty() + itClimb(route);
 
   // seconds of the walk to this goal last planned from near q, 0 when there's none
   function walkFrom(q) {
@@ -890,11 +1125,12 @@ module.exports = function createTravel(opts) {
     const ys = walk ? walk.nodes.map((n) => n.y) : [];
     const ledgy = walk && walk.length > WALK_OUTRIGHT_MAX && Math.max(...ys) - Math.min(...ys) > WALK_FLAT_SPAN;
     const quickWalk = walk && !walk.dips && !ledgy && walk.est <= ETHER_S + warpPenalty();
-    if (quickWalk && !itAsk) return walk;
+    if (quickWalk && (!itAsk || walk.length <= POSITION_WALK)) return walk;
     const warp = warpAsk && !quickWalk ? yield* warpAsk() : null;
     const best = pickWalkOrWarp(walk, warp);
     const it = itAsk ? yield* itAsk(best) : null;
-    if (!it || (best && routeCost(best) <= routeCost(it))) return best;
+    if (it && it.chain && best && routeCost(best) <= routeCost(it) - IT_CHAIN_EDGE_S) chainSkip(it.chainFrom, opts.walk, "lost to the route in hand");
+    if (!it || (best && routeCost(best) <= routeCost(it) - (it.chain ? IT_CHAIN_EDGE_S : 0))) return best;
     log("PLAN", `${it.label}: instant transmission ~${routeCost(it).toFixed(1)}s${best ? ` taken over ${best.warps ? "warping" : "walking"} ~${routeCost(best).toFixed(1)}s` : ", nothing else found"}`);
     return it;
   }
@@ -920,9 +1156,10 @@ module.exports = function createTravel(opts) {
     return box.nodes && box.nodes.length ? box.nodes : null;
   }
 
-  function* itBetween(a, landing) {
+  function* itBetween(a, landing, maxMs) {
+    if (denNear(a) || denNear(landing)) return null;
     const box = { done: false };
-    pathq.submit({ owner, kind: "mix", log, maxMs: ETHER_QUERY_MS, priority: 1, start: () => transmission.findPathAsync(supportAt(a), landing, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q) => Object.assign(box, { done: true, steps: status === "found" && q ? Array.from(q.result() || []) : null }) });
+    pathq.submit({ owner, kind: "mix", log, maxMs: maxMs || ETHER_QUERY_MS, priority: 1, start: () => transmission.findPathAsync(supportAt(a), landing, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q) => Object.assign(box, { done: true, steps: status === "found" && q ? Array.from(q.result() || []) : null }) });
     while (!box.done) yield;
     return box.steps && box.steps.length ? box.steps : null;
   }
@@ -977,7 +1214,7 @@ module.exports = function createTravel(opts) {
     const n = nodes[i], prev = nodes[i - 1];
     if (!prev || n.type !== "ETHERWARP") return false;
     if (final && !nodes.slice(i + 1).some((m) => m.type === "ETHERWARP")) return false;
-    return flat(prev, n) <= MIX_HOP_FLAT && Math.abs(n.y - prev.y) <= MIX_HOP_DY;
+    return flat(prev, n) <= MIX_HOP_FLAT && n.y - prev.y <= IT_UP_MAX && prev.y - n.y <= MIX_HOP_DY;
   }
 
   function* mixInIt(route, from) {
@@ -987,8 +1224,9 @@ module.exports = function createTravel(opts) {
     const swaps = new Map();
     let spare = Math.max(0, manaLeft()) + regenRate() * route.est - (route.warps + MANA_RESERVE_WARPS) * manaCost();
     let run = [], tries = 0;
-    const why = [];
-    for (let i = 1; i < nodes.length && tries < MIX_TRIES; i++) {
+    const why = [], mixFrom = Date.now();
+    const inBudget = () => tries < MIX_TRIES && Date.now() - mixFrom < MIX_BUDGET_MS;
+    for (let i = 1; i < nodes.length && inBudget(); i++) {
       if (nodes[i].type !== "ETHERWARP") {
         run = [];
         continue;
@@ -997,10 +1235,10 @@ module.exports = function createTravel(opts) {
       if (run.length <= MAX_WARP_CHAIN) continue;
       const pool = run.filter((k) => mixCandidate(nodes, k, route.final) && !swaps.has(k) && !itPitNear(supportOf(nodes[k])));
       let done = false;
-      while (pool.length && !done && tries < MIX_TRIES) {
+      while (pool.length && !done && inBudget()) {
         const k = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
         tries++;
-        const steps = yield* itBetween(nodes[k - 1], supportOf(nodes[k]));
+        const steps = yield* itBetween(nodes[k - 1], supportOf(nodes[k]), Math.max(MIX_QUERY_MIN_MS, MIX_BUDGET_MS - (Date.now() - mixFrom)));
         const teleports = steps ? steps.filter((st) => st.type === "TELEPORT" || st.type === "TELEPORT_AIR").length : 0;
         const end = steps && steps[steps.length - 1];
         const cost = teleports * IT_MANA - manaCost();
@@ -1025,6 +1263,7 @@ module.exports = function createTravel(opts) {
       }
       if (!done) run = run.slice(1);
     }
+    if (tries < MIX_TRIES && Date.now() - mixFrom >= MIX_BUDGET_MS) why.push(`out of time after ${tries} ask(s)`);
     if (!swaps.size) {
       if (why.length) log("PLAN", `mixing ${route.label}: no warp swapped for instant transmission (${why.join(", ")})`);
       return route;
@@ -1066,7 +1305,17 @@ module.exports = function createTravel(opts) {
   }
 
   // a kept IT leg falls back to a warp onto the same landing when transmission won't take it this time
-  const keptJumps = (nodes) => nodes.map((n) => (n.type === "IT" && !n.fallback ? { ...n, fallback: { ...n, type: "ETHERWARP" } } : n));
+  // a kept IT node replays as IT with its warp to fall back on; one that climbs past IT_UP_MAX replays as the warp
+  const keptJumps = (nodes) => nodes.map((n, i) => {
+    if (n.type !== "IT" || n.fallback) return n;
+    const prev = nodes[i - 1];
+    // routemem's cuts can turn a hop into IT; by the den it stays warps only
+    if (denNear(supportOf(n))) return { ...n, type: "ETHERWARP", block: n.block || supportOf(n) };
+    // 11-18 jungle: one kept IT leg failed onto its banned landing on 4 trips running, the replay never asked
+    if (prev && d3(prev, n) > IT_CHAIN_HOP_FAR) return n;
+    if ((prev && n.y - prev.y > IT_UP_MAX) || itPitNear(supportOf(n))) return { ...n, type: "ETHERWARP", block: n.block || supportOf(n) };
+    return { ...n, fallback: { ...n, type: "ETHERWARP" } };
+  });
 
   function* walkPastBackWarps(route, from) {
     if (!route.warps) return route;
@@ -1103,23 +1352,37 @@ module.exports = function createTravel(opts) {
   // the route's short warps walked where a short walk does it
   const midChain = (nodes, i) => i > 0 && nodes[i - 1].type === "ETHERWARP" && !!nodes[i + 1] && nodes[i + 1].type === "ETHERWARP";
 
+  // a route planned in the background, tidied while we stand: past TIDY_MAX_MS the steps left are skipped (11-19 goblin's
+  // den route stood 2-5s at the start of the leg on 7-8 short walk asks, smoothing and IT mixing)
   function* tidyPlanned(route) {
-    const info = { label: route.label, final: route.final };
-    return cutBackWalks(yield* mixInIt(yield* walkPastBackWarps(yield* walkShortWarps(yield* smoothDetours(route, null), info, null), null), null));
+    const info = { label: route.label, final: route.final }, t0 = Date.now();
+    let cut = false;
+    const more = (step) => {
+      if (Date.now() - t0 < TIDY_MAX_MS) return true;
+      if (!cut) log("PLAN", `${route.label}: tidied for ${Date.now() - t0}ms, taking it as it is from ${step} on`);
+      cut = true;
+      return false;
+    };
+    let r = yield* smoothDetours(route, null);
+    if (more("walking short warps")) r = yield* walkShortWarps(r, info, null, t0 + TIDY_MAX_MS);
+    if (more("walking past back warps")) r = yield* walkPastBackWarps(r, null);
+    if (more("mixing in IT")) r = yield* mixInIt(r, null);
+    return cutBackWalks(r);
   }
 
-  function* walkShortWarps(route, info, from) {
+  function* walkShortWarps(route, info, from, until) {
     if (!route.warps) return route;
     const start = from || player.pos();
     const tight = !manaInHand(), warpPrice = ETHER_S + warpPenalty();
     const nodes = route.nodes;
     const hops = nodes
       .map((n, i) => ({ i, from: i ? nodes[i - 1] : start, hop: d3(i ? nodes[i - 1] : start, n) }))
-      .filter((h) => nodes[h.i].type === "ETHERWARP" && h.hop < warpPrice * WALK_BPS && (h.hop < MIN_WARP_HOP || (tight && !midChain(nodes, h.i))))
+      .filter((h) => nodes[h.i].type === "ETHERWARP" && !denNear(nodes[h.i]) && h.hop < warpPrice * WALK_BPS && (h.hop < MIN_WARP_HOP || (tight && !midChain(nodes, h.i))))
       .sort((x, y) => x.hop - y.hop)
       .slice(0, SHORT_WALK_TRIES);
     const walks = new Map();
     for (const h of hops) {
+      if (until && Date.now() >= until) break;
       const w = yield* walkBetween(h.from, nodes[h.i]);
       if (w && estimate([h.from, ...w.slice(1)]) <= warpPrice && !zones.vet(w, t.zones, h.from, false)) walks.set(h.i, w);
     }
@@ -1188,7 +1451,16 @@ module.exports = function createTravel(opts) {
   function refreshZones(force) {
     if (!force && Date.now() - t.zonesAt < ZONE_REFRESH_MS) return false;
     t.zonesAt = Date.now();
-    t.zones = zones.forTrip(opts.walk, { allowQueenDen: opts.allowQueenDen, templeFallback: opts.noWarpZone, log });
+    const dens = typeof zones.dens === "function" ? zones.dens() : [];
+    // a trip off the den roof (after goblin's claim) refused every landing there: 11-20 bal stood 3.3s on 2 empty rounds
+    const p = player.pos();
+    if (t.leavingDen === undefined) t.leavingDen = dens.some((d) => flat(p, d) <= d.r);
+    if (t.leavingDen && !dens.some((d) => flat(p, d) <= d.r + DEN_LEAVE_MARGIN)) {
+      t.leavingDen = false;
+      log("ZONE", `out of the Goblin Queen's den at ${fmt(p)}: keeping out of it again`);
+    }
+    t.zones = zones.forTrip(opts.walk, { allowQueenDen: opts.allowQueenDen || t.leavingDen, templeFallback: opts.noWarpZone, log });
+    t.dens = dens;
     const key = describeZones();
     if (key === t.zonesKey) return false;
     t.zonesKey = key;
@@ -1290,6 +1562,9 @@ module.exports = function createTravel(opts) {
     return res;
   }
 
+  const NUDGE_ONTO = 3;
+  const NUDGE_FALL_MS = 5000;
+
   function startNudge(p, toward) {
     t.nudges = (t.nudges || 0) + 1;
     const back = toward ? null : TRAIL.slice().reverse().find((n) => d3(n, p) >= 2 && d3(n, p) <= 12);
@@ -1297,7 +1572,7 @@ module.exports = function createTravel(opts) {
     const aim = toward || back || { x: p.x + Math.cos(k) * 4, y: p.y, z: p.z + Math.sin(k) * 4 };
     rotation.generalRotateToVec(aim.x, aim.y + 1.6, aim.z);
     t.mode = "nudge";
-    t.nudge = { at: Date.now(), from: { x: p.x, y: p.y, z: p.z } };
+    t.nudge = { at: Date.now(), from: { x: p.x, y: p.y, z: p.z }, toward: toward || null };
     if (!toward && t.frozenN >= 2) log("ROUTE", `frozen at ${fmt(p)} for the ${t.frozenN === 2 ? "second" : `${t.frozenN}th`} walk: jumping toward ${fmt(aim)}${back ? " (where we came from)" : ""} to get loose`);
     else log("ROUTE", `nudge ${t.nudges}/${NUDGES} from ${fmt(p)}: jumping toward ${fmt(aim)}${back ? " (where we came from)" : ""}`);
   }
@@ -1313,9 +1588,37 @@ module.exports = function createTravel(opts) {
     rotation.generalStopRotation();
     player.resetWASD();
     log("ROUTE", `nudge done: ${d3(player.pos(), t.nudge.from).toFixed(1)} from where we were frozen`);
+    // a jump onto an IT hop's landing that got there carries the route on: re-planning after it cost 1.5-3s a time
+    // (11-18 22:08 precursor, 22:00 bal, 22:12 jungle: each landed a block low and off, jumped on, then planned afresh)
+    const onto = t.nudge.toward, q = player.pos();
+    // a jump that drops us off the edge is a fall: the next round waits to land, then warps back up if it's deep
+    // (11-19 22:03 bal: jumped toward an IT landing 2.2 off, fell 16 into a pocket, 19s of no route, twice)
+    t.nudgeFrom = { ...t.nudge.from, at: Date.now() };
+    if (!player.onGround()) t.fellAt = Date.now();
     t.nudge = null;
+    if (onto && t.route && d3(q, onto) <= NUDGE_ONTO) {
+      log("ROUTE", `on the landing after the jump (${d3(q, onto).toFixed(1)} off), carrying the route on`);
+      t.mode = "run";
+      return advance();
+    }
     t.mode = "plan";
     return "moving";
+  }
+
+  // landed well under where the jump began: whatever route came next is dropped, the round warps back up first
+  function nudgeFell() {
+    const f = t.nudgeFrom, p = player.pos();
+    t.nudgeFrom = null;
+    log("PLAN", `fell ${(f.y - p.y).toFixed(0)} off the jump from ${fmt(f)}: warping back up first`);
+    if (t.planner) {
+      pathq.cancel(owner);
+      t.planner = null;
+    }
+    release();
+    t.route = null;
+    t.next = null;
+    t.fellFrom = f;
+    t.mode = "plan";
   }
 
   function startCreep() {
@@ -1527,6 +1830,14 @@ module.exports = function createTravel(opts) {
     const segs = [];
     let walk = [], prev = null;
     for (const n of nodes) {
+      // an IT hop onto a landing IT already failed onto this lobby goes as its warp
+      if (n.type === "IT" && n.fallback && itPitNear(supportOf(n))) {
+        if (walk.length) segs.push({ kind: "walk", nodes: walk });
+        walk = [];
+        segs.push({ kind: "warp", node: n.fallback, castAt: n.castAt || prev });
+        prev = n;
+        continue;
+      }
       if (n.type === "IT") {
         if (walk.length) segs.push({ kind: "walk", nodes: walk });
         walk = [];
@@ -1634,6 +1945,12 @@ module.exports = function createTravel(opts) {
     }
     if (known) Object.assign(box, { done: true, status: "found", ms: 0, nodes: soft.nodes });
     const goal = { x: target.x, y: target.y, z: target.z };
+    if (kind === "it" && denNear(goal)) return null;
+    if (kind === "walk" && denNear(goal) && denNear(p) && d3(p, goal) > DEN_WALK_MAX) {
+      if (!t.denWalkSaid) log("PLAN", `no walk asked to ${info.label} ${fmt(target)}: by the Goblin Queen's den it's warps only`);
+      t.denWalkSaid = true;
+      return null;
+    }
     const dead = kind === "walk" && info.final && !walkOnlyAt(p) && d3(p, target) <= WALK_DEAD_RANGE ? WALK_DEAD.find((w) => d3(w.goal, goal) <= WALK_DEAD_GOAL && w.n >= WALK_DEAD_AFTER) : null;
     if (dead && !known) {
       if (!t.walkDeadSaid) log("PLAN", `no walk asked to ${info.label} ${fmt(target)}: ${dead.n} walks to it found no path this lobby`);
@@ -1645,11 +1962,12 @@ module.exports = function createTravel(opts) {
       : kind === "it"
         ? () => transmission.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
         : () => nav.findPathAsync(fromArg, goal, { allowEtherwarp: false });
-    if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
+    if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), long: !!info.long, priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
     while (!box.done) yield;
     if (kind === "it" && box.nodes && box.nodes.length && !known) box.nodes = [{ x: p.x, y: p.y, z: p.z, block: supportAt(p), type: "WALK" }, ...box.nodes.map(itNode)];
     const what = `${kind === "ether" ? "etherwarp route" : kind === "it" ? "instant transmission route" : "walk"} to ${info.label} ${fmt(target)}`;
     info.status = box.status;
+    info.error = box.error || null;
     if (!box.nodes || !box.nodes.length) {
       if (!from && kind === "ether" && UNSTANDABLE.test(String(box.error || ""))) t.unstandable = { x: p.x, y: p.y, z: p.z };
       if (kind === "walk" && info.final && box.status === "no_path" && d3(p, target) <= WALK_DEAD_RANGE) {
@@ -1784,7 +2102,10 @@ module.exports = function createTravel(opts) {
       log("PLAN", "no way onto that kept route from here, planning instead");
       return null;
     }
-    const route = makeRoute([...conn.nodes, ...keptJumps(hit.nodes)], { kind: "replay", label: "kept route", final: true, mem: hit.route, joinedFar: true });
+    // the way on starts where we stand: a 1-node walk onto it began at its own end, 4 back by staleStart's count, and
+    // 22:28 precursor planned the same join again 7 times
+    const head = conn.nodes.length && d3(conn.nodes[0], p) > NODE_REACHED ? [{ x: p.x, y: p.y, z: p.z, type: "WALK" }, ...conn.nodes] : conn.nodes;
+    const route = makeRoute([...head, ...keptJumps(hit.nodes)], { kind: "replay", label: "kept route", final: true, mem: hit.route, joinedFar: true });
     const bad = vetKept(route.nodes, p, hit.route);
     if (bad) {
       routemem.forget(hit.route);
@@ -1810,7 +2131,7 @@ module.exports = function createTravel(opts) {
     const far = !from && purpose === "main" && ((t.rounds === 0 && !t.route) || t.exploreBack);
     if (far) t.exploreBack = false;
     routemem.setWarpCost(warpPenalty());
-    const hit = routemem.find(opts.walk, p, landable, log, GOAL_SLACK, { far, skip: t.farSkip });
+    const hit = routemem.find(opts.walk, p, landable, log, GOAL_SLACK, { far, skip: t.farSkip, nearLandable });
     if (!hit) return null;
     if (hit.gap > routemem.JOIN_RANGE) return yield* farJoin(purpose, p, hit);
     // a slow kept route is always replayed first, so a faster way is never found: plan afresh once instead, and the
@@ -1825,13 +2146,12 @@ module.exports = function createTravel(opts) {
     if (!from && opts.slowExplore !== false && !prices.includes(warpPenalty()) && explores < EXPLORE_PER_LOBBY && hit.route.ms / 1000 > straight / exploreBps) {
       hit.route.explored = prices.concat(warpPenalty());
       EXPLORED.set(exploreKey, explores + 1);
-      t.lookedPast = hit.route;
-      t.explored = hit.route;
-      t.exploring = true;
-      log("PLAN", `kept route took ${(hit.route.ms / 1000).toFixed(1)}s for ${straight.toFixed(0)} blocks, slower than ${exploreBps} b/s: planning afresh once to look for a faster one`);
-      return null;
+      // replayed, and studied after the trip: planning afresh first cost 5s and was dropped back onto it (11-20 bal)
+      t.studyBps = exploreBps;
+      log("PLAN", `kept route took ${(hit.route.ms / 1000).toFixed(1)}s for ${straight.toFixed(0)} blocks, slower than ${exploreBps} b/s: replaying it, a faster one is looked for after the trip`);
     }
-    if (!from && purpose === "main" && t.rounds === 0 && hit.at === 0 && hit.route.uses % EXPLORE_EVERY === 0 && routemem.poolSize(hit.route) < routemem.POOL_MAX) {
+    // off where slow is the place, not the route (jungle's walk-only bomb zone: 11-20 two looks, 27-30s trips against ~19s)
+    if (!from && purpose === "main" && opts.slowExplore !== false && t.rounds === 0 && hit.at === 0 && hit.route.uses % EXPLORE_EVERY === 0 && routemem.poolSize(hit.route) < routemem.POOL_MAX && hit.route.ms / 1000 > straight / EXPLORE_POOL_BPS) {
       const aside = yield* stepAside(p);
       if (aside) {
         t.explored = hit.route;
@@ -1854,8 +2174,12 @@ module.exports = function createTravel(opts) {
   function exploreLost() {
     if (!t.exploring || !t.explored || opts.distance() <= EXPLORE_BACK_MIN) return null;
     if (t.rounds > 0) return `found no route from ${fmt(player.pos())}`;
-    const s = (Date.now() - t.startedAt) / 1000;
-    return s > t.explored.ms / 1000 + EXPLORE_BEHIND_S ? `is ${s.toFixed(1)}s in and still ${opts.distance().toFixed(0)} out` : null;
+    const s = (Date.now() - t.startedAt) / 1000, out = opts.distance();
+    if (s > t.explored.ms / 1000 + EXPLORE_BEHIND_S) return `is ${s.toFixed(1)}s in and still ${out.toFixed(0)} out`;
+    // judged on the way covered too: 11-19 22:00 bal's look stood 8.7s at 142 of 183 out, ran on to 22.3s against 18.9s
+    const done = Math.max(0, Math.min(1, (t.acct.fromD - out) / Math.max(1, t.acct.fromD)));
+    const due = (t.explored.ms / 1000) * done + EXPLORE_BEHIND_S;
+    return s > due ? `is ${(done * 100).toFixed(0)}% of the way ${s.toFixed(1)}s in, where the kept route was by ~${(due - EXPLORE_BEHIND_S).toFixed(1)}s` : null;
   }
 
   function* stepAside(p) {
@@ -2093,6 +2417,60 @@ module.exports = function createTravel(opts) {
     return null;
   }
 
+  function unstandableGoal(L) {
+    return GOAL_UNSTANDABLE.find((g) => g.x === L.x && g.y === L.y && g.z === L.z) || null;
+  }
+
+  // true once the planner said not standable onto L from two starts UNSTANDABLE_STARTS apart (a bad start fails once)
+  function learnUnstandable(L, start) {
+    const g = unstandableGoal(L) || (GOAL_UNSTANDABLE.push({ x: L.x, y: L.y, z: L.z, starts: [], on: false }), GOAL_UNSTANDABLE[GOAL_UNSTANDABLE.length - 1]);
+    if (!g.starts.some((q) => d3(q, start) < UNSTANDABLE_STARTS)) g.starts.push({ x: start.x, y: start.y, z: start.z });
+    if (g.starts.length >= 2) g.on = true;
+    return g.on;
+  }
+
+  // landable blocks beside an unstandable goal landing, nearest first; the walk on to the goal is the next round's
+  function* besideGoal(purpose, L, from, p) {
+    const spots = [];
+    for (let dx = -BESIDE_R; dx <= BESIDE_R; dx++) for (let dz = -BESIDE_R; dz <= BESIDE_R; dz++) for (let dy = -1; dy <= 1; dy++) {
+      const b = { x: L.x + dx, y: L.y + dy, z: L.z + dz };
+      if ((!dx && !dz) || unloaded(b) || !landable(b) || !world.isSolid(b) || unstandableGoal(b)) continue;
+      if (d3({ x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 }, from ? { x: from.x + 0.5, y: from.y + 1, z: from.z + 0.5 } : p) < 3) continue;
+      if (missed("ether", b, from) || zones.blocking(t.zones, { x: b.x + 0.5, y: b.y + 1, z: b.z + 0.5 }, "noLand")) continue;
+      spots.push(b);
+    }
+    spots.sort((a, b) => d3(a, L) - d3(b, L));
+    for (const b of spots.slice(0, BESIDE_TRIES)) {
+      const info = { final: false, label: "a block beside the goal" };
+      const r = yield* ask(purpose, "ether", b, info, from);
+      if (r) return r;
+      if (UNSTANDABLE.test(String(info.error || ""))) learnUnstandable(b, from || p);
+    }
+    return null;
+  }
+
+  // the whole trip as one IT chain may be asked from here: in range, IT usable at both ends, not turned down this lobby
+  function chainHere(p) {
+    return itAt(p) && d3(p, opts.walk) > IT_SHORT && d3(p, opts.walk) <= IT_CHAIN_RANGE && !castBlocked(opts.walk) && !denNear(opts.walk) && !zones.blocking(t.zones, opts.walk, "noLand") && !chainSkipAt(p, opts.walk) && !missed("it", supportAt(opts.walk));
+  }
+
+  // polinex's IT planner for the rest of the trip, run as one chain; null and remembered for the lobby when it has none
+  function* askChain(purpose, from, best) {
+    const p = from || player.pos(), goal = supportAt(opts.walk);
+    const info = { final: true, label: "the goal (IT chain)", maxMs: IT_CHAIN_MS, long: true };
+    const r = yield* ask(purpose, "it", goal, info, from);
+    if (!r) {
+      // a timeout counts too: 21:45 goblin's den stood 1.5s on one every trip
+      if (info.status === "found" || info.status === "no_path" || info.status === "timeout") chainSkip(p, opts.walk, info.status);
+      return null;
+    }
+    r.chain = true;
+    r.chainFrom = { x: p.x, y: p.y, z: p.z };
+    r.est = chainEst(p, r.nodes);
+    if (best) log("PLAN", `${r.label}: ${r.its} teleport(s), ~${routeCost(r).toFixed(1)}s against ~${routeCost(best).toFixed(1)}s ${best.warps ? "warping" : "walking"}`);
+    return r;
+  }
+
   function* round(purpose, from) {
     if (purpose === "manawalk") return yield* manaWalkRound();
     if (purpose === "shortcut") return yield* shortcutRound();
@@ -2101,6 +2479,7 @@ module.exports = function createTravel(opts) {
     const warps = !walkOnlyAt(p);
     // 20:30 goblin: a kept route's walk dropped ~30 into a cave by the nucleus, and every plan from the bottom went
     // deeper (y 74, 57, 46, 42) until it stood still at y 45 taking damage. one warp straight back up comes first
+    if (purpose === "main" && !from && t.fellFrom && t.fellFrom.at && Date.now() - t.fellFrom.at > FALL_BACK_RECENT_MS) t.fellFrom = null;
     if (purpose === "main" && !from && t.fellFrom) {
       const f = t.fellFrom;
       t.fellFrom = null;
@@ -2123,10 +2502,21 @@ module.exports = function createTravel(opts) {
         if (!L) break;
         // after an empty round the way in is asked a little past the usual range (11-12: stood 18s at 91.2 out of it)
         const range = L.edge && t.rounds >= 1 ? PLANNER_RANGE * EDGE_RANGE_STRETCH : PLANNER_RANGE;
-        if (!(missed("ether", L, from) || (L.edge && (unloaded(L) || d3(L, p) > range)))) {
-          asked++;
-          const r = yield* ask(purpose, "ether", L, { final: !L.edge, label: L.edge ? L.label : "the goal" }, from);
+        const bad = !L.edge && unstandableGoal(L);
+        if (bad && bad.on) {
+          const r = yield* besideGoal(purpose, L, from, p);
           if (r) return r;
+        } else if (!(missed("ether", L, from) || (L.edge && (unloaded(L) || d3(L, p) > range)))) {
+          asked++;
+          const info = { final: !L.edge, label: L.edge ? L.label : "the goal" };
+          const r = yield* ask(purpose, "ether", L, info, from);
+          if (r) return r;
+          // an unloaded goal is not standable to the planner too: 11-19 21:21 divan's centre read void_air 174-225 out
+          if (!L.edge && !unloaded(L) && UNSTANDABLE.test(String(info.error || "")) && learnUnstandable(L, from || p)) {
+            log("PLAN", `the goal's landing ${fmt(L)} ${world.blockAt(L.x, L.y, L.z)} is not standable to the planner from 2 starts: landing beside it this lobby`);
+            const b = yield* besideGoal(purpose, L, from, p);
+            if (b) return b;
+          }
           if (from) break;
         }
         if (L.edge || !(opts.nextLanding && opts.nextLanding())) break;
@@ -2135,6 +2525,20 @@ module.exports = function createTravel(opts) {
     };
     if (purpose !== "better" && !t.finishByIt && !(t.route && t.route.kind === "replay" && !from)) {
       const r = yield* replay(purpose, from);
+      if (r && r.kind === "replay" && purpose === "main" && !from && chainHere(p) && !r.nodes.some((n, i) => i > 0 && n.type === "IT" && d3(r.nodes[i - 1], n) > IT_CHAIN_HOP_FAR)) {
+        const c = yield* askChain(purpose, null, r);
+        // the kept route by what it really took when it's quicker than its price: 21:39 precursor's priced ~7.7s
+        // (warps priced up) arrived in 2.5s, and an 8s chain was taken over it
+        const keptS = r.mem && r.mem.ms > 0 && !r.joinedFar ? Math.min(routeCost(r), r.mem.ms / 1000) : routeCost(r);
+        if (c && routeCost(c) - IT_CHAIN_EDGE_S < keptS) {
+          log("PLAN", `${c.label}: ${c.its} teleport(s) ~${routeCost(c).toFixed(1)}s taken over the kept route ~${keptS.toFixed(1)}s`);
+          return c;
+        }
+        if (c) {
+          chainSkip(p, opts.walk, "lost to the kept route");
+          log("PLAN", `${c.label}: ${c.its} teleport(s) ~${routeCost(c).toFixed(1)}s, the kept route ~${keptS.toFixed(1)}s is quicker`);
+        }
+      }
       if (r) return r.kind === "replay" ? cutBackWalks(yield* mixInIt(yield* smoothDetours(r, from), from)) : r;
     }
     if (purpose === "better") return warps ? yield* warpGoal() : null;
@@ -2146,18 +2550,23 @@ module.exports = function createTravel(opts) {
     const walkable = d <= WALK_PLAN_RANGE && !unloaded(s) && !missed("walk", s, from);
     const goalSupport = supportAt(s);
     const itOpen = itAt(p) && itCheap(p, s);
-    if (itAt(p) && !itOpen && !t.itClosedLogged) {
-      log("PLAN", `no instant transmission to the goal: ${d3(p, s).toFixed(0)} out (over ${IT_SHORT}) and the straight line there isn't open`);
+    // only a trip planned from scratch: 21:35 bal's background look switched a running trip onto a 13s chain it
+    // found with "nothing else", which gave up 12.5s later
+    const itChain = !itOpen && purpose === "main" && !from && chainHere(p);
+    if (itAt(p) && !itOpen && !itChain && !t.itClosedLogged) {
+      log("PLAN", `no instant transmission to the goal: ${d3(p, s).toFixed(0)} out, the straight line there isn't open, and no IT chain asked (${d3(p, s) > IT_CHAIN_RANGE ? `over ${IT_CHAIN_RANGE}` : "one from here lost or gave up this lobby"})`);
       t.itClosedLogged = true;
     }
     // with a route already in hand the IT planner gets a short wait: 96% of its routes come in under 300ms, its misses
     // ran the full 3s (goblin den roof 11-17: a 45ms warp route stood 3s behind one, then a blind IT failed 4-6s)
     const itGoal = itOpen ? function* (best) {
-      const info = { final: true, label: "the goal", maxMs: best ? IT_WAIT_WITH_ROUTE_MS : 0 };
+      // with nothing in hand it still stops at IT_AHEAD_MS: 21:49 goblin's den roof stood the full 3s on one at 33 out
+      const waitMs = best ? (d3(from || player.pos(), opts.walk) <= IT_WAIT_NEAR ? IT_WAIT_NEAR_MS : IT_WAIT_WITH_ROUTE_MS) : IT_AHEAD_MS;
+      const info = { final: true, label: "the goal", maxMs: waitMs };
       const planned = missed("it", goalSupport, from) ? null : yield* ask(purpose, "it", goalSupport, info, from);
       if (planned) return planned;
       if (best && info.status === "timeout") {
-        log("PLAN", `no instant transmission route to the goal within ${IT_WAIT_WITH_ROUTE_MS}ms, taking the ${best.warps ? "warp" : "walk"} in hand`);
+        log("PLAN", `no instant transmission route to the goal within ${waitMs}ms, taking the ${best.warps ? "warp" : "walk"} in hand`);
         return null;
       }
       const bad = blindBadAt(from || p, goalSupport);
@@ -2167,6 +2576,8 @@ module.exports = function createTravel(opts) {
         return null;
       }
       return blindIt(from);
+    } : itChain ? function* (best) {
+      return yield* askChain(purpose, from, best);
     } : null;
     const toGoal = yield* walkFirst(walkable ? () => ask(purpose, "walk", s, { final: true, label: "the goal" }, from) : null, warps ? warpGoal : null, itGoal);
     if (toGoal) return toGoal;
@@ -2303,6 +2714,10 @@ module.exports = function createTravel(opts) {
       const b = n.block || supportOf(n);
       if (unloaded(b) || walkOnlyAt(n) || zones.blocking(t.zones, n, "noLand") || zones.blocking(t.zones, n, "noVia")) continue;
       if (checked.some((q) => d3(q, n) < SKIP_SIGHT_APART)) continue;
+      // the route after it walks back toward us: landing there means walking back (11-19 goblin, every trip: a warp
+      // 33 out onto (502, 106, 557), then 8 back to the next warp's start at (499.5, 106, 549.5))
+      const after = rest[k + 1];
+      if (after && !hop(after) && d3(p, after) < straight - SKIP_BACK) continue;
       checked.push(n);
       if (!best || save > best) best = save;
       if (!etherwarp.canReach(b.x, b.y, b.z)) continue;
@@ -2311,6 +2726,7 @@ module.exports = function createTravel(opts) {
       if (zones.vet(route.nodes, t.zones, p, !route.final)) continue;
       route.relaxed = r.relaxed;
       if (route.segs[0]) route.segs[0].skipChecked = true;
+      if (route.segs[0] && route.segs[0].kind === "warp") route.segs[0].skipWarp = true;
       const pieces = r.segs.length - t.seg - (route.segs.length - 1);
       const next = t.next, tries = t.nextTries;
       log("ROUTE", `skip-ahead: one warp onto ${fmt(b)} (${straight.toFixed(0)} straight) instead of ${k - 1} node(s)/${Math.max(1, pieces)} piece(s) of ${r.label}, ~${save.toFixed(1)}s quicker`);
@@ -2596,6 +3012,10 @@ module.exports = function createTravel(opts) {
 
   function startRoute(planned) {
     const route = bigWarpsFirst(planned);
+    // asks for the old route's pieces would only hold the one-at-a-time queue
+    pathq.cancel(owner, "itahead");
+    pathq.cancel(owner, "chainahead");
+    t.chainAhead = null;
     startPrefetch(route);
     if (t.creep) endCreep();
     const swapping = !!t.route;
@@ -2696,7 +3116,7 @@ module.exports = function createTravel(opts) {
       let ok = false;
       try {
         nav.stop();
-        ok = nav.followPath(sg.nodes);
+        ok = nav.followPath(walkNodes(sg.nodes));
       } catch (e) {
         log("WARN", `nav.followPath threw (${e})`);
       }
@@ -2746,6 +3166,19 @@ module.exports = function createTravel(opts) {
       }
       return fail(`turned back (${dNow.toFixed(1)} from the goal, was ${t.routeBestD.toFixed(1)} at ${fmt(bp)})`);
     }
+    const pin = cornerPin(sg, p);
+    if (pin) {
+      let ok = false;
+      try {
+        nav.stop();
+        ok = nav.followPath(walkNodes(pin.nodes));
+      } catch (e) {
+        log("WARN", `nav.followPath threw (${e})`);
+      }
+      sg.moved = { p, at: Date.now() };
+      log("ROUTE", `pinned on a corner at ${fmt(p)}: stepping round through ${fmt(pin.via)}, then the walk on (${pin.nodes.length - 2} nodes), started=${ok}`);
+      return "moving";
+    }
     if (!sg.kicked && Date.now() - sg.startedAt > START_KICK_MS && d3(p, sg.startP) < START_KICK) {
       sg.kicked = true;
       let at = 0;
@@ -2754,7 +3187,7 @@ module.exports = function createTravel(opts) {
       let ok = false;
       try {
         nav.stop();
-        ok = nav.followPath(ahead);
+        ok = nav.followPath(walkNodes(ahead));
       } catch (e) {
         log("WARN", `nav.followPath threw (${e})`);
       }
@@ -2789,6 +3222,38 @@ module.exports = function createTravel(opts) {
     if (d3(p, sg.moved.p) > STUCK_RADIUS) sg.moved = { p, at: Date.now() };
     else if (Date.now() - sg.moved.at > SEG_STUCK_MS) return stuckFail(sg, p);
     return "moving";
+  }
+
+  // still for PIN_MS on the ground with the next node more than a block off: our block's middle, then the open block
+  // beside it that gets nearest that node (no diagonal past a solid side), then the walk ahead; null otherwise
+  function cornerPin(sg, p) {
+    const now = Date.now();
+    if (!sg.pinAt || d3(p, sg.pinP) > PIN_STILL) {
+      sg.pinAt = now;
+      sg.pinP = p;
+      return null;
+    }
+    if (now - sg.pinAt < PIN_MS || now - sg.startedAt < PIN_MS || (sg.pins || 0) >= PIN_MAX || !player.onGround()) return null;
+    let at = sg.nodes.reduce((b, n, i) => (flat(n, p) < flat(sg.nodes[b], p) ? i : b), 0);
+    while (at < sg.nodes.length - 1 && (flat(sg.nodes[at], p) <= NODE_REACHED || flat(sg.nodes[at], sg.nodes[sg.nodes.length - 1]) > flat(p, sg.nodes[sg.nodes.length - 1]))) at++;
+    const next = sg.nodes[at];
+    if (flat(next, p) <= 1.5) return null;
+    const cur = { x: Math.floor(p.x), y: Math.floor(p.y + 0.01), z: Math.floor(p.z) };
+    const open = (x, z) => !blocked({ x, y: cur.y, z }) && !blocked({ x, y: cur.y + 1, z }) && world.isSolid({ x, y: cur.y - 1, z });
+    const mid = (x, z) => ({ x: x + 0.5, y: cur.y, z: z + 0.5 });
+    const here = mid(cur.x, cur.z);
+    let best = null;
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]]) {
+      if (!open(cur.x + dx, cur.z + dz)) continue;
+      if (dx && dz && (!open(cur.x + dx, cur.z) || !open(cur.x, cur.z + dz))) continue;
+      const c = mid(cur.x + dx, cur.z + dz), gain = flat(here, next) - flat(c, next);
+      if (gain > 0.5 && (!best || gain > best.gain)) best = { c, gain };
+    }
+    sg.pinAt = now;
+    if (!best) return null;
+    sg.pins = (sg.pins || 0) + 1;
+    t.acct.pins = (t.acct.pins || 0) + 1;
+    return { via: best.c, nodes: [here, best.c, ...sg.nodes.slice(at)] };
   }
 
   // the spot the walk keeps coming back over, or null: samples every LOOP_SAMPLE_MS over the last LOOP_WINDOW_MS
@@ -2860,7 +3325,7 @@ module.exports = function createTravel(opts) {
     let ok = false;
     try {
       nav.stop();
-      ok = nav.followPath(sg.nodes.slice(at));
+      ok = nav.followPath(walkNodes(sg.nodes.slice(at)));
     } catch (e) {
       log("WARN", `nav.followPath threw (${e})`);
     }
@@ -2943,6 +3408,7 @@ module.exports = function createTravel(opts) {
       if (sg.manaWaitAt) log("ROUTE", `mana back after ${((Date.now() - sg.manaWaitAt) / 1000).toFixed(1)}s`);
       sg.manaWaitAt = 0;
       t.manaWait = false;
+      if (holdCast(sg)) return "moving";
       sg.startedAt = Date.now();
       sg.castFrom = p;
       sg.tries = (sg.tries || 0) + 1;
@@ -2960,7 +3426,12 @@ module.exports = function createTravel(opts) {
     try {
       // a climb ahead of the walk before it only keeps instant transmission off; our own cast goes through
       if (!castBlocked(p)) dropUses = false;
+      // nothing of ours starts while a cast is out on a slow native side: after a 2s etherwarpTo, the next tick's waited
+      // 3s behind a chain query (11-19)
+      if (typeof pathq.slow === "function" && pathq.slow()) pathq.hold(CAST_HOLD_TICK_MS);
+      const t0 = Date.now();
       landed = etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
+      slowCall(sg, "etherwarpTo", t0);
     } catch (e) {
       etherwarp.stop();
       return fail(`etherwarpTo threw (${e})`);
@@ -3006,11 +3477,19 @@ module.exports = function createTravel(opts) {
           t.castEdging = false;
           const started = off > CAST_SPOT_REACHED ? nav.walkTo(sg.stepTo, { arrivalRange: 0.5 }) : true;
           log("ROUTE", `no landing on ${fmt(sg.support)} after ${WARP_TIMEOUT_MS / 1000}s (no reason seen), cast from ${off.toFixed(2)} off where it was planned from: stepping to ${fmt(at)} first (started=${started})`);
+          noteLandingMiss(sg.support);
           return "moving";
         }
-        log("ROUTE", `no landing on ${fmt(sg.support)} after ${WARP_TIMEOUT_MS / 1000}s (${starved ? `out of mana, ~${Math.max(0, manaLeft()).toFixed(0)} left` : "no reason seen"}), casting again`);
+        // cast from where it was planned and still nowhere: a second cast there landed nowhere too (11-20 m40AR goblin,
+        // the slab at (535, 129, 740), 4s), so the route plans on
+        if (!starved) {
+          noteLandingMiss(sg.support);
+          return fail(`no landing on ${fmt(sg.support)} after a cast of ${WARP_TIMEOUT_MS / 1000}s from where it was planned (no reason seen)`);
+        }
+        log("ROUTE", `no landing on ${fmt(sg.support)} after ${WARP_TIMEOUT_MS / 1000}s (out of mana, ~${Math.max(0, manaLeft()).toFixed(0)} left), casting again`);
         return "moving";
       }
+      if (!starved) noteLandingMiss(sg.support);
       return fail(`no landing on ${fmt(sg.support)} after ${sg.tries} casts of ${WARP_TIMEOUT_MS / 1000}s`);
     }
     return "moving";
@@ -3039,33 +3518,397 @@ module.exports = function createTravel(opts) {
     return "moving";
   }
 
+  // the rest of the trip as one IT chain, asked from where the piece under way ends
+  function prefetchChain() {
+    const r = t.route, k = t.seg + 1;
+    if (t.chainAhead || (t.chainAsks || 0) >= CHAIN_AHEAD_ASKS || r.chain || !r.final || k >= r.segs.length) return;
+    const hops = r.segs.slice(k).filter((x) => x.kind === "warp" || x.kind === "it").length;
+    if (hops < CHAIN_AHEAD_SEGS || r.segs.slice(k).some((x) => x.chain)) return;
+    if (pieceSecs(r.segs[t.seg], player.pos()) < CHAIN_AHEAD_MIN_S) return;
+    const e = segEnd(r.segs[t.seg]), goal = opts.walk;
+    if (!e) return;
+    const d = d3(e, goal);
+    if (d <= IT_SHORT || d > IT_CHAIN_RANGE || castBlocked(e) || castBlocked(goal) || denNear(goal) || zones.blocking(t.zones, goal, "noLand") || chainSkipAt(e, goal)) return;
+    t.chainAsks = (t.chainAsks || 0) + 1;
+    const ca = (t.chainAhead = { k, from: { x: e.x, y: e.y, z: e.z }, done: false, at: Date.now() });
+    pathq.submit({ owner, kind: "chainahead", log, maxMs: CHAIN_AHEAD_MS, priority: 1, start: () => transmission.findPathAsync(supportAt(e), supportAt(goal), { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q) => {
+      const steps = status === "found" && q ? Array.from(q.result() || []) : null;
+      ca.done = true;
+      if (!steps || !steps.length) {
+        // a timeout or the planner busy says nothing about the route: asked again next trip
+        if (status === "found" || status === "no_path" || status === "timeout") chainSkip(ca.from, goal, status);
+        ca.why = status;
+        return;
+      }
+      const nodes = steps.map(itNode);
+      const bad = zones.vet(nodes, t.zones, ca.from, false);
+      if (bad) {
+        chainSkip(ca.from, goal, bad.why);
+        ca.why = bad.why;
+        return;
+      }
+      ca.nodes = nodes;
+      ca.its = nodes.filter((n) => n.type === "IT").length;
+      ca.est = chainEst(ca.from, nodes);
+    } });
+  }
+
+  // at the start of the piece a chain was asked for: the chain replaces the rest of the route when it's quicker
+  function takeChainAhead(p) {
+    const ca = t.chainAhead;
+    t.chainAhead = null;
+    if (!ca.done || !ca.nodes) {
+      if (!ca.done) log("ROUTE", `IT chain from ${fmt(ca.from)} not back in time, carrying on`);
+      return false;
+    }
+    if (d3(p, ca.from) > CHAIN_AHEAD_NEAR) return false;
+    const r = t.route, i0 = r.nodes.reduce((b, n, i) => (d3(n, p) < d3(r.nodes[b], p) ? i : b), 0);
+    const rest = r.nodes.slice(i0 + 1);
+    const restS = estimate([p, ...rest]) + rest.filter((n) => n.type === "ETHERWARP").length * warpPenalty();
+    if (ca.est - IT_CHAIN_EDGE_S >= restS) {
+      chainSkip(ca.from, opts.walk, "lost to the route in hand");
+      log("ROUTE", `IT chain from ${fmt(ca.from)}: ${ca.its} teleport(s) ~${ca.est.toFixed(1)}s, the rest of the route ~${restS.toFixed(1)}s is quicker`);
+      return false;
+    }
+    const goal = supportAt(opts.walk);
+    r.segs.splice(t.seg, r.segs.length - t.seg, { kind: "it", nodes: ca.nodes, target: goal, est: ca.est, chain: true, chainFrom: ca.from, skipChecked: true, itChecked: true, fallback: null });
+    log("ROUTE", `IT chain from ${fmt(ca.from)}: ${ca.its} teleport(s) ~${ca.est.toFixed(1)}s taken over the rest of the route ~${restS.toFixed(1)}s`);
+    return true;
+  }
+
+  // the warp about to be cast, as an IT seg with that warp as its fallback; null when the warp is needed: a climb,
+  // a long hop, a closed line or no ground under it, or the exact landing on the goal
+  function itInstead(sg, p) {
+    if (sg.startedAt || sg.tries || sg.stepTo) return null;
+    if (!itAt(p)) return Date.now() < t.itRetryAt && transmission.range() > 0 ? { why: "IT resting after a failure" } : null;
+    const n = sg.node, d = d3(p, n), up = n.y - p.y;
+    const r = t.route, last = !r.segs.slice(t.seg + 1).some((x) => x.kind === "warp" || x.kind === "it");
+    if (r.final && last && d3(n, opts.walk) <= IT_GOAL_KEEP) return { why: "the landing on the goal" };
+    if (d < IT_OPEN_MIN) return { why: `${d.toFixed(0)} out, a walk's job` };
+    const target = supportOf(n);
+    if (denNear(target)) return { why: "by the Goblin Queen's den: warps only" };
+    if (itPitNear(target) || blindBadAt(p, target)) return { why: "IT failed onto there this lobby" };
+    const keep = (it, how, end, noWalk) => ({ kind: "it", nodes: it, target: end ? supportOf(end) : target, walkOn: end && !noWalk ? { kind: "walk", nodes: [{ x: end.x, y: end.y, z: end.z, type: "WALK" }, { x: n.x, y: n.y, z: n.z, block: target, type: "WALK" }], skipChecked: true, itChecked: true } : null, est: it.filter((m) => m.type === "IT").length * IT_HOP_S * IT_PACE.ratio, how, skipChecked: true, itChecked: true, fallback: { kind: "warp", node: n, castAt: sg.castAt, itChecked: true, skipChecked: true } });
+    const flatNode = [{ x: n.x, y: n.y, z: n.z, block: target, type: "IT" }];
+    const teleports = Math.ceil(d / Math.max(1, transmission.range()));
+    const open = d <= IT_OPEN_MAX && up <= IT_OPEN_UP && -up <= IT_OPEN_DOWN && openHop(p, n);
+    if (open && manaLeft() >= teleports * IT_MANA + manaCost() && (!sg.skipWarp || teleports <= 1)) return keep(flatNode, "open ground");
+    // priced as one cast against the pieces it cuts: 11-18 22:40 goblin swapped a 55-block skip for 5 teleports
+    // (~2.7s), which stalled, and the warp after it froze the game 1.9s
+    if (sg.skipWarp) return { why: `skip-ahead's one warp (${teleports} teleport(s) as IT)` };
+    // polinex's own IT planner, asked while the piece before it ran: it routes round what a straight line can't
+    if (up > IT_UP_MAX) return { why: `${up.toFixed(0)} up, a warp's climb` };
+    const pl = sg.itPlan;
+    if (!pl) return { why: open ? "mana" : `${d.toFixed(0)} out ${up >= 0 ? "+" : ""}${up.toFixed(0)}, line not open, no IT plan asked`, wait: !open };
+    if (!pl.done) return { why: `its IT plan hadn't come back in ${IT_PLAN_WAIT_MS}ms`, wait: true };
+    if (pl.why) return { why: `IT plan: ${pl.why}` };
+    if (d3(p, pl.from) > WARP_FROM_NEAR) return { why: "IT plan was from elsewhere" };
+    if (manaLeft() < pl.teleports * IT_MANA + manaCost()) return { why: "mana" };
+    // ending below the landing: no walk climbs back up, so only when the next piece casts from wherever we stand
+    if (pl.below) {
+      const nx = r.segs[t.seg + 1];
+      if (!nx || nx.kind === "walk" || nx.kind === "bare") return { why: `IT plan: lands ${(-pl.below).toFixed(1)} below, a walk on from the landing` };
+      // the next warp is cast, and its own IT asked, from where this one ends
+      if (nx.kind === "warp" && !nx.startedAt) Object.assign(nx, { castAt: { x: pl.end.x, y: pl.end.y, z: pl.end.z }, itPlan: null });
+      return keep(pl.nodes, `planned, ${pl.teleports} teleport(s), ending ${(-pl.below).toFixed(1)} below its landing, the next ${nx.kind === "it" ? "IT" : "warp"} cast from there`, pl.end, true);
+    }
+    return keep(pl.nodes, `planned, ${pl.teleports} teleport(s)${pl.end ? `, ending ${flat(pl.end, n).toFixed(1)} off and walking the rest` : ""}`, pl.end);
+  }
+
+  // asks polinex's IT planner about the warp in seg k while the piece before it runs, so the cast never waits on it
+  function prefetchIt(k) {
+    const sg = t.route.segs[k];
+    if (!sg || sg.kind !== "warp" || sg.itPlan || sg.startedAt) return;
+    const from = sg.castAt || t.route.nodes[0], n = sg.node;
+    const pl = (sg.itPlan = { done: false, at: Date.now(), from: { x: from.x, y: from.y, z: from.z } });
+    const r = t.route;
+    const last = !r.segs.slice(k + 1).some((x) => x.kind === "warp" || x.kind === "it");
+    if ((r.final && last && d3(n, opts.walk) <= IT_GOAL_KEEP) || d3(from, n) < IT_OPEN_MIN || n.y - from.y > IT_UP_MAX || from.y - n.y > IT_PLAN_DROP || flat(from, n) > MIX_HOP_FLAT) {
+      Object.assign(pl, { done: true, why: n.y - from.y > IT_UP_MAX ? `${(n.y - from.y).toFixed(0)} up, a warp's climb` : from.y - n.y > IT_PLAN_DROP ? `${(from.y - n.y).toFixed(0)} down, a warp's drop` : flat(from, n) > MIX_HOP_FLAT ? "too far" : "not asked" });
+      return;
+    }
+    askItPlan(pl, from, n, MIX_MAX_TELEPORTS);
+  }
+
+  // polinex's IT planner from `from` onto n's block, checked into pl: { nodes, teleports } or { why }
+  function askItPlan(pl, from, n, maxTeleports, onOk) {
+    const landing = supportOf(n);
+    if (denNear(landing) || denNear(from)) return void Object.assign(pl, { done: true, why: "by the Goblin Queen's den: warps only" });
+    pathq.submit({ owner, kind: "itahead", log, maxMs: IT_AHEAD_MS, priority: 1, start: () => transmission.findPathAsync(supportAt(from), landing, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q) => {
+      const steps = status === "found" && q ? Array.from(q.result() || []) : null;
+      pl.done = true;
+      if (!steps || !steps.length) return void (pl.why = status === "found" ? "no route" : status);
+      const teleports = steps.filter((st) => st.type === "TELEPORT" || st.type === "TELEPORT_AIR").length, end = steps[steps.length - 1];
+      const back = steps.some((st, j) => j > 0 && flat(st, n) > flat(steps[j - 1], n) + MIX_BACK);
+      if (!teleports) pl.why = "no teleport in it";
+      else if (teleports > maxTeleports) pl.why = `${teleports} teleports`;
+      else if (flat(end, n) > IT_LAND_LOOSE || end.y - n.y < -IT_LAND_BELOW || end.y - n.y > IT_LAND_ABOVE) pl.why = `lands off (${flat(end, n).toFixed(1)} flat, ${(end.y - n.y).toFixed(1)} up)`;
+      else if (back) pl.why = "turns back";
+      else {
+        const it = steps.map(itNode);
+        if (zones.vet(it, t.zones, from, false)) pl.why = "zone";
+        // ending a few off the landing: IT to where it ends, then walk the rest (16:59-17:19 goblin's king trip kept 3
+        // of its 5 warps for "lands off")
+        else Object.assign(pl, { nodes: it, teleports, below: end.y - n.y < -MIX_LAND_DY ? end.y - n.y : 0, end: flat(end, n) > MIX_LAND_FLAT || Math.abs(end.y - n.y) > MIX_LAND_DY ? itNode(end) : null });
+        if (!pl.why && onOk) onOk(pl);
+      }
+    } });
+  }
+
+  // where a piece leaves us, so the one after it can be planned from there
+  // about how long a piece has left from p: a walk at IT_WALK_BPS along its nodes, a warp ETHER_S, an IT its estimate
+  function pieceSecs(sg, p) {
+    if (!sg) return 0;
+    if (sg.kind === "warp") return ETHER_S;
+    if (sg.kind === "it") return sg.est || ETHER_S;
+    if (sg.kind !== "walk") return 0;
+    let len = 0, prev = p;
+    for (const n of sg.nodes) {
+      if (len === 0 && flat(n, p) <= NODE_REACHED) continue;
+      len += d3(prev, n);
+      prev = n;
+    }
+    return len / IT_WALK_BPS;
+  }
+
+  function segEnd(sg) {
+    if (!sg) return null;
+    if (sg.kind === "walk") return sg.nodes[sg.nodes.length - 1];
+    if (sg.kind === "warp") return sg.node;
+    if (sg.kind === "it" && sg.target) return { x: sg.target.x + 0.5, y: sg.target.y + 1, z: sg.target.z + 0.5 };
+    return null;
+  }
+
+  // the walk node an IT would take us to: the walk's end, or on the walk onto the goal the last node still
+  // POSITION_WALK out (walking into place stays a walk); -1 when that's under WALK_IT_MIN away
+  function walkItEnd(sg, k, from) {
+    const r = t.route, onto = r.final && k === r.segs.length - 1;
+    for (let j = sg.nodes.length - 1; j >= 0; j--) {
+      const n = sg.nodes[j];
+      if (onto && d3(n, opts.walk) < POSITION_WALK) continue;
+      // a walk on into jungle's bomb zone: IT to its edge, the walk inside stays a walk
+      // and into the Goblin Queen's den: IT to its edge, warps and short walks inside
+      if (zones.blocking(t.zones, n, "noLand") || castBlocked(n) || denNear(n)) continue;
+      return d3(from, n) >= WALK_IT_MIN ? j : -1;
+    }
+    return -1;
+  }
+
+  // a walk stretch (bob-ombed tunnels, open ground) asked of polinex's IT planner while the piece before it runs:
+  // 11-18 16:21 jungle walked 50 blocks of open ground in 2.6s before the temple
+  function prefetchWalkIt(k, from) {
+    const r = t.route, sg = r.segs[k];
+    if (!sg || sg.kind !== "walk" || sg.itPlan || sg.startedAt || r.manaWalk) return;
+    from = from || segEnd(r.segs[k - 1]);
+    if (!from) return;
+    const j = walkItEnd(sg, k, from);
+    const pl = (sg.itPlan = { done: false, at: Date.now(), from: { x: from.x, y: from.y, z: from.z }, j });
+    if (j < 0) return void Object.assign(pl, { done: true, quiet: true, why: "short" });
+    const n = sg.nodes[j], d = d3(from, n);
+    const walkS = estimate([from, ...sg.nodes.slice(0, j + 1)]);
+    pl.walkS = walkS;
+    if (walkS - itGuess(d) < WALK_IT_SAVE_S) return void Object.assign(pl, { done: true, quiet: true, why: "walking is about as quick" });
+    if (n.y - from.y > IT_UP_MAX || from.y - n.y > IT_PLAN_DROP) return void Object.assign(pl, { done: true, quiet: n.y - from.y > IT_UP_MAX, why: n.y - from.y > IT_UP_MAX ? `${(n.y - from.y).toFixed(0)} up` : `${(from.y - n.y).toFixed(0)} down` });
+    askItPlan(pl, from, n, Math.max(MIX_MAX_TELEPORTS, Math.ceil(d / Math.max(1, transmission.range())) + WALK_IT_EXTRA_TELEPORTS));
+  }
+
+  // the walk under way as IT onto its node j, the walk kept as the fallback, the rest of it (into place) walked after
+  function walkIt(sg, p) {
+    const pl = sg.itPlan;
+    if (!pl || !pl.done) return null;
+    if (pl.why) return pl.quiet ? null : { why: `IT plan: ${pl.why}` };
+    if (d3(p, pl.from) > WARP_FROM_NEAR) return { why: "IT plan was from elsewhere" };
+    if (!itAt(p)) return null;
+    if (manaLeft() < pl.teleports * IT_MANA + manaCost()) return { why: "mana" };
+    const n = sg.nodes[pl.j], target = supportOf(n);
+    if (itPitNear(target)) return { why: "IT failed onto there this lobby" };
+    const head = sg.nodes.slice(0, pl.j + 1), rest = sg.nodes.slice(pl.j + 1);
+    const it = { kind: "it", nodes: pl.nodes, target, est: pl.teleports * IT_HOP_S * IT_PACE.ratio, skipChecked: true, itChecked: true, fallback: { kind: "walk", nodes: head, skipChecked: true, itChecked: true } };
+    return { segs: rest.length ? [it, { kind: "walk", nodes: rest, skipChecked: true, itChecked: true }] : [it], d: d3(p, n), teleports: pl.teleports, walkS: pl.walkS, rest: rest.length };
+  }
+
+  // true while the cast waits for polinex's native planner to come free (nothing new starts meanwhile)
+  function holdCast(sg) {
+    const now = Date.now();
+    const sl = typeof pathq.slow === "function" ? pathq.slow() : null;
+    if (typeof pathq.probeAt === "function") pathq.probeAt(sl ? sg.support || sg.target || null : null);
+    const what = pathq.busy() || (sl ? `the native planner (slow ${((now - sl.since) / 1000).toFixed(1)}s: ${sl.why})` : null);
+    if (what && !sg.holdAt) sg.holdAt = now;
+    if (what && now - sg.holdAt < (sl ? CAST_SLOW_MAX_MS : CAST_HOLD_MAX_MS)) {
+      sg.holdWhat = what;
+      pathq.hold(CAST_HOLD_TICK_MS);
+      return true;
+    }
+    if (sg.holdAt && !sg.holdLogged) {
+      sg.holdLogged = true;
+      const ms = now - sg.holdAt;
+      t.acct.holds = (t.acct.holds || 0) + 1;
+      t.acct.holdMs = (t.acct.holdMs || 0) + ms;
+      log("ROUTE", `cast ${what ? `went ahead after ${ms}ms, the planner still busy with ${what}` : `waited ${ms}ms for the planner to finish ${sg.holdWhat}`}`);
+    }
+    return false;
+  }
+
+  // a cast call that held the game thread: the landing timeout counts from when it came back
+  function slowCall(sg, name, t0) {
+    const ms = Date.now() - t0;
+    if (ms < SLOW_CALL_MS) return;
+    if (sg.startedAt) sg.startedAt += ms;
+    t.acct.frozen = (t.acct.frozen || 0) + ms;
+    const sl = typeof pathq.slow === "function" ? pathq.slow() : null;
+    log("WARN", `${name} held the game thread ${ms}ms (planner: ${pathq.busy() || (sl ? `slow since ${((Date.now() - sl.since) / 1000).toFixed(1)}s ago, ${sl.why}` : "nothing of ours")})`);
+    if (ms >= NATIVE_FREEZE_MS && typeof pathq.markSlow === "function") {
+      pathq.markSlow(`${name} held the game thread ${ms}ms`);
+      pathq.hold(CAST_HOLD_TICK_MS);
+    }
+  }
+
   function itSeg(sg, p) {
     if (!sg.startedAt) {
+      if (holdCast(sg)) return "moving";
       sg.startedAt = Date.now();
       sg.itFrom = p;
       const g = sg.target;
-      if (!transmission.travelTo(g.x, g.y, g.z)) return itSegFail(sg, "instant transmission wouldn't start");
-      log("ROUTE", `instant transmission onto (${g.x}, ${g.y}, ${g.z}) from ${fmt(p)}: ${sg.nodes ? sg.nodes.length : t.route.its} teleport(s), ~${(sg.est || t.route.est).toFixed(1)}s, ${manaNote()}`);
+      const t0 = Date.now();
+      const ok = transmission.travelTo(g.x, g.y, g.z);
+      slowCall(sg, "transmission.travelTo", t0);
+      if (!ok) return itSegFail(sg, "instant transmission wouldn't start");
+      log("ROUTE", `instant transmission onto (${g.x}, ${g.y}, ${g.z}) from ${fmt(p)}: ${sg.nodes ? sg.nodes.filter((m) => m.type === "IT").length : t.route.its} teleport(s), ~${(sg.est || t.route.est).toFixed(1)}s, ${manaNote()}`);
       return "moving";
     }
     if (d3(p, sg.itFrom) > 2) t.usedIt = true;
     if (transmission.failed()) return itSegFail(sg, "instant transmission gave up");
-    // 11-11 goblin: a 0.8s mixed hop ran 7.1s before polinex gave up, then its warp landed at once
-    const limit = IT_SEG_MIN_MS + (sg.est || t.route.est) * IT_SEG_SLACK * 1000;
-    if (!transmission.finished() && Date.now() - sg.startedAt > limit) return itSegFail(sg, `instant transmission still going after ${(limit / 1000).toFixed(1)}s`);
-    if (!transmission.finished()) return "moving";
-    learnItPace(sg);
-    // kept like a warp: one IT node on where it really landed, replayed by asking transmission for that spot again
-    // (11-14: no divan trip was ever kept for its IT legs, every one was planned afresh, 8-24s)
-    if (d3(p, sg.itFrom) > 2) t.executed.push({ x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type: "IT" });
+    // nothing of ours starts on the native side until the first teleport: polinex's own IT routing waits behind it
+    // (11-19: 14 never-moved IT starts had our chainahead/next query running)
+    if (!sg.teleported && sg.lastP && d3(p, sg.lastP) > IT_JUMP) sg.teleported = true;
+    if (!sg.teleported) pathq.hold(CAST_HOLD_TICK_MS);
+    const tickAt = Date.now(), held = !sg.teleported && pathq.busy() && (sg.busyMs || 0) < IT_BUSY_MAX_MS;
+    if (held && sg.lastTickAt) {
+      const dt = tickAt - sg.lastTickAt;
+      sg.busyMs = (sg.busyMs || 0) + dt;
+      sg.startedAt += dt;
+      if (sg.bestAt) sg.bestAt += dt;
+    }
+    sg.lastTickAt = tickAt;
+    sg.lastP = p;
     const feet = { x: sg.target.x + 0.5, y: sg.target.y + 1, z: sg.target.z + 0.5 }, off = flat(p, feet), low = feet.y - p.y;
+    // judged on getting closer, not the planned teleport count: 11-18 16:36 divan's +7 hop teleported every ~0.25s
+    // and was cut off at 2.4s still closing; 16:34 goblin's never teleported, walked off sideways, and took 2.4s to drop
+    // closing in over the ground counts too: 11-18 21:24 bal's drop down the shaft rose 14 on its first hop (further
+    // away in 3d while 16 nearer flat) and was cut off at 0.9s, then the warp onto the hidden landing took 2.5s
+    const dNow = d3(p, feet), fNow = flat(p, feet), now = Date.now();
+    if (sg.bestD === undefined || dNow < sg.bestD - IT_PROGRESS || fNow < sg.bestF - IT_PROGRESS) {
+      sg.bestD = Math.min(dNow, sg.bestD === undefined ? Infinity : sg.bestD);
+      sg.bestF = Math.min(fNow, sg.bestF === undefined ? Infinity : sg.bestF);
+      sg.bestAt = now;
+    }
+    if ((sg.chain || t.route.chain) && !transmission.finished()) {
+      const why = chainCramped(sg, p, now);
+      if (why) return chainHandOff(sg, p, why);
+    }
+    // standing on the target is the end: polinex says finished a tick later (11-18 goblin, every piece)
+    const there = !sg.chain && !t.route.chain && off <= IT_THERE_FLAT && Math.abs(low) <= IT_LAND_LOW && d3(p, sg.itFrom) >= IT_NO_MOVE;
+    if (there && !transmission.finished()) transmission.stop();
+    else if (!transmission.finished()) {
+      const stallMs = Math.max(sg.chain || t.route.chain ? IT_CHAIN_STALL_MS : IT_STALL_MS, sg.teleported ? 0 : IT_FIRST_MS);
+      if (now - sg.bestAt > stallMs) return itSegFail(sg, `instant transmission stopped getting closer (${dNow.toFixed(1)} out for ${(stallMs / 1000).toFixed(1)}s)`);
+      const limit = IT_SEG_MIN_MS + Math.max((sg.est || t.route.est) * IT_SEG_SLACK * 1000, d3(sg.itFrom, feet) * IT_SEG_MS_PER_BLOCK);
+      if (now - sg.startedAt > limit) return itSegFail(sg, `instant transmission still going after ${(limit / 1000).toFixed(1)}s`);
+      return "moving";
+    }
+    // 11-18 bal: 3 short of the stand polinex finished at once without a teleport and the 4-block landing check called
+    // it landed, 23 casts in 3.3s
+    if (d3(p, sg.itFrom) < IT_NO_MOVE && d3(p, feet) > END_REACHED) return itSegFail(sg, "instant transmission ended without moving");
+    learnItPace(sg);
+    // kept like a warp: one IT node, replayed by asking transmission for that spot again (11-14: no divan trip was ever
+    // kept for its IT legs, every one was planned afresh, 8-24s). one that landed on its target is kept as the target:
+    // bal's shaft drop onto (471, 61, 545) took 1.1-1.2s, replayed onto where it stood, (473, 61, 544), 3.8s twice
+    const onTarget = off <= IT_LAND_FLAT && low <= IT_LAND_LOW;
+    const landed = d3(p, sg.itFrom) > 2 && keptItNode(p, onTarget ? { ...feet, block: { x: sg.target.x, y: sg.target.y, z: sg.target.z }, type: "IT" } : { x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type: "IT" });
+    if (landed) t.executed.push(landed);
+    // a near-miss plan that landed on its warp's own spot after all: that's arrived, the walk on is dropped (11-18 20:24
+    // goblin landed on the warp's block, was judged 2 off the plan's end, jumped toward it and fell 21 into a pit)
+    const own = sg.walkOn && sg.walkOn.nodes[sg.walkOn.nodes.length - 1].block;
+    if (own && (off > IT_LAND_FLAT || low > IT_LAND_LOW)) {
+      const ownFeet = { x: own.x + 0.5, y: own.y + 1, z: own.z + 0.5 };
+      if (flat(p, ownFeet) <= IT_LAND_FLAT && ownFeet.y - p.y <= IT_LAND_LOW) {
+        if (t.route.segs[t.seg + 1] === sg.walkOn) t.route.segs.splice(t.seg + 1, 1);
+        log("ROUTE", `instant transmission landed on its warp's own spot ${fmt(ownFeet)}, not the plan's end: going on from here`);
+        return advance();
+      }
+    }
     if (off > IT_LAND_FLAT || low > IT_LAND_LOW) {
       if (low > IT_LAND_LOW && !itPitNear(sg.target)) IT_PITS.push({ x: sg.target.x, y: sg.target.y, z: sg.target.z });
+      // a low landing with its warp in hand warps on, not jumps: 11-20 12:47 bal jumped from 2 off, 1 below by the
+      // nucleus and fell 16 (~7s back up); the route keeps the warp, not the short IT
+      if (low > IT_LAND_LOW && sg.fallback && sg.fallback.kind === "warp") {
+        if (landed && t.executed[t.executed.length - 1] === landed) t.executed.pop();
+        if (sg.walkOn && t.route.segs[t.seg + 1] === sg.walkOn) t.route.segs.splice(t.seg + 1, 1);
+        log("ROUTE", `instant transmission ended ${off.toFixed(1)} off and ${low.toFixed(1)} below ${fmt(feet)} at ${fmt(p)}: etherwarping onto ${fmt(supportOf(sg.fallback.node))} from here, no instant transmission onto there again this lobby`);
+        t.route.segs[t.seg] = { ...sg.fallback, castAt: { x: p.x, y: p.y, z: p.z } };
+        return "moving";
+      }
       log("ROUTE", `instant transmission ended ${off.toFixed(1)} off and ${low.toFixed(1)} below ${fmt(feet)} at ${fmt(p)}, jumping toward it${low > IT_LAND_LOW ? "; no instant transmission onto there again this lobby" : ""}`);
       startNudge(p, feet);
       return "moving";
     }
-    return advance();
+    return advanceIntoIt();
+  }
+
+  function noteLandingMiss(L) {
+    const m = LANDING_MISSES.find((q) => q.x === L.x && q.y === L.y && q.z === L.z) || (LANDING_MISSES.push({ x: L.x, y: L.y, z: L.z, n: 0 }), LANDING_MISSES[LANDING_MISSES.length - 1]);
+    if (++m.n !== LANDING_MISS_MAX) return;
+    zones.learnRefusal(null, L);
+    refreshZones(true);
+    log("PLAN", `no landing on ${fmt(L)} ${world.blockAt(L.x, L.y, L.z)} ${m.n} times this lobby: not landed on again here`);
+  }
+
+  // the next IT piece starts in the tick this one lands, not the one after: each piece waited ~0.5s for its first
+  // cast (11-18 log), a tick of it ours
+  function advanceIntoIt() {
+    const res = advance();
+    const nx = res === "moving" && t.mode === "run" && t.route ? t.route.segs[t.seg] : null;
+    if (!nx || nx.kind !== "it" || nx.startedAt) return res;
+    t.acct.sameTick = (t.acct.sameTick || 0) + 1;
+    return runTick();
+  }
+
+  // where a chain's plan turns cramped (a long run of walk steps), or how it's going slow: null while it's open
+  function chainCramped(sg, p, now) {
+    if (sg.crampAt === undefined) {
+      const nodes = sg.nodes || t.route.nodes;
+      sg.crampAt = null;
+      for (let i = 1; i + CHAIN_CRAMP_WALKS <= nodes.length; i++) {
+        if (nodes.slice(i, i + CHAIN_CRAMP_WALKS).every((n) => n.type === "WALK") && d3(nodes[i], opts.walk) > IT_SHORT && d3(nodes[i], sg.itFrom || nodes[0]) > CHAIN_CRAMP_SKIP) {
+          sg.crampAt = nodes[i];
+          break;
+        }
+      }
+      sg.paceMarks = [];
+    }
+    if (sg.crampAt && d3(p, sg.crampAt) <= CHAIN_CRAMP_NEAR) return `its plan walks ${CHAIN_CRAMP_WALKS}+ steps from ${fmt(sg.crampAt)} (cramped)`;
+    const marks = sg.paceMarks, d = d3(p, opts.walk);
+    marks.push({ at: now, d });
+    while (marks.length > 1 && now - marks[0].at > CHAIN_SLOW_MS) marks.shift();
+    if (now - sg.startedAt > CHAIN_SLOW_MS + 500 && now - marks[0].at >= CHAIN_SLOW_MS - 100) {
+      const bps = (marks[0].d - d) / ((now - marks[0].at) / 1000);
+      if (bps < CHAIN_SLOW_BPS) return `closing ${bps.toFixed(1)} b/s over ${(CHAIN_SLOW_MS / 1000).toFixed(1)}s (cramped)`;
+    }
+    return null;
+  }
+
+  // a chain ended where it got cramped: kept as an IT leg to here, then the trip plans on from here with IT still on
+  function chainHandOff(sg, p, why) {
+    transmission.stop();
+    learnItPace(sg);
+    // the chain stops mid-air after a teleport: keep the floor under it, or the next trip forgets the route
+    // (11-20 precursor, 4 trips: landing (568, 120, 564) "isn't floor any more", standing at y 120.31)
+    const floor = d3(p, sg.itFrom) > 2 ? floorUnder(p) : null;
+    if (floor) t.executed.push({ x: p.x, y: floor.y + 1, z: p.z, block: floor, type: "IT" });
+    // no chain asked again from the cramped spot this lobby; IT stays on for the hops from here
+    chainSkip(p, opts.walk, "cramped");
+    log("ROUTE", `IT chain ended at ${fmt(p)}, ${d3(p, opts.walk).toFixed(0)} out: ${why}; planning on from here`);
+    return fail(`IT chain handed off at ${fmt(p)}`, true);
   }
 
   function itSegFail(sg, why) {
@@ -3076,15 +3919,41 @@ module.exports = function createTravel(opts) {
       IT_PITS.push({ x: sg.target.x, y: sg.target.y, z: sg.target.z });
       log("ROUTE", `instant transmission fell ${fell.toFixed(0)} on its way to ${fmt(sg.target)}: no instant transmission onto there again this lobby`);
     }
+    // a deep drop is a fall: the next round warps back up to where the piece began first (11-20 00:03 precursor fell
+    // 11 into a cave at (544, 82, 553) and planned from there for ~20s)
+    if (fell > FALL_DY && sg.itFrom) t.fellFrom = { x: sg.itFrom.x, y: sg.itFrom.y, z: sg.itFrom.z, at: Date.now() };
     if (t.route.blind && sg.itFrom && sg.target && !blindBadAt(sg.itFrom, sg.target)) {
       BLIND_BAD.push({ from: { x: sg.itFrom.x, y: sg.itFrom.y, z: sg.itFrom.z }, goal: { x: sg.target.x, y: sg.target.y, z: sg.target.z } });
       log("ROUTE", `whole-trip instant transmission from ${fmt(sg.itFrom)} gave up: not tried from there to ${fmt(sg.target)} again this lobby`);
     }
+    const far = sg.itFrom && sg.target && d3(sg.itFrom, sg.target) > IT_CHAIN_HOP_FAR;
+    if (!sg.fallback && (t.route.chain || sg.chain || far)) {
+      const start = sg.chainFrom || t.route.chainFrom || sg.itFrom;
+      if (start) chainSkip(start, opts.walk, "gave up");
+      // a kept route whose long IT leg gave up is forgotten; one where the chain was only taken on the way isn't
+      const forget = t.route.mem && !sg.chain;
+      if (forget) routemem.forget(t.route.mem);
+      log("ROUTE", `instant transmission chain from ${fmt(start)} gave up: not asked from there again this lobby${forget ? ", its kept route forgotten" : ""}`);
+    }
     if (!sg.fallback) return itFail(why);
     transmission.stop();
-    t.itRetryAt = Date.now() + IT_RETRY_MS;
-    log("ROUTE", `${why} on a mixed hop: etherwarping onto ${fmt(supportOf(sg.fallback.node))} instead`);
-    t.route.segs[t.seg] = { ...sg.fallback };
+    // the walk on from where a near-miss IT was to end goes with it: the warp lands on the spot itself
+    if (sg.walkOn && t.route.segs[t.seg + 1] === sg.walkOn) t.route.segs.splice(t.seg + 1, 1);
+    // the warp is in hand: that one spot is left to warps, not all IT for 15s (11-18 16:15 goblin: one 12-block hop
+    // gave up by the den and the next 7 warps all stayed warps)
+    t.itRetryAt = Date.now() + IT_MIXED_RETRY_MS;
+    const banned = sg.target && !itPitNear(sg.target);
+    if (banned) IT_PITS.push({ x: sg.target.x, y: sg.target.y, z: sg.target.z });
+    // the hand-off goes on from where the IT left us: past its landing already, the route carries on without the warp;
+    // otherwise the warp is cast from here, never walked back to the old cast spot (16:34 goblin stepped back 2.2)
+    const here = player.pos(), moved = sg.itFrom && d3(here, sg.itFrom) > 2;
+    if (sg.fallback.kind === "warp" && moved && d3(here, opts.walk) + IT_PAST_LANDING < d3(sg.fallback.node, opts.walk)) {
+      log("ROUTE", `${why} on a mixed hop, already ${(d3(sg.fallback.node, opts.walk) - d3(here, opts.walk)).toFixed(0)} past its landing: going on from here without the warp${banned ? ", no IT onto there again this lobby" : ""}`);
+      return advance();
+    }
+    const back = sg.fallback.kind === "walk" ? `walking it instead` : `etherwarping onto ${fmt(supportOf(sg.fallback.node))} from here instead`;
+    log("ROUTE", `${why} on a mixed hop: ${back}${banned ? ", no IT onto there again this lobby" : ""}`);
+    t.route.segs[t.seg] = sg.fallback.kind === "warp" && moved ? { ...sg.fallback, castAt: { x: here.x, y: here.y, z: here.z } } : { ...sg.fallback };
     return "moving";
   }
 
@@ -3094,6 +3963,18 @@ module.exports = function createTravel(opts) {
   }
 
   function learnItPace(sg) {
+    if (sg.chain || t.route.chain) {
+      const nodes = sg.nodes || t.route.nodes, from = sg.itFrom || nodes[0];
+      const took = (Date.now() - sg.startedAt) / 1000, here = player.pos();
+      const covered = Math.max(0, Math.min(1, (d3(from, opts.walk) - d3(here, opts.walk)) / Math.max(1, d3(from, opts.walk))));
+      const base = chainBase(from, nodes) * covered;
+      if (covered < CHAIN_LEARN_MIN || base <= 0) return;
+      const ratio = Math.max(CHAIN_PACE_MIN, Math.min(IT_PACE_MAX, took / base));
+      CHAIN_PACE.ratio = Math.max(CHAIN_PACE_MIN, CHAIN_PACE.runs ? CHAIN_PACE.ratio * 0.7 + ratio * 0.3 : ratio);
+      CHAIN_PACE.runs++;
+      log("LEARN", `IT chain took ${took.toFixed(1)}s for ~${base.toFixed(1)}s at the hop rate, chain pace x${CHAIN_PACE.ratio.toFixed(2)} over ${CHAIN_PACE.runs} run(s)`);
+      return;
+    }
     const pace = t.route.blind ? IT_BLIND_PACE : IT_PACE;
     const took = (Date.now() - sg.startedAt) / 1000, planned = (sg.est || t.route.est) / pace.ratio;
     if (planned <= 0) return;
@@ -3132,6 +4013,15 @@ module.exports = function createTravel(opts) {
     a.warpMax = Math.max(a.warpMax, ms);
   }
 
+  // native queries started since q0 (every owner's: goblin's den route runs beside the trip), by kind
+  function queryNote(q0) {
+    const q = pathq.stats();
+    if (!q0) return `${q.started} native queries`;
+    const kinds = Object.entries(q.kinds).map(([k, n]) => [k, n - (q0.kinds[k] || 0)]).filter(([, n]) => n > 0).sort((x, y) => y[1] - x[1]);
+    const cut = q.cancelled - q0.cancelled, late = q.timeouts - q0.timeouts;
+    return `${q.started - q0.started} native queries${kinds.length ? ` (${kinds.map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}${cut ? `, ${cut} cancelled running` : ""}${late ? `, ${late} timed out` : ""}`;
+  }
+
   function tripLine(result) {
     if (!t || t.acct.logged) return;
     account();
@@ -3140,7 +4030,7 @@ module.exports = function createTravel(opts) {
     const secs = (ms) => `${(ms / 1000).toFixed(1)}s`;
     const parts = Object.entries(a.ms).filter(([, ms]) => ms >= 50).sort((x, y) => y[1] - x[1]).map(([k, ms]) => `${k} ${secs(ms)}`);
     const warps = a.warps ? `; ${a.warps} warp(s) avg ${(a.warpMs / a.warps / 1000).toFixed(2)}s, longest ${(a.warpMax / 1000).toFixed(2)}s` : "";
-    log("TRIP", `${result} after ${secs(Date.now() - t.startedAt)}, ${a.fromD.toFixed(0)} -> ${opts.distance().toFixed(0)} out: ${parts.join(", ") || "no time"}${warps}; ${a.routes} route(s), ${a.noRoute} no-route round(s)${a.skips ? `, ${a.skips} skip-ahead(s)` : ""}`);
+    log("TRIP", `${result} after ${secs(Date.now() - t.startedAt)}, ${a.fromD.toFixed(0)} -> ${opts.distance().toFixed(0)} out: ${parts.join(", ") || "no time"}${warps}; ${a.routes} route(s), ${a.noRoute} no-route round(s)${a.skips ? `, ${a.skips} skip-ahead(s)` : ""}${a.pins ? `, ${a.pins} corner step(s)` : ""}${a.sameTick ? `, ${a.sameTick} IT hand-off(s) in the landing tick` : ""}${a.frozen ? `; game thread held ${secs(a.frozen)} in casts` : ""}${a.holds ? `; ${a.holds} cast(s) waited ${secs(a.holdMs)} for the planner` : ""}; ${queryNote(a.q0)}`);
     TRIPS.trips++;
     for (const [k, ms] of Object.entries(a.ms)) TRIPS.ms[k] = (TRIPS.ms[k] || 0) + ms;
     TRIPS.warps += a.warps;
@@ -3152,10 +4042,58 @@ module.exports = function createTravel(opts) {
   function runTick() {
     const sg = t.route.segs[t.seg];
     const p = player.pos();
+    // a fresh look running long gives up while it moves, not only when it next plans (17:24 goblin: a 35-block walk
+    // started 0.1s short of the cutoff, and the look ran 22.7s against the kept route's 9.3s)
+    if (t.exploring && Date.now() - (t.exploreCheckAt || 0) > EXPLORE_CHECK_MS) {
+      t.exploreCheckAt = Date.now();
+      const lost = exploreLost();
+      if (lost) {
+        // off for the rest of the trip: still on, every route planned after it was dropped too, 0.5s apart for 5s
+        // (11-19 15:26, 16:14 goblin)
+        t.exploring = false;
+        t.exploreBack = true;
+        return fail(`the fresh look ${lost}, behind the kept route`);
+      }
+    }
     if (checkManaBack(sg, p)) return "moving";
     if (!sg.startedAt && !sg.skipChecked) {
       sg.skipChecked = true;
       if (skipAhead(p)) return "moving";
+    }
+    // matched by where we stand, not the index: a near-miss hop's walk dropped on a failure shifts the pieces after it
+    if (!sg.startedAt && t.chainAhead && t.seg >= t.chainAhead.k && takeChainAhead(p)) return "moving";
+    if (sg.kind === "warp" && !sg.itChecked) {
+      let it = itInstead(sg, p);
+      // a route's first warp had nothing before it to ask during: its IT plan gets a short wait (~140ms typical)
+      if (it && it.wait) {
+        if (!sg.itPlan) prefetchIt(t.seg);
+        if (sg.itPlan && !sg.itPlan.done && Date.now() - sg.itPlan.at < IT_PLAN_WAIT_MS) return "moving";
+        it = itInstead(sg, p);
+      }
+      sg.itChecked = true;
+      if (it && it.kind) {
+        t.route.segs.splice(t.seg, 1, it, ...(it.walkOn ? [it.walkOn] : []));
+        log("ROUTE", `instant transmission instead of the warp onto ${fmt(it.target)}: ${d3(p, sg.node).toFixed(0)} out, ${it.how}, the warp kept in case it gives up`);
+        return "moving";
+      }
+      if (it) log("ROUTE", `staying a warp, ${fmt(supportOf(sg.node))}: ${it.why}`);
+    }
+    if (sg.kind === "walk" && !sg.itChecked && !sg.startedAt && itAt(p)) {
+      if (!sg.itPlan) prefetchWalkIt(t.seg, t.seg === 0 ? p : null);
+      if (sg.itPlan && !sg.itPlan.done && Date.now() - sg.itPlan.at < IT_PLAN_WAIT_MS) return "moving";
+      sg.itChecked = true;
+      const w = walkIt(sg, p);
+      if (w && w.segs) {
+        t.route.segs.splice(t.seg, 1, ...w.segs);
+        log("ROUTE", `instant transmission instead of walking ${w.d.toFixed(0)} (~${w.walkS.toFixed(1)}s walk): ${w.teleports} teleport(s) onto ${fmt(w.segs[0].target)}${w.rest ? `, then ${w.rest} node(s) walked into place` : ""}, the walk kept in case it gives up`);
+        return "moving";
+      }
+      if (w) log("ROUTE", `staying a walk to ${fmt(sg.nodes[sg.nodes.length - 1])}: ${w.why}`);
+    }
+    if (itAt(p)) {
+      prefetchIt(t.seg + 1);
+      prefetchWalkIt(t.seg + 1);
+      prefetchChain();
     }
     if (sg.kind === "walk" && shortcutNext(p)) return "moving";
     if (sg.kind === "warp") warpTickAt = Date.now();
@@ -3201,6 +4139,7 @@ module.exports = function createTravel(opts) {
     t.mode = "native";
     t.usedNative = true;
     t.nativeAt = Date.now();
+    t.nativeFromD = opts.distance();
     log("TRAVEL", `no route of our own after ${t.rounds} rounds and no zone near, handing over to etherwarp.pathfindTo ${opts.distance().toFixed(1)} out`);
   }
 
@@ -3220,6 +4159,17 @@ module.exports = function createTravel(opts) {
       log("WARN", `server says "You cannot use this item here!" at ${fmt(player.pos())} during etherwarp.pathfindTo`);
       return "moving";
     }
+    // 11-20 06:44 divan: it took us from 57 out back to 103 out (aimed at a far landing), and the trip never recovered
+    if (opts.distance() > t.nativeFromD + NATIVE_BACK_MAX) {
+      etherwarp.stop();
+      release();
+      t.nativeFails++;
+      log("WARN", `etherwarp.pathfindTo took us ${(opts.distance() - t.nativeFromD).toFixed(0)} further out (${opts.distance().toFixed(1)}, from ${t.nativeFromD.toFixed(1)}): stopped, planning again here`);
+      if (t.nativeFails >= NATIVE_TRIES) return "the etherwarp planner couldn't get there";
+      t.mode = "plan";
+      t.rounds = 0;
+      return "moving";
+    }
     if (etherwarp.pathfindTo(l.x, l.y, l.z, { budgetMs: PLANNER_BUDGET_MS })) {
       release();
       log("TRAVEL", `etherwarp.pathfindTo reports arrival at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out`);
@@ -3231,6 +4181,7 @@ module.exports = function createTravel(opts) {
     etherwarp.stop();
     if (opts.nextLanding && opts.nextLanding()) {
       log("WARN", `etherwarp.pathfindTo gave up on that landing (failed=${failed}, pathfindFailed=${pathfindFailed}), trying ${fmt(opts.landing())}`);
+      t.nativeFromD = Math.min(t.nativeFromD, opts.distance());
       return "moving";
     }
     t.nativeFails++;
@@ -3246,6 +4197,10 @@ module.exports = function createTravel(opts) {
     const on = walkOnly();
     if (on === t.walkOnly) return;
     t.walkOnly = on;
+    if (on && !t.zoneEntry) {
+      const cur = t.mode === "run" && t.route ? t.route.segs[t.seg] : null;
+      t.zoneEntry = { at: cur && cur.kind === "walk" && cur.startedAt ? cur.startedAt : Date.now(), n: t.executed.length };
+    }
     const zn = castBlocked(player.pos());
     log("TRAVEL", on ? `walk only from ${fmt(player.pos())}${zn ? ` (inside ${zn.name})` : ""}` : `etherwarp allowed again at ${fmt(player.pos())}`);
     if (!on) return;
@@ -3275,12 +4230,14 @@ module.exports = function createTravel(opts) {
         if (zn) return fail(`the zones changed: the whole-trip instant transmission now passes within ${IT_BLIND_CLEAR} of ${zn.name}`);
       }
     }
-    const bad = zones.vet(left, t.zones, player.pos(), !r.final);
+    // a kept route got through its dead ends once, and vetKept let them pass: 11-18 goblin dropped one cut to its big
+    // warps for that 3s in, then spent ~10s finding a way
+    const bad = zones.vet(left, t.zones, player.pos(), !r.final && r.kind !== "replay");
     if (bad) fail(`the zones changed: ${bad.why}`);
   }
 
   function checkAvoided() {
-    if (opts.allowQueenDen) return;
+    if (opts.allowQueenDen || t.leavingDen) return;
     const p = player.pos();
     // the queen's circle now stops 30 above and below her point: say so if that lets a route into her den
     if (!t.denSeen && /goblin queen'?s den/i.test(zones.sidebarArea())) {
@@ -3291,6 +4248,62 @@ module.exports = function createTravel(opts) {
     log("WARN", `in ${zones.sidebarArea()} at ${fmt(p)} on the way to ${fmt(opts.walk)}, keeping out of it from now on`);
     refreshZones(true);
     recheckRoute();
+  }
+
+  // a trip that arrived slowly on a kept route gets its start studied for later trips: the planners asked with a far
+  // bigger budget while no trip runs (11-19 goblin: off /warp nucleus every 400ms query timed out in the native slow
+  // spell, so the kept 300-block zigzag for 196 straight always won and was kept again). a route found that beats
+  // the kept one is kept beside it; replayed and failed, it's forgotten like any kept route
+  function studyLater(ms) {
+    const from = t.executed[0], goal = { x: opts.walk.x, y: opts.walk.y, z: opts.walk.z };
+    if (!from) return;
+    // a trip that ends in a walk-only zone (the Jungle Temple's bomb zone) is studied up to where the zone began, the
+    // walk inside kept as walked: whole-trip studies always cast into the zone (11-19: every jungle study refused)
+    const w = t.zoneEntry && t.zoneEntry.n > 1 ? t.zoneEntry : null;
+    const edge = w ? t.executed[w.n - 1] : null;
+    const tail = w ? t.executed.slice(w.n) : null, tailMs = w ? Date.now() - w.at : 0;
+    const to = edge ? { x: edge.x, y: edge.y, z: edge.z } : goal;
+    const headMs = ms - tailMs;
+    const straight = d3(from, to);
+    if (straight < STUDY_MIN || headMs / 1000 <= straight / (t.studyBps || EXPLORE_BPS)) return;
+    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const key = `${lobby}|${Math.round(from.x / 4)},${Math.round(from.y / 4)},${Math.round(from.z / 4)}|${Math.round(goal.x)},${Math.round(goal.y)},${Math.round(goal.z)}${edge ? "|edge" : ""}`;
+    if (Date.now() - (STUDIED.get(key) || 0) < STUDY_AGAIN_MS) return;
+    STUDIED.set(key, Date.now());
+    const zonesNow = t.zones.slice(), start = { x: from.x, y: from.y, z: from.z };
+    log("PLAN", `study queued: the kept way from ${fmt(start)} took ${(headMs / 1000).toFixed(1)}s for ${straight.toFixed(0)} straight${edge ? ` to where the walk-only zone began ${fmt(edge)}` : ""}, asking the planners again while no trip runs`);
+    const rest = edge ? { nodes: tail, ms: tailMs } : null;
+    for (const kind of ["it", "ether"]) {
+      pathq.submit({ owner: "study", kind: `study ${kind}`, log, idleOnly: true, long: true, priority: 5, maxMs: STUDY_QUERY_MS,
+        start: () => (kind === "it" ? transmission : etherwarp).findPathAsync(supportAt(start), supportAt(to), { budgetMs: STUDY_BUDGET_MS }),
+        onDone: (status, q, qms) => studied(kind, status, status === "found" && q ? Array.from(q.result() || []) : null, qms, start, goal, zonesNow, rest) });
+    }
+  }
+
+  // a study ends after its trip, when the module's own log may be shut: its lines go straight to the script log
+  const studyLog = (kind, msg) => {
+    try {
+      script.log(`[STUDY] ${kind} ${msg}`);
+    } catch (e) {}
+  };
+
+  function studied(kind, status, raw, qms, start, goal, zonesNow, rest) {
+    const log = studyLog;
+    if (!raw || !raw.length) return log("PLAN", `study (${kind === "it" ? "instant transmission" : "etherwarp"}) from ${fmt(start)}: ${status} after ${qms}ms`);
+    const head = kind === "it" ? [{ x: start.x, y: start.y, z: start.z, block: supportAt(start), type: "WALK" }, ...raw.map(itNode)] : [{ x: start.x, y: start.y, z: start.z, block: supportAt(start), type: "WALK" }, ...raw];
+    const nodes = rest ? head.concat(rest.nodes) : head;
+    const route = makeRoute(nodes, { kind, purpose: "study", target: goal, final: true, label: "studied route" }, start);
+    const bad = zones.vet(route.nodes, zonesNow, start, false);
+    // the walk inside the zone is priced at what it took, not the planner's estimate
+    const est = rest ? makeRoute(head, { kind, purpose: "study", target: goal, final: false, label: "studied route" }, start).est * STUDY_PESSIMISM + rest.ms / 1000 : route.est * STUDY_PESSIMISM;
+    const keptCost = routemem.bestCost(goal, start, GOAL_SLACK);
+    routemem.setWarpCost(warpPenalty());
+    const mine = routemem.cost({ nodes: route.nodes, ms: est * 1000 }, 0, 0);
+    const what = `study (${kind === "it" ? "instant transmission" : "etherwarp"}) from ${fmt(start)}: ${route.nodes.length} nodes, ${route.warps} warps, ${route.its} teleports, ~${est.toFixed(1)}s in ${qms}ms`;
+    if (bad) return log("PLAN", `${what}, not kept: ${bad.why}`);
+    if (keptCost !== null && mine * STUDY_BETTER >= keptCost) return log("PLAN", `${what}, not kept: ${mine.toFixed(1)}s against the kept way's ${keptCost.toFixed(1)}s`);
+    const kept = routemem.record(goal, route.nodes, Math.round(est * 1000));
+    log("PLAN", `${what}: ${kept ? `kept for later trips (${mine.toFixed(1)}s against ${keptCost === null ? "none kept" : `the kept way's ${keptCost.toFixed(1)}s`})` : `not kept: ${routemem.skipped()}`}`);
   }
 
   function keepRoute(ms, note) {
@@ -3330,7 +4343,7 @@ module.exports = function createTravel(opts) {
       release();
       const p = player.pos();
       t = { soft: {}, itRetryAt: 0, farSkip: new Set(), zones: [], zonesAt: 0, zonesKey: null, mode: "plan", planner: null, route: null, seg: 0, rounds: 0, widen: 0, retryAt: 0, misses: {}, softRejects: 0, relaxNext: false, edge: null, betterAt: 0, executed: [{ x: p.x, y: p.y, z: p.z, type: "WALK" }], warps: 0, coarse: null, next: null, nextTries: 0, usedNative: false, usedBare: false, bareAheadAt: 0, nativeAt: 0, nativeFails: 0, handFrom: undefined, handSlot: -1, droppedLogged: droppedUses, walkOnly: false, ticks: 0, bestD: Infinity, progressAt: Date.now(), startedAt: Date.now() };
-      t.acct = { at: Date.now(), pos: p, ms: {}, routes: 0, noRoute: 0, warps: 0, warpMs: 0, warpMax: 0, fromD: opts.distance(), logged: false };
+      t.acct = { at: Date.now(), pos: p, ms: {}, routes: 0, noRoute: 0, warps: 0, warpMs: 0, warpMax: 0, fromD: opts.distance(), logged: false, q0: pathq.stats() };
       refreshZones(true);
       t.walkOnly = walkOnly();
       terrain.keep(log);
@@ -3364,13 +4377,15 @@ module.exports = function createTravel(opts) {
         if (sg && sg.kind === "it" && sg.startedAt) {
           learnItPace(sg);
           const q = player.pos();
-          if (sg.itFrom && d3(q, sg.itFrom) > 2) t.executed.push({ x: q.x, y: q.y, z: q.z, block: { x: Math.floor(q.x), y: Math.floor(q.y - 0.2), z: Math.floor(q.z) }, type: "IT" });
+          const landed = sg.itFrom && d3(q, sg.itFrom) > 2 && keptItNode(q, { x: q.x, y: q.y, z: q.z, block: { x: Math.floor(q.x), y: Math.floor(q.y - 0.2), z: Math.floor(q.z) }, type: "IT" });
+          if (landed) t.executed.push(landed);
         }
         if (t.creep) endCreep();
         release();
         dropUses = false;
         itOff(owner, false, log, "arrived");
         keepRoute(ms);
+        studyLater(ms);
         forgetStalls();
         log("TRAVEL", `arrived at ${fmt(player.pos())} after ${(ms / 1000).toFixed(2)}s`);
         tripLine("arrived");
@@ -3389,6 +4404,19 @@ module.exports = function createTravel(opts) {
       else if (t.mode === "creep") res = creepTick();
       else if (t.mode === "wait" && Date.now() >= t.retryAt) t.mode = "plan";
       // planned mid-fall, a round starts from where we were, not where we land (20:30: 19 back, dropped)
+      if (t.mode === "plan" && t.planner && t.exploring && Date.now() - (t.exploreCheckAt || 0) > EXPLORE_CHECK_MS) {
+        t.exploreCheckAt = Date.now();
+        const lost = exploreLost();
+        if (lost) {
+          pathq.cancel(owner);
+          t.planner = null;
+          t.exploring = false;
+          t.exploreBack = true;
+          log("PLAN", `the fresh look ${lost}: planning stopped, back onto the kept route it looked past`);
+        }
+      }
+      if (t.nudgeFrom && Date.now() - t.nudgeFrom.at > NUDGE_FALL_MS) t.nudgeFrom = null;
+      if (t.nudgeFrom && t.mode !== "nudge" && player.onGround() && player.pos().y < t.nudgeFrom.y - FALL_DY) nudgeFell();
       const falling = t.fellAt && Date.now() - t.fellAt < FALL_LAND_MS && !player.onGround();
       if (t.mode === "plan" && !t.planner && !falling) startPlanner("main");
       if (res !== "moving") {

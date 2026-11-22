@@ -10,6 +10,17 @@ const logs = [];
 const m = { exports: {} };
 new Function("module", "exports", "require", fs.readFileSync(process.argv[2], "utf8"))(m, m.exports, () => ({}));
 const log = (k, msg) => logs.push(`${((now - 1e6) / 1000).toFixed(1)}s ${k} ${msg}`);
+// restore: a timer saved mid-respawn comes back the same in a fresh timer (a script reload), an unknown one doesn't
+if (process.argv[3] === "restore") {
+  const a = m.exports(log);
+  a.onChat("The boss looks weak and tired and retreats into the lava...");
+  now += 20000;
+  const snap = JSON.parse(JSON.stringify(a.snapshot()));
+  const b = m.exports(log);
+  console.log(`restored: ${b.restore(snap)}, before "${a.describe()}", after "${b.describe()}", fightable same: ${a.fightableAt() === b.fightableAt()}`);
+  console.log(`unknown restored: ${m.exports(log).restore(m.exports(log).snapshot())}`);
+  process.exit(0);
+}
 if (process.argv[3] === "learn") {
   const disk = {};
   const store = { get: (k) => (k in disk ? disk[k] : null), set: (k, v) => { disk[k] = v; } };

@@ -340,7 +340,9 @@ const ether = {
 };
 
 on("tick", () => {
-  pathq.pump();
+  // only a walk or warp of ours under way counts as a trip ticking: every tick did, and the idle-only route studies
+  // never started (11-19 16:32-16:48: 6 queued, none ran)
+  pathq.pump(W.state === "planning" || W.state === "following" || E.state !== "idle");
   stepWalk();
   stepEther();
 });

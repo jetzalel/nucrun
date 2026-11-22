@@ -21,7 +21,7 @@ else inv[process.env.GOBLIN_EGGINV ? 20 : 5] = { name: "Goblin Egg", id: "GOBLIN
 let held = 0;
 // GOBLIN_ROUTE: unset = nav.followPath throws (as it used to), the den is reached by shared travel;
 // "follow" = followPath works; "nuc" = followPath works and the planned route from the king makes a long detour, so
-// /warp nucleus wins; "nucoff" = same, with the Nucleus Shortcut setting off
+// /warp nucleus wins; "kingnone" = only the plan from the nucleus is found
 const ROUTE = process.env.GOBLIN_ROUTE || "";
 // GOBLIN_SILENT=n: the king ignores the first n clicks (tests the give -> approach retry)
 const SILENT = Number(process.env.GOBLIN_SILENT || 0);
@@ -72,7 +72,8 @@ global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) =
       for (let k = 1; k <= n; k++) nodes.push({ x: Math.round(a.x + (b.x - a.x) * k / n), y: Math.round(a.y + (b.y - a.y) * k / n), z: Math.round(a.z + (b.z - a.z) * k / n), type: "WALK" });
     }
     const ready = now + 300;
-    return { status: () => (now < ready ? "pending" : "found"), result: () => (now < ready ? null : nodes), error: () => null, cancel() {} };
+    const none = ROUTE === "kingnone" && !nucleus;
+    return { status: () => (now < ready ? "pending" : none ? "no_path" : "found"), result: () => (now < ready || none ? null : nodes), error: () => null, cancel() {} };
   },
   followPath: (nodes) => {
     if (!ROUTE) throw new Error("is not an enum class");
@@ -104,7 +105,7 @@ const C = load("crystal.js");
 const den = { transform: "rot 0", seat: { x: 518, y: 125, z: 616 }, aim: { x: 518.5, y: 126.5, z: 616.5 }, from: "scan" };
 let ended = null;
 const box = () => C.findBox("Amber", { min: BOX, what: "test den" });
-const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; }, { nucleusShortcut: () => ROUTE !== "nucoff", box });
+const r = createRunner(tracer, () => ({ x: 385, y: 97, z: 605, from: "king" }), () => den, (ok) => { ended = ok; }, { box });
 r.start();
 for (let i = 0; i < 20 * 120 && r.running(); i++) {
   now += 50; P.px = P.x; P.pz = P.z;

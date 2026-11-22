@@ -185,6 +185,9 @@ const OUTSIDE_BLIND_MS = 10000;
 const OUTSIDE_CHECK_MS = 3000;
 const OUTSIDE_MAX_MS = 120000;
 const OUTSIDE_BELOW_CAGE = 5;
+const OUTSIDE_NEAR = 5;
+const OUTSIDE_NEAR_DY = 3;
+const THIN_FLOOR = /pane|fence|wall|bars|chain|end_rod|lightning_rod/;
 const DIG_HALF_WIDTH = 1;
 const HOLE_REACH = 3;
 const HOLE_DEPTH = 12;
@@ -685,6 +688,8 @@ function noteOutside() {
   const bounds = run.bal.bounds;
   if ((bounds && skyblock.inArea(Array.from(bounds))) || inKhazad()) return;
   const landing = { x: Math.floor(p.x), y: Math.floor(p.y - 0.1), z: Math.floor(p.z) };
+  // the native planner can't stand on these, so a trip back there never ends (11-19 15:35: 26.6s round 304, 85, 400)
+  if (THIN_FLOOR.test(String(world.blockAt(landing.x, landing.y, landing.z)))) return;
   outsideSpot = { x: landing.x + 0.5, y: p.y, z: landing.z + 0.5, d, landing };
   log("OUTSIDE", `spot outside Khazad-dûm at ${fmt(outsideSpot)}, ${d.toFixed(0)} from his spawn`);
 }
@@ -1881,7 +1886,8 @@ const STEPS = {
           landing: () => spot.landing,
           landings: spot.hole ? () => holeRim(spot) : undefined,
           distance: () => Math.hypot(player.x() - spot.x, player.y() - spot.y, player.z() - spot.z),
-          arrived: () => Math.hypot(player.x() - spot.x, player.y() - spot.y, player.z() - spot.z) <= ARRIVED && player.onGround(),
+          // it's only somewhere to wait: near it and out of Khazad-dûm will do (15:35: 4.2 off for 26.6s, then dropped)
+          arrived: () => player.onGround() && (Math.hypot(player.x() - spot.x, player.y() - spot.y, player.z() - spot.z) <= ARRIVED || (!spot.hole && Math.hypot(player.x() - spot.x, player.z() - spot.z) <= OUTSIDE_NEAR && Math.abs(player.y() - spot.y) <= OUTSIDE_NEAR_DY && !inKhazad())),
         });
         run.trip.begin();
       }

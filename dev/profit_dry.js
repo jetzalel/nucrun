@@ -1,6 +1,6 @@
 // dry run of the governor's profit tracking (governor/profit.js): the nucleus loot bundle is credited to the macro
 // profit tracker, keys / apparatus / eggs used on a claim are charged, our own bal pet is credited, the divan's alloy
-// rng meter gets a share per run, and run profit is what each run's credits added minus its costs, kept across tracker
+// rng meter gets a share per run, bal shards are credited, skyhanni history is added once, and run profit is what each run's credits added minus its costs, kept across tracker
 // sessions and reloads. usage: node profit_dry.js <governor/profit.js>
 require("./fake_polinex");
 const fs = require("fs");
@@ -138,6 +138,46 @@ say("ALLOY! [MVP+] Steve just found a Divan's Alloy!");
 now += 3100;
 p.tick();
 ok("meter: natural drop credits the alloy and keeps the meter", alloyRow() === +(2 + 1 / 909).toFixed(6), alloyRow());
+
+// pets as hypixel sends them since 11-17, with the rarity word; bal shards off their own chat line
+const petsBefore = credited.length;
+say("§b[MVP§r§f+§r§b] Other§r§f §r§ehas obtained §r§a§r§7[Lvl 1] §6§lLEGENDARY §6Bal§r§e!");
+say("§b[MVP§r§f+§r§b] Steve§r§f §r§ehas obtained §r§a§r§7[Lvl 1] §5§lEPIC §5Bal§r§e!");
+say("§b[MVP§r§f+§r§b] Steve§r§f §r§ehas obtained §r§a§r§7[Lvl 1] §6§lLEGENDARY §6Bal§r§e!");
+say("§aYou caught §7x2 §5Bal §aShards§a!");
+say("§aYou caught a §5Bal §aShard!");
+console.log(`rarity pets and shards credited: ${credited.slice(petsBefore).join(", ")}`);
+
+// history: skyhanni's runs from before the lifetime, added once, priced at import, waiting for prices to load
+const HISTORY = {
+  player: "Steve", source: "skyhanni test", runs: 10,
+  items: [{ ids: ["TREASURITE"], count: 50 }, { ids: ["DIVAN_ALLOY"], count: 1 }, { ids: ["PREHISTORIC_EGG"], count: 3 }, { ids: ["SHARD_BAL", "ATTRIBUTE_SHARD_DEEP_TECHNIQUE;1"], count: 4 }, { ids: ["BAL;4"], count: 1, value: 70000 }],
+  costs: { JUNGLE_KEY: 10, PRECURSOR_APPARATUS: 10 },
+};
+const hstore = (file) => { const m = new Map(); return { m, get: (k) => m.get(k), set: (k, v) => m.set(k, v), readJson: (f) => (f === "nuc_history.json" ? file : null) }; };
+const hs = hstore(HISTORY);
+newSession();
+p = createProfit(tracker, log, () => on, hs);
+p.tick();
+ok("history: waits while a price is missing", p.lifetime().runs === 0, p.lifetime().runs);
+PRICES.TREASURITE = 100;
+PRICES["ATTRIBUTE_SHARD_DEEP_TECHNIQUE;1"] = 500;
+p.tick();
+// 50*100 + 909000 + 3*1000 + 4*500 + 70000 - 10*(2000+9000)
+ok("history: added once priced, the alt id and a file value used", p.lifetime().runs === 10 && p.lifetime().earned === 879000, `${p.lifetime().runs} ${p.lifetime().earned}`);
+p = createProfit(tracker, log, () => on, hs);
+p.tick();
+ok("history: not added again after a reload", p.lifetime().runs === 10, p.lifetime().runs);
+const other = hstore({ ...HISTORY, player: "Alex" });
+p = createProfit(tracker, log, () => on, other);
+p.tick();
+ok("history: someone else's file isn't added", p.lifetime().runs === 0, p.lifetime().runs);
+const unpriced = hstore({ ...HISTORY, items: [{ ids: ["NOTHING"], count: 1 }] });
+p = createProfit(tracker, log, () => on, unpriced);
+p.tick();
+now += 180001;
+p.tick();
+ok("history: an item with no price after the wait stops the import", p.lifetime().runs === 0 && logs.some((x) => x.includes("not added: no price for NOTHING")), p.lifetime().runs);
 
 createProfit({}, log, () => true).onChat("✦ CRYSTAL FOUND", "✦ CRYSTAL FOUND");
 console.log(logs.join("\n"));

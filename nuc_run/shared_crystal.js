@@ -40,6 +40,19 @@ const PRICE_QUERY_MS = 3000;
 const LOOK_SETTLE_MS = 100;
 const LOOK_TIMEOUT_MS = 2500;
 const REAIM_MS = 400;
+// another player on our claim spot (11-19 16:05 goblin: a script user stood in us, the crosshair sat on them and the
+// box was never clicked; divan before): spots under someone aren't planned, and on one we wait a random beat (they
+// may be moving off too), then walk to the nearest free spot. as bal's ledge does (11-17)
+const CROWD_TAKEN = 1.0;
+const CROWD_DY = 2;
+const CROWD_WAIT_MS = [600, 2400];
+const CROWD_STEP_MAX = 5;
+// far enough from them that their hitbox is out of the crosshair's line
+const CROWD_CLEAR = 1.5;
+const CROWD_WALK_MS = 4000;
+const CROWD_MOVES = 2;
+const otherPlayers = (r) => (typeof entity !== "undefined" && typeof entity.players === "function" ? Array.from(entity.players(r) || []) : []);
+const standingOn = (feet, others) => others.find((pl) => Math.hypot(pl.x - feet.x, pl.z - feet.z) < CROWD_TAKEN && Math.abs(pl.y - feet.y) < CROWD_DY) || null;
 const JUMP_PEAK_MIN_RISE = 0.5;
 const JUMP_PEAK_MAX_MS = 800;
 const JUMP_KEY_MAX_TICKS = 3;
@@ -257,8 +270,10 @@ function planSpots(box, opts = {}) {
   const extra = (jump, aim) => (jump ? JUMP_COST : 0) + Math.max(0, aim.dist - COMFY_REACH) * 3;
   const price = (feet, jump, aim, roof) => Math.hypot(feet.x - from.x, feet.z - from.z)
     + (roof && opts.preferRoof ? -opts.preferRoof : Math.abs(feet.y - from.y)) + extra(jump, aim);
+  const others = otherPlayers(AROUND + SIZE.x);
   const consider = (x, y, z, roof) => {
     const feet = { x: x + 0.5, y, z: z + 0.5 };
+    if (standingOn(feet, others)) return;
     const eye = { x: feet.x, y: y + EYE, z: feet.z }, peak = { x: feet.x, y: y + EYE + JUMP_RISE, z: feet.z };
     // every aim is on the box, so a cell out of reach of it standing and jumping can't have one
     if (boxDist(box, eye) > REACH && boxDist(box, peak) > REACH) return;
@@ -400,6 +415,44 @@ const describeSpot = (s) => `${fmt(s.feet)}${s.roof ? " on the roof" : ""}${s.ju
 // tick() -> null while working, { clicked: true, block, jump } once the click went out, { clicked: false, why }
 function createClaimClick({ log, box }) {
   let pick = null, lookAt = 0, startedAt = 0, reaimAt = 0, jumpAt = 0, jumpTicks = 0, jumpFromY = 0, jumps = 0;
+  let crowd = null, moves = 0;
+  // someone standing in us with the crosshair off the box: wait, then walk to a free spot; null when nobody is, else
+  // the tick's answer (null while it works, or { clicked: false, why } when there's nowhere to go)
+  function crowded() {
+    const me = player.pos();
+    if (crowd && crowd.walking) {
+      const arrived = Math.hypot(me.x - crowd.to.x, me.z - crowd.to.z) <= 0.4 && player.onGround();
+      if (!arrived && (typeof nav.finished !== "function" || !nav.finished()) && Date.now() - crowd.walkAt < CROWD_WALK_MS) return null;
+      nav.stop();
+      player.resetWASD();
+      log("CROWD", `${arrived ? "on" : "stopped short of"} the free spot at ${fmt(me)}, aiming again`);
+      crowd = null;
+      pick = null;
+      startedAt = Date.now();
+      return null;
+    }
+    const on = standingOn(me, otherPlayers(4));
+    if (!on) {
+      if (crowd) log("CROWD", "nobody on our spot any more, staying");
+      crowd = null;
+      return undefined;
+    }
+    if (!crowd) {
+      crowd = { since: Date.now(), wait: CROWD_WAIT_MS[0] + Math.random() * (CROWD_WAIT_MS[1] - CROWD_WAIT_MS[0]) };
+      log("CROWD", `${on.name} is ${Math.hypot(on.x - me.x, on.z - me.z).toFixed(2)} from us at ${fmt(on)}, in the crosshair's way: moving off in ${(crowd.wait / 1000).toFixed(1)}s unless they do`);
+    }
+    if (Date.now() - crowd.since < crowd.wait) return null;
+    if (moves >= CROWD_MOVES) return { clicked: false, why: `${on.name} keeps standing on our claim spot (moved off ${moves}x)` };
+    const plan = planSpots(box, { from: me, walkPrice: false });
+    const free = plan.spots.find((sp) => !sp.roof && !sp.jump && Math.hypot(sp.feet.x - on.x, sp.feet.z - on.z) >= CROWD_CLEAR && Math.hypot(sp.feet.x - me.x, sp.feet.z - me.z) <= CROWD_STEP_MAX && Math.abs(sp.feet.y - me.y) <= 1);
+    if (!free) return { clicked: false, why: `${on.name} is on our claim spot and no free one within ${CROWD_STEP_MAX}` };
+    moves++;
+    rotation.generalStopRotation();
+    if (!nav.walkTo(free.feet, { arrivalRange: 0.4 })) return { clicked: false, why: `${on.name} is on our claim spot and the walk to ${fmt(free.feet)} wouldn't start` };
+    Object.assign(crowd, { walking: true, to: free.feet, walkAt: Date.now() });
+    log("CROWD", `moving off ${on.name}: ${fmt(me)} -> ${fmt(free.feet)}`);
+    return null;
+  }
   const onBox = () => {
     const b = player.mouseOverBlock();
     return b && inBox(box, b.x, b.y, b.z) && isBarrier(b.x, b.y, b.z) ? b : null;
@@ -427,9 +480,13 @@ function createClaimClick({ log, box }) {
     return true;
   }
   return {
-    reset() { pick = null; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; },
+    reset() { pick = null; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; crowd = null; },
     tick() {
       if (!startedAt) startedAt = Date.now();
+      if (crowd || (pick && !onBox())) {
+        const c = crowded();
+        if (c !== undefined) return c;
+      }
       if (!pick && !choose()) return { clicked: false, why: `no barrier of the crystal box in reach from ${fmt(player.pos())}` };
       if (!pick.jump) {
         if (Date.now() - lookAt < LOOK_SETTLE_MS || (!rotation.generalIsDone() && Date.now() - lookAt < LOOK_TIMEOUT_MS)) return null;

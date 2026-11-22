@@ -41,7 +41,11 @@ const clicked = [];
 const slotOfBarrier = (x, y, z) => y >= 111 && y <= 123 && SLOTS.find(([, sx, sz]) => x >= sx - 5 && x <= sx + 5 && z >= sz - 5 && z <= sz + 5);
 const clickStand = () => true;
 let yaw = 0, pitch = 0;
+// CROWD=1: another player stands in us on the first spot we aim from and stays there (11-19 16:05 live, goblin)
+let other = null;
 function crosshairBlock() {
+  if (process.env.CROWD && !other && P.y >= 120) other = { name: "dtSanta", x: P.x + 0.1, y: P.y, z: P.z };
+  if (other && Math.hypot(other.x - P.x, other.z - P.z) < 1) return null;
   const eye = { x: P.x, y: P.y + 1.62, z: P.z };
   const yr = yaw * Math.PI / 180, pr = pitch * Math.PI / 180;
   const d = { x: -Math.sin(yr) * Math.cos(pr), y: -Math.sin(pr), z: Math.cos(yr) * Math.cos(pr) };
@@ -71,7 +75,7 @@ global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.
   rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
   itemInfo: (i) => (i === 0 ? { name: "Heroic Aspect of the Void", id: "ASPECT_OF_THE_VOID" } : null), yaw: () => yaw, pitch: () => pitch, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false };
 const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));
-global.entity = { near, byId: (i) => near().find((e) => e.id === i) || null, mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: clickStand };
+global.entity = { players: () => (other ? [other] : []), near, byId: (i) => near().find((e) => e.id === i) || null, mouseOver: () => null, visiblePointOn: () => null, standingPosOf: () => null, interact: clickStand };
 global.rotation = { generalRotateToVec(x, y, z) { const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = Math.atan2(-dx, dz) * 180 / Math.PI; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 let navT = null;
 global.nav = { walkTo: (t) => { navT = { ...t }; return true; }, retarget: (t) => { navT = { ...t }; return true; }, finished: () => !navT, failed: () => false, stop() { navT = null; }, awaitingPath: () => false, remainingNodes: () => 0,
@@ -104,4 +108,4 @@ for (let i = 0; i < 20 * 90 && runMod.on; i++) {
 }
 logs.push(`module on: ${runMod.on}`);
 logs.push(`warps: ${warps.length}, ended at ${P.x.toFixed(1)} ${P.y} ${P.z.toFixed(1)}`);
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:|module on|saved as on/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:|module on|saved as on|CROWD/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));

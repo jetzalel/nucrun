@@ -1,0 +1,40 @@
+// a takeover that ends without handing back: the detector macro gave up on its own ("no IT route, giving up", "no
+// progress for 5 s"; 11-19 17:53, 18:09, 22:46 each ended the whole run). after waitMs Nuc Run is started again and the
+// run carries on, unless Polinex's panic key went down or a failsafe reacted around then (22:38 was a PANIC)
+module.exports = function createHandback(waitMs) {
+  let pending = null;
+  let panicAt = null;
+  let failsafeAt = 0;
+  return {
+    panic(at) {
+      panicAt = at;
+    },
+    failsafe(at) {
+      if (pending) failsafeAt = at;
+    },
+    ended(result, at) {
+      pending = { result, at };
+      failsafeAt = 0;
+    },
+    waiting: () => !!pending,
+    cancel() {
+      pending = null;
+    },
+    // null while it waits, else { stop: why } or { start: why }
+    step(at) {
+      if (!pending) return null;
+      const p = pending, what = `the detector macro ended (${p.result || "?"})`;
+      if (panicAt !== null && panicAt >= p.at - waitMs) {
+        pending = null;
+        return { stop: `${what} on the panic key` };
+      }
+      if (failsafeAt) {
+        pending = null;
+        return { stop: `${what} while a failsafe reacted` };
+      }
+      if (at - p.at < waitMs) return null;
+      pending = null;
+      return { start: `${what} without handing back: starting Nuc Run again, the run carries on` };
+    },
+  };
+};

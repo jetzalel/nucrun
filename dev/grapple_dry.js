@@ -53,13 +53,15 @@ global.world = { code: (p) => (mode === "cliffwater" ? cliffWater(p) : mode === 
 let navStops = 0, walkDriven = true;
 global.nav = { stop() { navStops++; walkDriven = false; } };
 let look = { yaw: 0, pitch: 0 };
-global.rotation = { generalRotateToYawPitch: (yaw, pitch) => { look = { yaw, pitch }; }, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+// griddrift: the look takes 4 ticks to swing round, and the walk carries us on meanwhile (11-19 14:17/14:20 live)
+let turnLeft = 0, driftStops = 0, slideLeft = 0;
+global.rotation = { generalRotateToYawPitch: (yaw, pitch) => { if (mode === "griddrift" && (yaw !== look.yaw || pitch !== look.pitch)) turnLeft = +(process.env.TURN_TICKS || 4); look = { yaw, pitch }; }, generalIsDone: () => turnLeft <= 0, generalStopRotation() {}, pathFindStopRotation() {} };
 
 const HOOK_SLOT = 4;
 let held = 0, ground = true, hook = null, flight = null, airTicks = 0, keys = {}, v = { x: 0, y: 0, z: 0 };
 let casts = 0, reels = 0, castWalked = null, hookWalkMax = 0;
 let hookCastAt = 0, prematureReels = 0;
-const inflight = /^inflight/.test(mode), LEAD = +(process.env.LEAD || 1.5);
+const inflight = /^inflight|^grid/.test(mode), LEAD = +(process.env.LEAD || 1.5);
 let hookPath = null, earlyReels = 0;
 // the hook's whole flight, one point a tick, by the module's own drag and gravity
 function flightPath(eye, yaw, pitch, vel, codeAt) {
@@ -127,8 +129,9 @@ global.player = {
         const off = Math.hypot(hit.point.x - +said[1], hit.point.y - +said[2], hit.point.z - +said[3]);
         logs.push(`${((now - 1e6) / 1000).toFixed(2)}s HOOK the module said ${said[1]}, ${said[2]}, ${said[3]}; it went ${hit.point.x.toFixed(2)}, ${hit.point.y.toFixed(2)}, ${hit.point.z.toFixed(2)}: off by ${off.toFixed(2)}`);
       }
-      hook = hit ? { ...hit.point } : null;
-      if (inflight && hit) hookPath = flightPath({ x: P.x, y: P.y + 1.62, z: P.z }, look.yaw, look.pitch, { x: v.x, z: v.z }, gameAt);
+      // in flight a hook that never settles (into a pit) is still out, and can be reeled in the air
+      hook = hit ? { ...hit.point } : /^grid/.test(mode) ? { x: P.x, y: P.y + 1.5, z: P.z } : null;
+      if (inflight && hook) hookPath = flightPath({ x: P.x, y: P.y + 1.62, z: P.z }, look.yaw, look.pitch, { x: v.x, z: v.z }, gameAt);
       if (mode === "refusedkept" && !firstRefusal) firstRefusal = { ...P };
       if (mode === "refused" || mode === "refusedkept") emit("chatReceive", "§cA magical force surrounding this area prevents you from using your grappling hook!");
       return true;
@@ -194,6 +197,8 @@ const g = m.exports({
   log: (k, msg) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${msg}`),
   aimAt: ["aimed", "inflightaimed", "refusedkept", "aimedfar", "aimedgate", "kepthop", "caught", "hookpause"].includes(mode) ? () => AIM : undefined,
   within: mode === "within" ? (q) => q.z >= 40 : undefined,
+  // the guardian walk's search: the walk's end stands in for the guardian's floor
+  guardian: /^grid/.test(mode) ? () => ({ x: 0.5, y: FLOOR, z: 80.5 }) : undefined,
 });
 
 // nodes 20 apart and offset 10, so the hop's own flight lands ~9 from either node: on the line, nowhere travel
@@ -226,6 +231,12 @@ for (let i = 0; i < 20 * 20; i++) {
   if (res) results[res] = (results[res] || 0) + 1;
   // between hops the walk goes on at walking pace, so each try starts further along
   if (!g.active()) walkDriven = true;
+  if (turnLeft > 0) turnLeft--;
+  // the walk carries us while a hop aims, until the module stops it
+  if (!g.active()) { driftStops = navStops; slideLeft = +(process.env.SLIDE_TICKS || 0); }
+  if (mode === "griddrift" && g.active() && navStops === driftStops && !hook && !flight && ground && P.z < 80) { P.z += 0.25; walked += 0.25; v = { x: 0, y: 0, z: 0.25 }; slideLeft = +(process.env.SLIDE_TICKS || 0); }
+  // SLIDE_TICKS: after the walk stops we keep sliding that many ticks (0.2 a tick), and the module sees the motion
+  else if (mode === "griddrift" && g.active() && slideLeft > 0 && !hook && !flight && ground) { slideLeft--; P.z += 0.2; walked += 0.2; v = { x: 0, y: 0, z: 0.2 }; }
   if (walkDriven && !flight && ground && P.z < 80 && mode !== "cliff" && mode !== "cliffwater") { P.z = Math.min(80.5, P.z + 0.25); walked += 0.25; v = { x: 0, y: 0, z: 0.25 }; }
   else if (ground && !flight) v = { x: 0, y: 0, z: 0 };
   if (hook && castWalked !== null) hookWalkMax = Math.max(hookWalkMax, walked - castWalked);

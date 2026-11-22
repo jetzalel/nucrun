@@ -117,6 +117,9 @@ const DEN_ETHER_RANGE = 60;
 // (~630 blocks, 14-35s to get within DEN_ETHER_RANGE), so it's only followed when that still comes out ahead
 const DEN_TRAVEL_BPS = 8;
 const TRAVEL_MARGIN_S = 2;
+// a kept den trip is for about the same king and claim spot: further off is another lobby
+const DEN_TRIP_SAME = 15;
+const DEN_PLAN_NEAR = 30;
 // a claim spot planned again mid-route this close to the old one keeps the route
 const DEN_KEEP = 12;
 const DEN_KEEP_DY = 4;
@@ -124,7 +127,7 @@ const DEN_KEEP_DY = 4;
 const SPEED_MIN_BPS = 2;
 const SPEED_EMA = 0.05;
 
-// opts.nucleusShortcut(): allow the /warp nucleus route to the den; opts.grab: { item, on(), amount(), slot() }, the Goblin Grabber settings
+// opts.grab: { item, on(), amount(), slot() }, the Goblin Grabber settings
 // the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
 // has a ✖ too. true while it's still not found (or the tab list doesn't show it)
 function crystalStillNeeded(name) {
@@ -410,7 +413,9 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     }
     if (best) return { x: best.x, y: best.y, z: best.z, fallback: false, unloaded: false };
     const unloaded = [0, -1, -2].every((dy) => /void_air/.test(world.blockAt(origin.x, origin.y + dy, origin.z)));
-    return { x: origin.x, y: origin.y - 1, z: origin.z, fallback: true, unloaded };
+    // he's logged from the floor block under his nameplate: one under it is inside the floor, and 11-18 every
+    // etherwarp ask from 174 out came back "not standable" until his area loaded at 72
+    return { x: origin.x, y: origin.y, z: origin.z, fallback: true, unloaded };
   }
 
   // his body is often unnamed under a hologram nameplate, so anything just around his feet counts. players too:
@@ -497,6 +502,38 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return t;
   }
 
+  // a den trip from `origin` ("king" or "nuc"): what it took last time to about the same spot, else the plan, else
+  // the straight line. the plans are etherwarp-only and fail a lot (11-20: no_path from the king 3 of 4), travel doesn't
+  function denLeg(origin, from, nodes) {
+    let kept = null;
+    try {
+      kept = JSON.parse(script.get(`denTrip.${origin}`) || "null");
+    } catch (e) {}
+    if (kept && kept.s > 0 && flatDist(kept.from, from) < DEN_TRIP_SAME && flatDist(kept.to, run.claim) < DEN_TRIP_SAME) return { s: kept.s, why: "timed" };
+    if (nodes) return { s: routeSeconds(nodes), why: "planned" };
+    const bps = player.etherwarpSlot() >= 0 ? (Number(script.get("denTripBps")) || DEN_TRAVEL_BPS) : walkBps;
+    return { s: flatDist(from, run.claim) / bps, why: `straight line at ${bps.toFixed(1)} b/s` };
+  }
+
+  function keepDenTrip(s) {
+    const origin = run.route === "nucleus" ? "nuc" : "king";
+    const from = origin === "nuc" ? NUCLEUS_LANDING : run.denFrom;
+    if (!from || !(s > 0.5 && s < 120)) return;
+    let old = null;
+    try {
+      old = JSON.parse(script.get(`denTrip.${origin}`) || "null");
+    } catch (e) {}
+    const same = old && old.s > 0 && flatDist(old.from, from) < DEN_TRIP_SAME && flatDist(old.to, run.claim) < DEN_TRIP_SAME;
+    const v = same ? old.s + (s - old.s) * 0.4 : s;
+    const d = flatDist(from, run.claim);
+    if (d > 30) {
+      const was = Number(script.get("denTripBps")) || DEN_TRAVEL_BPS;
+      script.set("denTripBps", (was + (Math.max(4, Math.min(40, d / s)) - was) * 0.3).toFixed(2));
+    }
+    script.set(`denTrip.${origin}`, JSON.stringify({ s: Number(v.toFixed(2)), from: { x: from.x, y: from.y, z: from.z }, to: { ...run.claim } }));
+    tracer.log("ROUTE", `den trip from the ${origin === "nuc" ? "nucleus" : "king"} took ${s.toFixed(1)}s, ~${v.toFixed(1)}s kept`);
+  }
+
   // walking the planned route until the warp hand-off, then travel the rest
   function followSeconds(nodes) {
     let t = 0;
@@ -527,7 +564,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
 
   // starts the plans once the den is known; polls them; logs each when it lands. runs every tick of the run
   function planTick() {
-    pathq.pump();
+    // the den plans run while we stand at the king: not a trip ticking, the idle route studies may go meanwhile
+    pathq.pump(false);
     checkPricing();
     const p = run.plan;
     if (!p.started) {
@@ -540,12 +578,15 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       }
       // the den route heads for the priced spot
       if (run.pricing) return;
+      // asked near the king, not at the trip's start: the nucleus plan took 0.7-1.4s on the native planner the trip to
+      // the king was waiting on (11-20 m40AR, no_path 4 of 4); they're wanted at the hand-in, ~10s on
+      if (run.travelTarget && flatDist(player.pos(), run.travelTarget) > DEN_PLAN_NEAR) return;
       p.target = { ...run.denTarget };
       const kingFrom = supportOf({ x: run.travelTarget.x, y: run.travelTarget.y + 1, z: run.travelTarget.z }), target = p.target;
       p.king = queued("den-king", denPlan(kingFrom, target));
-      if (opts.nucleusShortcut && opts.nucleusShortcut()) p.nuc = queued("den-nuc", denPlan(NUCLEUS_SUPPORT, target));
+      p.nuc = queued("den-nuc", denPlan(NUCLEUS_SUPPORT, target));
       p.started = Date.now();
-      tracer.log("ROUTE", `planning the den route (${p.target.x}, ${p.target.y}, ${p.target.z}) from the king${p.nuc ? " and from the nucleus" : ""} in the background`);
+      tracer.log("ROUTE", `planning the den route (${p.target.x}, ${p.target.y}, ${p.target.z}) from the king and from the nucleus in the background`);
     }
     for (const k of ["king", "here", "nuc"]) {
       const q = p[k];
@@ -725,10 +766,12 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       const waiting = (p.here && !p.hereDone) || (p.nuc && !p.nucDone);
       if (waiting && elapsed() < PLAN_WAIT_MS) return;
       const directNodes = direct || p.kingNodes;
-      const directS = directNodes ? routeSeconds(directNodes) : Infinity;
-      const nucS = p.nucNodes ? routeSeconds(p.nucNodes) + nucWarpMs / 1000 : Infinity;
-      tracer.log("ROUTE", `den route: from here ${directNodes ? `~${directS.toFixed(1)}s${direct ? "" : " (planned from the king)"}` : "none"}, via /warp nucleus ${p.nucNodes ? `~${nucS.toFixed(1)}s (warp ~${(nucWarpMs / 1000).toFixed(1)}s + ${routeSeconds(p.nucNodes).toFixed(1)}s)` : "none"}, walking ${walkBps.toFixed(1)} b/s`);
-      if (p.nucNodes && nucS + NUC_MARGIN_S < directS) {
+      const here = denLeg("king", player.pos(), directNodes);
+      const fromNuc = denLeg("nuc", NUCLEUS_LANDING, p.nucNodes);
+      const nucS = fromNuc.s + nucWarpMs / 1000;
+      tracer.log("ROUTE", `den route: from here ~${here.s.toFixed(1)}s (${here.why}${directNodes && !direct ? ", planned from the king" : ""}), via /warp nucleus ~${nucS.toFixed(1)}s (warp ~${(nucWarpMs / 1000).toFixed(1)}s + ${fromNuc.s.toFixed(1)}s ${fromNuc.why}), walking ${walkBps.toFixed(1)} b/s`);
+      run.denFrom = { ...player.pos() };
+      if (nucS + NUC_MARGIN_S < here.s) {
         run.route = "nucleus";
         return enter("warpNucleus");
       }
@@ -812,6 +855,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       run.trip = null;
       if (res !== "arrived") return finish(false, `couldn't get to the den: ${res}`);
       tracer.log("DEN", `arrived at ${fmt(player.pos())} ${flatDist(player.pos(), run.claim).toFixed(2)} from the spot after ${(elapsed() / 1000).toFixed(2)}s`);
+      keepDenTrip(elapsed() / 1000);
       run.spotMode = null;
       return enter("toSpot");
     },

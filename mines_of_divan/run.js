@@ -51,6 +51,12 @@ const ARRIVE_FLAT = 30;
 // real arrivals 11-04 were 8-44 out
 const ARRIVE_SIDEBAR_FLAT = 50;
 const LANDING_REFRESH_TICKS = 20;
+// the landings seen are for the mines this close to where they were seen: further off is another lobby's
+const LANDINGS_SAME = 15;
+// only a list seen this close to the mines is kept: one seen from a trip stuck further off is that trip's
+const LANDINGS_KEEP_NEAR = 40;
+const LANDINGS_SEEN = { lobby: null, center: null, list: [] };
+const lobbyNow = () => (skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null);
 // etherwarp only lands on a full block with room above; the mines' middle at keeper level is carpet, which the planner
 // refused every time, so the trip in tries a list of full blocks: keeper floors, the centre, then the treasure floor
 const NOT_FULL_BLOCK = /air|carpet|slab|stairs|pane|fence|wall|trapdoor|door|button|pressure_plate|torch|sign|banner|bed|chest|snow|vine|ladder|rail|flower|lantern|chain|bars|head|skull|pot|candle|scaffold|leaves|grass|fern|bush|cobweb|lever|repeater|comparator|campfire|anvil|cauldron|hopper|bell|rod|cluster|bud|dripstone|sapling|mushroom|coral|kelp|water|lava|fire/;
@@ -103,6 +109,10 @@ const DIG_TRIES = 2;
 const TREASURE_TIMEOUT_MS = 90000;
 // Polinex Detector: its own metal detector macro digs the Scavenged items; given back this long without all of them
 const NATIVE_TIMEOUT_MS = 360000;
+// a dig stands still a few seconds; 11-20 run 2 stood 11s at 1.6m then dug it, run 3 stood 45s and never did
+const NATIVE_STALL_MS = 15000;
+const NATIVE_STILL_MOVE = 1;
+const NATIVE_RESUME_MAX = 3;
 const NATIVE_MACRO = "Metal Detector Macro";
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
@@ -127,6 +137,22 @@ const VANISH_LIMIT = 3;
 const NO_CHEST_WAIT_MS = 700;
 const WARP_MIN_DIST = 8;
 const WARP_LEG_TIMEOUT_MS = 20000;
+// an IT leg off the keepers' floor that drops this far under it is falling into the mines: polinex lost its aim onto a
+// covered landing (11-18 gold -> lapis: arced to y102, fell to y69, climbed back, 7.6s; it gives up itself only after
+// ~6.2s). stopped there, or when it stops closing in, and the etherwarp planner takes it on
+const IT_LEG_DIP = 3;
+const IT_LEG_PROGRESS = 1;
+const IT_LEG_STALL_MS = 1200;
+// a climb from the treasure floor falls back between casts on its way up (21 of 22 on 11-18), so it gets longer
+const IT_LEG_STALL_CLIMB_MS = 1800;
+const IT_LEG_FIRST_MS = 1500;
+// this far below the landing is the climb from the treasure floor (y70 to the keepers' y90)
+const CLIMB_ETHER_DY = 8;
+// a landing that needed rescuing or took this long is not aimed for again this lobby
+const IT_LEG_SLOW_MS = 3500;
+// a keeper's floor block with something solid this far above it is under his alcove's roof, hard to aim onto from afar
+const COVER_UP = 8;
+const COVERED_COST = 6;
 const WARP_QUICK_FAIL_MS = 1500;
 const REPOSITION = 5;
 // a mined-out mines leaves fixed spots unreachable on foot, so every hunt move picks the closest stand spot
@@ -210,6 +236,7 @@ const MIN_HEALTH = 10;
 
 const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const fmtB = (p) => `(${p.x}, ${p.y}, ${p.z})`;
 // player.yaw() comes back unwound (-190 for 170)
@@ -250,6 +277,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   let emptySince = null;
   let handedIn = { centre: null, types: new Set(), at: 0 };
   let traps = { centre: null, spots: [] };
+  let itBad = { centre: null, keys: new Set() };
+
+  function lobbyItBad() {
+    if (!itBad.centre || flatDist(itBad.centre, run.center) > HANDED_SAME_CENTRE) itBad = { centre: run.center, keys: new Set() };
+    return itBad.keys;
+  }
+  const blockKey = (b) => `${b.x},${b.y},${b.z}`;
+  const covered = (x, y, z) => { for (let dy = 3; dy <= COVER_UP; dy++) if (world.isSolid({ x, y: y + dy, z })) return true; return false; };
 
   function lobbyTraps() {
     if (!traps.centre || flatDist(traps.centre, run.center) > HANDED_SAME_CENTRE) traps = { centre: run.center, spots: [] };
@@ -853,7 +888,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       for (let dz = -2; dz <= 2; dz++) {
         const x = fx + dx, z = fz + dz;
         if ((!dx && !dz) || !standable(x, fy, z) || NOT_FULL_BLOCK.test(world.blockAt(x, fy, z))) continue;
-        const cost = Math.hypot(x + 0.5 - p.x, z + 0.5 - p.z);
+        // open sky over it first (an IT or warp from afar aims onto it), and never one an IT leg lost this lobby
+        const cost = Math.hypot(x + 0.5 - p.x, z + 0.5 - p.z) + (covered(x, fy, z) ? COVERED_COST : 0) + (lobbyItBad().has(blockKey({ x, y: fy, z })) ? 100 : 0);
         if (!best || cost < best.cost) best = { x, y: fy, z, cost };
       }
     }
@@ -1010,6 +1046,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (have.length !== n.have) {
         tracer.log("NATIVE", `${have.length}/${owed.length} owed items carried (${have.join(",") || "none"}) after ${((Date.now() - n.startedAt) / 1000).toFixed(1)}s`);
         n.have = have.length;
+        n.still = null;
       }
       if (!n.handBack && have.length && have.length === owed.length) {
         n.handBack = true;
@@ -1018,6 +1055,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!n.handBack && Date.now() - n.startedAt > NATIVE_TIMEOUT_MS) {
         n.handBack = true;
         n.why = `not done after ${NATIVE_TIMEOUT_MS / 1000}s`;
+      }
+      // it can stand by a treasure and never dig it (11-20 02:33: 45s at (757.5, 73, 377.5) reading 3.5m): taken back
+      const r = tracer.reading(), p = player.pos(), d = r ? r.d : null;
+      if (!n.still || d3(p, n.still.p) > NATIVE_STILL_MOVE || d !== n.still.d) n.still = { p, d, at: Date.now() };
+      else if (!n.handBack && Date.now() - n.still.at > NATIVE_STALL_MS) {
+        n.handBack = true;
+        n.stalled = true;
+        n.why = `stood at ${fmt(p)} reading ${d === null ? "nothing" : `${d}m`} for ${NATIVE_STALL_MS / 1000}s`;
+        tracer.log("WARN", `${n.name} ${n.why}: taking the hunt back`);
       }
       if (n.t.running()) return;
       const result = n.t.result();
@@ -1028,6 +1074,23 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
       if (result === "start failed") {
         tracer.log("WARN", `${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}"): hunting with our own detector`);
+        run.nativeOff = true;
+        return enter("hunt");
+      }
+      // it gave up on its own ("no IT route, giving up", "no progress for 5 s"; 11-19 17:53, 18:09, 22:46 each ended the
+      // whole run): we take the hunt back with what it dug, and Nuc Run is started again by the governor (a PANIC stops it)
+      // only the stuck treasure is ours: it digs about twice as fast as our hunt (11-20 03:52: we kept the hunt and
+      // took 32 treasures, 238s, ~7s each against its ~3.6s)
+      if (n.stalled) {
+        run.nativeStalls = (run.nativeStalls || 0) + 1;
+        run.nativeResume = run.nativeStalls <= NATIVE_RESUME_MAX;
+        say(`§e${n.name} stood still by a treasure with ${have.length}/${owed.length} items, ${run.nativeResume ? "digging that one ourselves, then handing back" : "hunting the rest ourselves"}`);
+        run.nativeOff = true;
+        return enter("hunt");
+      }
+      if (!n.handBack) {
+        tracer.log("WARN", `${n.name} ended (${result || "?"}) with ${have.length}/${owed.length} items before handing back: hunting the rest with our own detector`);
+        say(`§e${n.name} gave up with ${have.length}/${owed.length} items, hunting the rest ourselves`);
         run.nativeOff = true;
         return enter("hunt");
       }
@@ -1083,6 +1146,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!run.travel) {
         const stand = pickStand(middle, STAND_SEARCH) || middle;
         run.landings = divanLandings();
+        // the middle is never standable to the planners (11-20 m40AR: 8x "not standable", every trip in pieces from
+        // 240 out): the landings seen loaded on an earlier trip this lobby are aimed at until these load
+        const lobby = lobbyNow();
+        if (!run.landings.length && LANDINGS_SEEN.lobby === lobby && LANDINGS_SEEN.list.length && flatDist(LANDINGS_SEEN.center, c) < LANDINGS_SAME) {
+          // nearest from here, like divanLandings(): the list kept was sorted from wherever it was seen (11-20 06:45 a
+          // west-first list kept while stuck west of the mines sent the retry round the temple, and the run ended)
+          const p = player.pos();
+          run.landings = LANDINGS_SEEN.list.slice().sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+          tracer.log("TRAVEL", `landings from an earlier trip this lobby: ${run.landings.map((b) => fmtB(b)).join(" ")}`);
+        }
         run.landingIdx = 0;
         run.travel = createTravel({
           log: tracer.log,
@@ -1104,7 +1177,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (run.stepTicks % LANDING_REFRESH_TICKS === 0 && run.landingIdx === 0) {
         const fresh = divanLandings();
         if (fresh.length && fresh.length !== run.landings.length) tracer.log("TRAVEL", `landings: ${fresh.map((b) => `${fmtB(b)} ${world.blockAt(b.x, b.y, b.z).replace("minecraft:", "")}`).join(" ")}`);
-        run.landings = fresh;
+        if (fresh.length) {
+          run.landings = fresh;
+          if (flatDist(player.pos(), c) <= LANDINGS_KEEP_NEAR) Object.assign(LANDINGS_SEEN, { lobby: lobbyNow(), center: { x: c.x, z: c.z }, list: fresh.map((b) => ({ x: b.x, y: b.y, z: b.z })) });
+        }
       }
       const res = run.travel.tick();
       if (res === "moving") return;
@@ -1176,7 +1252,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         const floor = keeperFloorStand(spot);
         const rim = !floor && keeperRimStand(spot);
         if (rim) tracer.log("KEEPER", `no open block beside the Keeper of ${type} on his floor: warping onto the rim at ${fmtB(rim)}, in reach of him`);
-        run.keeperMode = planWarp(spot, d, floor || rim) ? "warp" : "walk";
+        run.keeperMode = planWarp(spot, d, floor || rim, true) ? "warp" : "walk";
       }
       if (run.keeperMode === "warp") {
         if (warpLeg(() => d <= KEEPER_REACH + 1.5 && (!offKeeperFloor(below) || (below < 0 && k && bodyGap(k) <= BODY_REACH)) && player.onGround()) === false) return;
@@ -1349,6 +1425,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         // the item (if any) is in the inventory by now; the keepers wait until every owed item is carried
         const owed = TYPES.filter((t) => !run.done[t]), have = carried();
         if (have.length && have.length === owed.length) return decide();
+        if (run.nativeResume && inDivanArea()) {
+          tracer.log("NATIVE", `dug the treasure it stood by, handing the hunt back (${have.length}/${owed.length} owed items carried)`);
+          run.nativeResume = false;
+          run.nativeOff = false;
+          walker.stop();
+          stopWarps();
+          releaseControls();
+          return enter("detector");
+        }
         return resetHunt(`${have.length}/${owed.length} owed items carried (${have.join(",") || "none"})`);
       }
       if (Date.now() - h.startedAt > TREASURE_TIMEOUT_MS) return finish(false, `no treasure after ${TREASURE_TIMEOUT_MS / 1000}s (${h.reads} readings, ${h.candidates.length} candidates)`);
@@ -1916,19 +2001,33 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (!w.started) {
       releaseControls();
       w.started = Date.now();
+      w.from = player.pos();
+      w.best = undefined;
       if (!transmission.travelTo(t.x, t.y, t.z)) return itLegFailed(w, "wouldn't start");
-      tracer.log("WARP", `instant transmission onto ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)} from ${fmt(player.pos())}`);
+      tracer.log("WARP", `instant transmission onto ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)}${covered(t.x, t.y, t.z) ? " (covered)" : ""} from ${fmt(player.pos())}`);
       return false;
     }
-    if (transmission.failed()) return itLegFailed(w, "gave up");
-    if (!transmission.finished()) return Date.now() - w.started > WARP_LEG_TIMEOUT_MS ? itLegFailed(w, "timed out") : false;
-    tracer.log("WARP", `instant transmission arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
+    if (transmission.failed()) return itLegFailed(w, "gave up", t);
+    const took = Date.now() - w.started;
+    if (!transmission.finished()) {
+      if (took > WARP_LEG_TIMEOUT_MS) return itLegFailed(w, "timed out", t);
+      const p = player.pos(), feetY = t.y + 1, d = d3(p, { x: t.x + 0.5, y: feetY, z: t.z + 0.5 });
+      if (w.best === undefined || d < w.best - IT_LEG_PROGRESS) Object.assign(w, { best: d, bestAt: Date.now() });
+      const fromFloor = w.from.y >= feetY - 1;
+      if (fromFloor && p.y < feetY - IT_LEG_DIP) return itLegFailed(w, `dropped ${(feetY - p.y).toFixed(0)} under the keepers' floor`, t);
+      // its first cast can take ~1.2s to line up (11-18: median 0.5s), so closing in is judged after that
+      if (took > IT_LEG_FIRST_MS && Date.now() - w.bestAt > (fromFloor ? IT_LEG_STALL_MS : IT_LEG_STALL_CLIMB_MS)) return itLegFailed(w, `stopped getting closer (${d.toFixed(1)} out)`, t);
+      return false;
+    }
+    if (took > IT_LEG_SLOW_MS) lobbyItBad().add(blockKey(t));
+    tracer.log("WARP", `instant transmission arrived at ${fmt(player.pos())} after ${(took / 1000).toFixed(2)}s${took > IT_LEG_SLOW_MS ? `, slow: ${fmtB(t)} not aimed for again this lobby` : ""}`);
     return true;
   }
 
-  function itLegFailed(w, why) {
+  function itLegFailed(w, why, t) {
     transmission.stop();
-    tracer.log("WARN", `instant transmission ${why} at ${fmt(player.pos())} after ${Date.now() - w.started}ms, etherwarp planner instead`);
+    if (t) lobbyItBad().add(blockKey(t));
+    tracer.log("WARN", `instant transmission ${why} at ${fmt(player.pos())} after ${Date.now() - w.started}ms, etherwarp planner instead${t ? `; ${fmtB(t)} not aimed for again this lobby` : ""}`);
     w.it = false;
     w.started = 0;
     return false;
@@ -1952,12 +2051,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   }
 
   // start a warp leg if all four items are carried, there's an etherwarp item and it's far enough to be worth it
-  function planWarp(point, dist, preferred) {
+  function planWarp(point, dist, preferred, keeperLeg = false) {
     if (!run.allCarried || player.etherwarpSlot() < 0 || dist < WARP_MIN_DIST) return false;
     const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
-    run.warp = { started: 0, it: transmission.range() > 0 };
+    // the climb off the treasure floor goes by etherwarp (user 11-19): IT fell back between casts on 21 of 22 (2.8s),
+    // the planner's few took 1.6s and never fell. keeper to keeper stays IT
+    const climb = keeperLeg && support.y + 1 - player.pos().y >= CLIMB_ETHER_DY;
+    run.warp = { started: 0, it: transmission.range() > 0 && !climb };
+    if (climb && transmission.range() > 0) tracer.log("WARP", `${(support.y + 1 - player.pos().y).toFixed(0)} up to ${fmtB(support)}: etherwarp for the climb, not instant transmission`);
     return true;
   }
 

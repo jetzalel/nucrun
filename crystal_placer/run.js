@@ -121,7 +121,17 @@ function findSlots() {
 
 // where to etherwarp for a slot: an open floor block outside its box, eyes within LAND_REACH of it, nearest the
 // middle of the nucleus first (that side always has floor; the outer side is the cave wall)
+// another player on a spot (11-19: a script user stood in us at a claim, the crosshair sat on them): spots under
+// someone aren't picked, and one standing in us at the click sends us to a free spot after a random beat
+const CROWD_TAKEN = 1.0;
+const CROWD_DY = 2;
+const CROWD_WAIT_MS = [600, 2400];
+const CROWD_MOVES = 2;
+const others = () => (typeof entity !== "undefined" && typeof entity.players === "function" ? Array.from(entity.players(12) || []) : []);
+const takenAt = (x, y, z, list = others()) => list.find((pl) => Math.hypot(pl.x - (x + 0.5), pl.z - (z + 0.5)) < CROWD_TAKEN && Math.abs(pl.y - (y + 1)) < CROWD_DY) || null;
+
 function landingSpot(s, maxReach) {
+  const near = others();
   const b = s.box;
   let best = null;
   for (let x = b.min.x - LAND_SEARCH; x < b.max.x + LAND_SEARCH; x++) {
@@ -130,6 +140,7 @@ function landingSpot(s, maxReach) {
       for (let y = LAND_FLOORS[0]; y >= LAND_FLOORS[1]; y--) {
         if (!world.isSolid({ x, y, z }) || world.blockAt(x, y, z) === "minecraft:barrier") continue;
         if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) break;
+        if (takenAt(x, y, z, near)) break;
         const reach = boxDist(b, { x: x + 0.5, y: y + 1 + 1.62, z: z + 0.5 });
         if (reach > maxReach) break;
         const score = flatDist({ x: x + 0.5, z: z + 0.5 }, NUCLEUS);
@@ -155,6 +166,7 @@ function roofSpot(s, from) {
     const x = cx + edge.nx * ROOF_HALF + (edge.nx ? 0 : off), z = cz + edge.nz * ROOF_HALF + (edge.nz ? 0 : off);
     if (world.blockAt(x, y, z) !== "minecraft:barrier") continue;
     if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) continue;
+    if (takenAt(x, y, z)) continue;
     const along = clamp(-off, -ROOF_CLAIM_IN, ROOF_CLAIM_IN);
     const claim = { x: x - edge.nx * ROOF_CLAIM_BACK + (edge.nx ? 0 : along), y, z: z - edge.nz * ROOF_CLAIM_BACK + (edge.nz ? 0 : along) };
     return { x, y, z, roof: true, edge: edge.name, off, picked: pick, claim, reach: 1.62 };
@@ -384,6 +396,8 @@ module.exports = function createRunner(tracer, onEnd) {
       run.aimedAt = 0;
       run.walk = null;
       run.missedAims = 0;
+      run.crowdMoves = 0;
+      run.crowdSince = 0;
       run.swapTicks = 0;
       run.reapproached = false;
       run.warpRetried = false;
@@ -505,6 +519,26 @@ module.exports = function createRunner(tracer, onEnd) {
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
       const block = player.mouseOverBlock();
       const onIt = !!block && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && inSlotBox(block, s);
+      const me = player.pos(), on = onIt ? null : others().find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TAKEN && Math.abs(pl.y - me.y) < CROWD_DY);
+      if (on) {
+        if (!run.crowdSince) {
+          run.crowdSince = Date.now();
+          run.crowdWait = skewed(CROWD_WAIT_MS[0], CROWD_WAIT_MS[1]);
+          tracer.log("CROWD", `${on.name} is ${Math.hypot(on.x - me.x, on.z - me.z).toFixed(2)} from us at ${fmt(on)}, in the crosshair's way: moving off in ${(run.crowdWait / 1000).toFixed(1)}s unless they do`);
+        }
+        if (Date.now() - run.crowdSince < run.crowdWait) return;
+        run.crowdSince = 0;
+        run.aimedAt = 0;
+        if ((run.crowdMoves || 0) >= CROWD_MOVES) return skip(`${on.name} keeps standing on our spot`);
+        run.crowdMoves = (run.crowdMoves || 0) + 1;
+        const roof = player.etherwarpSlot() >= 0 ? roofSpot(s, me) : null;
+        run.spot = roof || floorSpot(s);
+        if (!run.spot) return skip(`${on.name} is on our spot and no free one in reach of its box`);
+        tracer.log("CROWD", `moving off ${on.name}: ${run.spot.roof ? `roof ${run.spot.edge} edge, off ${run.spot.off}` : "the floor"} at ${run.spot.x} ${run.spot.y} ${run.spot.z}`);
+        return enter(player.etherwarpSlot() >= 0 ? "warp" : "walkTo");
+      }
+      if (run.crowdSince) tracer.log("CROWD", "nobody on our spot any more, staying");
+      run.crowdSince = 0;
       if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
       if (onIt && !player.leftClick()) return;
       run.aimedAt = 0;

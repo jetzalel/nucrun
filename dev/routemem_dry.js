@@ -20,6 +20,14 @@ function check(name, got, want) {
   }
 }
 
+// 11-19 goblin, every replay off /warp nucleus: a warp 33 out onto (502, 106, 557), a walk 8 back to the next warp's
+// cast spot (499.5, 106, 549.5), then that warp onto (480, 114, 548)
+check("a warp past the next warp's cast spot, then a walk back to it, warps onto the cast spot instead",
+  cutBacktracks([W(513.5, 106, 526.5), E(502, 105, 556), W(499.5, 106, 549.5), E(480, 113, 547), W(470.5, 117.5, 567.5)]),
+  [W(513.5, 106, 526.5), { x: 499.5, y: 106, z: 549.5, block: { x: 499, y: 105, z: 549 }, type: "ETHERWARP" }, E(480, 113, 547), W(470.5, 117.5, 567.5)]);
+check("a warp on, then a walk further on to the next warp's cast spot, stays",
+  cutBacktracks([W(0, 60, 0), E(30, 59, 0), W(36, 60, 0), E(70, 59, 0), W(75, 60, 0)]),
+  [W(0, 60, 0), E(30, 59, 0), W(36, 60, 0), E(70, 59, 0), W(75, 60, 0)]);
 // the 11-04 divan replay: walked 27 past (651, 94, 507), then warped back onto it
 check("a warp back onto a spot walked past cuts the walk beyond it",
   cutBacktracks([W(637.5, 100, 506.5), W(645, 96, 508), W(653.15, 95, 510.5), W(658, 96, 508), W(664.5, 96, 506.5), E(651, 94, 507), E(661, 96, 550), W(656.5, 97, 552.5)]),
@@ -33,6 +41,36 @@ check("a warp back that saves little stays (a short step past)",
 check("a warp back onto the walk but a floor below stays (different level)",
   cutBacktracks([W(0, 60, 0), W(10, 60, 0), W(20, 60, 0), W(30, 60, 0), E(10, 54, 1), E(40, 54, 1)]),
   [W(0, 60, 0), W(10, 60, 0), W(20, 60, 0), W(30, 60, 0), E(10, 54, 1), E(40, 54, 1)]);
+const I = (x, y, z) => ({ x: x + 0.5, y: y + 1, z: z + 0.5, block: { x, y, z }, type: "IT" });
+// 11-18 jungle, every replay: IT onto (410, 114, 422), on to (396, 114, 433), then a warp back onto (413, 116, 417)
+check("hops out and a warp back beside where they started are cut to the warp from there",
+  cutBacktracks([I(477, 114, 482), I(410, 114, 422), I(396, 114, 433), E(413, 116, 417), W(412.5, 117, 409.5), I(379, 101, 399)]),
+  [I(477, 114, 482), I(410, 114, 422), E(413, 116, 417), W(412.5, 117, 409.5), I(379, 101, 399)]);
+check("hops on that only pass near an earlier node stay",
+  cutBacktracks([I(0, 59, 0), I(30, 59, 0), I(36, 59, 4), I(70, 59, 0)]),
+  [I(0, 59, 0), I(30, 59, 0), I(36, 59, 4), I(70, 59, 0)]);
+// 11-20 precursor, every replay: down to (578, 111, 705) and on through the caves, then back up onto (572, 116, 681)
+const pcrTail = [E(576, 125, 681), E(581, 129, 697), E(592, 136, 741), E(624, 133, 767), E(642, 133, 761), E(661, 110, 781)];
+const IE = (x, y, z) => ({ ...E(x, y, z), type: "IT" });
+check("a far hop back beside an earlier node after a long way round goes as IT from that node",
+  cutBacktracks([W(513.5, 106, 551.5), I(563, 120, 566), I(563, 121, 616), I(573, 117, 626), I(573, 126, 659), E(578, 111, 705), W(576.5, 110, 708.5), I(576, 109, 720), E(603, 98, 744), I(628, 88, 766), I(651, 85, 795), E(609, 94, 754), E(577, 108, 715), E(572, 116, 681), W(572.5, 118, 676.5), ...pcrTail]),
+  [W(513.5, 106, 551.5), I(563, 120, 566), I(563, 121, 616), I(573, 117, 626), I(573, 126, 659), IE(572, 117, 676), ...pcrTail]);
+check("a far hop that's no long way round stays",
+  cutBacktracks([I(0, 59, 0), I(12, 59, 10), I(24, 59, 0), I(70, 59, 0)]),
+  [I(0, 59, 0), I(12, 59, 10), I(24, 59, 0), I(70, 59, 0)]);
+check("a far hop back that climbs more than IT likes stays",
+  cutBacktracks([I(0, 59, 0), I(30, 59, 0), I(30, 59, 30), I(0, 75, 20), I(-40, 75, 20)]),
+  [I(0, 59, 0), I(30, 59, 0), I(30, 59, 30), I(0, 75, 20), I(-40, 75, 20)]);
+// 11-20 precursor, every trip: the IT chain stopped at (568, 117, 564), then a climb back onto the ledge to IT on north
+check("an IT landing, a short walk sideways, then a hop: IT onto the walk's end",
+  cutBacktracks([W(513.5, 106, 526.5), I(568, 116, 564), W(567.5, 118, 565.5), W(565.5, 119, 565.5), W(563.5, 121, 566.5), I(563, 121, 616), I(573, 117, 626)]),
+  [W(513.5, 106, 526.5), I(563, 120, 566), I(563, 121, 616), I(573, 117, 626)]);
+check("an IT landing, then a walk on toward the next hop's landing, stays",
+  cutBacktracks([W(0, 60, 0), I(20, 59, 0), W(26, 60, 0), W(32, 60, 0), I(70, 59, 0)]),
+  [W(0, 60, 0), I(20, 59, 0), W(26, 60, 0), W(32, 60, 0), I(70, 59, 0)]);
+check("a warp landing, then a short walk sideways, stays (warps need sight)",
+  cutBacktracks([W(0, 60, 0), E(20, 59, 0), W(20.5, 60, 6), I(20, 59, 50)]),
+  [W(0, 60, 0), E(20, 59, 0), W(20.5, 60, 6), I(20, 59, 50)]);
 // the 11-04 bal replay: the trip's mid-air start off /warp nucleus, then the kept route's own start beside it
 check("back-to-back walk nodes on one spot keep only the later one",
   cutRepeats([W(513.5, 106.42, 526.5), W(513.5, 106.27, 526.5), W(513.5, 106, 526.5), W(511.5, 107.5, 521.5), E(506, 72, 491), W(500, 70, 480)]),

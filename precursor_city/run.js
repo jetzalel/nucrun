@@ -20,7 +20,14 @@ const PART_TAKEN = /professor robot.*thank(s| you) for bringing/i;
 const ALREADY_DONE = /professor robot.*(already completed the task|go claim your crystal)/i;
 // crystal claimed but not placed: he refuses the apparatus with "You haven't placed the Sapphire Crystal yet!" / "Go to the Crystal Nucleus to place it!"
 const CRYSTAL_UNPLACED = /professor robot.*(haven.t placed the|go to the crystal nucleus)/i;
+// 11-18 player log 16:26: ~110s after his last hand-in, with the tab list saying Sapphire missing, the robot answered
+// these to 9 clicks; nothing is taken until he's ready again, so the run stops at the first one
+const ROBOT_NOT_READY = /professor robot.*(already placed the sapphire|come back when you need to collect it)/i;
 const ROBOT_REACH = 2.8;
+// in reach means near his height too: flat distance alone counted the roof 9 over his spot as there (11-18 player
+// log 16:12, 38 aims that never landed on him); hand-ins from 3 over have worked
+const ROBOT_REACH_Y = 4;
+const RETRAVELS = 2;
 const APPROACH_TIMEOUT_MS = 8000;
 // the robot's block is taken by his hitbox, so the planner aims for a free floor block within this of him
 const STAND_SEARCH = 2;
@@ -229,6 +236,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   function distToRobot() {
     return Math.hypot(player.x() - (run.origin.x + 0.5), player.z() - (run.origin.z + 0.5));
   }
+  const levelWithRobot = () => Math.abs(player.y() - run.origin.y) < ROBOT_REACH_Y;
+  const inReach = () => distToRobot() <= ROBOT_REACH && levelWithRobot();
 
   // a floor block next to him with room to stand, on the side you're coming from; his own block if none is loaded
   function pickTravelTarget(origin) {
@@ -346,9 +355,10 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
           walk: feet,
           walkRange: ROBOT_REACH - 0.5,
           landing: () => run.travelTarget,
-          distance: distToRobot,
+          // with height, so standing on the roof over him isn't "0.5 blocks away"
+          distance: () => Math.hypot(distToRobot(), player.y() - o.y),
           // a hop that lands short makes the planner recalculate a whole last hop, so walking in from close counts too
-          arrived: () => player.onGround() && (distToRobot() <= ROBOT_REACH
+          arrived: () => player.onGround() && (inReach()
             || (distToRobot() <= NEAR_MISS && Math.abs(player.y() - o.y) < 2 && world.canWalkBetween(player.pos(), feet))),
         });
         run.trip.begin();
@@ -367,12 +377,19 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     approach() {
       if (run.stepTicks % 5 === 1) spotRobot();
       const d = distToRobot();
-      if (d <= ROBOT_REACH && run.robot) {
+      if (inReach() && run.robot) {
         walker.stop();
         player.resetWASD();
         return enter("give");
       }
-      if (d > ROBOT_REACH && !run.approachWalk) {
+      // over or under his spot (the roof by the hand-in): a short walk can't fix that, travel again
+      if (!levelWithRobot() && player.onGround() && !run.approachWalk) {
+        if (run.retravels >= RETRAVELS) return finish(false, `${Math.abs(player.y() - run.origin.y).toFixed(1)} blocks below/above Professor Robot and travel can't get level with him`);
+        run.retravels++;
+        tracer.log("ROBOT", `${d.toFixed(1)} out but ${(player.y() - run.origin.y).toFixed(1)} off his height, travelling again (#${run.retravels})`);
+        return enter("travel");
+      }
+      if (!inReach() && !run.approachWalk) {
         run.approachWalk = true;
         const target = { x: run.origin.x + 0.5, y: run.origin.y, z: run.origin.z + 0.5 };
         const started = walk(target, { arrivalRange: ROBOT_REACH - 0.5, endLook: { x: target.x, y: run.origin.y + 1.5, z: target.z } });
@@ -380,6 +397,13 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         if (!started) return finish(false, "no path to Professor Robot");
       }
       if (walkFailed()) return finish(false, `path to the robot failed, ${d.toFixed(1)} blocks away`);
+      if (run.approachWalk && walkDone() && !inReach()) {
+        if (run.retravels >= RETRAVELS) return finish(false, `walk ended ${d.toFixed(1)} blocks from Professor Robot`);
+        run.retravels++;
+        run.approachWalk = false;
+        tracer.log("ROBOT", `walk ended ${d.toFixed(1)} out, ${(player.y() - run.origin.y).toFixed(1)} off his height, travelling again (#${run.retravels})`);
+        return enter("travel");
+      }
       if (elapsed() > APPROACH_TIMEOUT_MS) finish(false, run.robot ? `never reached the robot (${d.toFixed(1)} blocks away)` : "at his logged spot but Professor Robot isn't there");
     },
 
@@ -401,6 +425,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         }
         const unplaced = tracer.chatSince(run.clickedAt, CRYSTAL_UNPLACED);
         if (unplaced) return finish(true, `crystal already claimed, waiting to be placed: "${unplaced.text}"`);
+        const notReady = tracer.chatSince(run.clickedAt, ROBOT_NOT_READY);
+        if (notReady) return finish(false, `Professor Robot isn't taking an apparatus yet ("${notReady.text}"), leaving precursor for later`);
         const part = tracer.chatSince(run.clickedAt, PART_TAKEN);
         if (part && !run.partLogged) {
           run.partLogged = true;
@@ -587,7 +613,7 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       run = {
         step: null, origin, robot, stand: null, box: null, claimSpot: null, clicker: null, travelTarget, trip: null, approachWalk: false, apparatusSlot: app.hotbar, hadApparatus: app.anywhere > 0, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
         crystalMode: null, claimLookAt: 0, claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(),
-        walkPitch: rand(WALK_PITCH[0], WALK_PITCH[1]),
+        walkPitch: rand(WALK_PITCH[0], WALK_PITCH[1]), retravels: 0,
       };
       if (!stats.active()) stats.begin();
       enter("travel");

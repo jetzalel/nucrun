@@ -13,7 +13,7 @@
 // NATIVE=1|stopped|none (divan): Polinex Detector on with a fake "Metal Detector Macro" takeover that adds one
 // Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none); lag = as 1, but
 // the sidebar says Divan's Gateway until 2s into the detector step; startfail = the takeover ends at once, "start failed";
-// ghost = the diamond is handed in by a keeper line alone, never carried
+// ghost = the diamond is handed in by a keeper line alone, never carried; stall = stands still after the first item
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fakePolinex = require("./fake_polinex");
@@ -160,6 +160,8 @@ function nativeTick() {
     native.ghost = true;
     emit("chatReceive", "[NPC] Keeper of Diamond: Excellent! You have returned the Scavenged Diamond Axe to its rightful place!");
   }
+  // stall: stands still by the next treasure after the first item and never digs it (11-20 02:33, 45s at 3.5m)
+  if (process.env.NATIVE === "stall" && native.added >= 1) return;
   if (now - native.at >= 2000 * (native.added + 1) && native.added < tools.length) {
     inv[20 + native.added] = { name: `Scavenged ${tools[native.added]}`, id: "", count: 1, lore: [] };
     native.added++;

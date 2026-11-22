@@ -1,6 +1,7 @@
 // picks what the governor runs next: every order of the tasks left is timed (at most 5 tasks, 120 orders) and the
-// fastest wins. each leg is either straight from where the last task ended or /warp nucleus first, whichever is quicker
-// (the nucleus has to win by NUC_MARGIN_S, like goblin's den route). bal waits for his respawn inside the order
+// fastest wins. each leg is either straight from where the last task ended (only to a near area) or /warp nucleus first,
+// whichever is quicker (the nucleus has to win by NUC_MARGIN_S). jungle's nucAfter ends a straight chain: the temple
+// can't be walked out of, so a near jungle is planned after the area it's near. bal waits for his respawn in the order
 
 // a warp has more that can go wrong than a walk (same margin as goblin's den route)
 const NUC_MARGIN_S = 1.5;
@@ -8,6 +9,10 @@ const NUC_MARGIN_S = 1.5;
 const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 // a learned leg is to the area as it was then: one to a spot this far off is another lobby's
 const LEG_SAME_TO = 15;
+// straight from one area to the next only when it's this close; an untimed one is priced at DIRECT_DETOUR times the
+// straight line (the straight line walked into precursor city's maze, #16)
+const DIRECT_NEAR = 150;
+const DIRECT_DETOUR = 1.6;
 
 function permutations(items) {
   if (items.length <= 1) return [items.slice()];
@@ -25,9 +30,17 @@ function legSeconds(m, from, to) {
 
 // what the trip to `key` took from `origin` ("nuc": the warp spot, "loot": the loot spot) to the same spot, or null.
 // one speed for every trip had bal from the loot spot at ~15s, it took 21-28s; from the warp spot 13-15s
-function learnedLeg(m, key, origin, to) {
+function learnedLeg(m, key, origin, to, from) {
   const l = key && m.legs && m.legs[`${key}@${origin}`];
-  return l && dist(l.to, to) < LEG_SAME_TO ? l.s : null;
+  return l && dist(l.to, to) < LEG_SAME_TO && (!from || (l.from && dist(l.from, from) < LEG_SAME_TO)) ? l.s : null;
+}
+
+// straight from the end of area `fromKey`: the time it took before from about there, else the detoured straight line
+// when it's near, else never
+function areaLeg(m, from, to, key, fromKey) {
+  const learned = learnedLeg(m, key, fromKey, to, from);
+  if (learned !== null) return { s: learned, timed: true };
+  return { s: dist(from, to) <= DIRECT_NEAR ? m.overheadS + dist(from, to) * DIRECT_DETOUR / m.speed : Infinity, timed: false };
 }
 
 function nucLeg(m, to, key) {
@@ -36,11 +49,15 @@ function nucLeg(m, to, key) {
   return m.nucWarpS + (learned === null ? legSeconds(m, m.nucleus, to) : learned);
 }
 
-// the faster way from `from` to `to`: { warp, seconds }
-function chooseLeg(m, from, to, key) {
-  const direct = legSeconds(m, from, to);
+// the faster way from `from` to `to`: { warp, seconds }. fromKey: `from` is where that area's task ended
+// an untimed straight leg from an area has to win by the margin instead (11-20: goblin -> bal priced 9.2s against 8.0s
+// warping went straight, 16.2s; the model's speed is learned on legs that mostly teleport)
+function chooseLeg(m, from, to, key, fromKey) {
+  const a = fromKey ? areaLeg(m, from, to, key, fromKey) : { s: legSeconds(m, from, to), timed: true };
+  const direct = a.s;
   const viaNuc = nucLeg(m, to, key);
-  return viaNuc + NUC_MARGIN_S < direct ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc };
+  const warp = a.timed ? viaNuc + NUC_MARGIN_S < direct : viaNuc <= direct + NUC_MARGIN_S;
+  return warp ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc };
 }
 
 // from the loot spot the warp lands a few blocks off, so straight-line pricing always walks: it warps only when both
@@ -57,9 +74,10 @@ function fromLoot(m, from, task) {
 // times one order. task: { key, start, end, workS, nucAfter, fightableAtS? (bal: seconds from now he can be fought),
 // missAtS?, nextS? (bal, contested lobby: there after missAtS finds him killed by others, next fightable at nextS) }
 // directFirst: the first leg never warps (a new run starting from the loot spot, where the warp lands a few blocks off)
-function simulate(m, order, pos, forceWarp, directFirst) {
+function simulate(m, order, pos, forceWarp, directFirst, fromKey) {
   let t = 0;
   let at = pos;
+  let prev = fromKey || null;
   let mustWarp = forceWarp;
   const legs = [];
   for (const task of order) {
@@ -68,7 +86,7 @@ function simulate(m, order, pos, forceWarp, directFirst) {
     else if (mustWarp && !m.nucWarpLocked) {
       const s = nucLeg(m, task.start, task.key);
       leg = { warp: true, forced: true, seconds: s, direct: Infinity, viaNuc: s };
-    } else leg = chooseLeg(m, at, task.start, task.key);
+    } else leg = chooseLeg(m, at, task.start, task.key, prev);
     t += leg.seconds;
     let fightable = task.fightableAtS, missed = 0;
     if (fightable !== undefined && task.missAtS !== undefined && task.nextS > task.missAtS) {
@@ -82,12 +100,14 @@ function simulate(m, order, pos, forceWarp, directFirst) {
     t += wait + task.workS;
     legs.push({ key: task.key, ...leg, waitS: wait, doneS: t, missed });
     at = task.end;
+    prev = task.key;
     mustWarp = !!task.nucAfter;
   }
   return { totalS: t, legs };
 }
 
-// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst }
+// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst,
+// fromKey (pos is where that area's task ended) }
 // returns null when there's nothing left, else { next, leg, order, totalS, legs }
 function plan(ctx) {
   const tasks = ctx.tasks;
@@ -100,10 +120,10 @@ function plan(ctx) {
   }
   let best = null;
   for (const order of orders) {
-    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst);
+    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst, ctx.fromKey);
     if (!best || sim.totalS < best.totalS - 1e-9) best = { order, ...sim };
   }
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };
 }
 
-module.exports = { plan, chooseLeg, fromLoot, simulate, legSeconds, learnedLeg, NUC_MARGIN_S, LEG_SAME_TO };
+module.exports = { plan, chooseLeg, fromLoot, simulate, legSeconds, learnedLeg, NUC_MARGIN_S, LEG_SAME_TO, DIRECT_NEAR };

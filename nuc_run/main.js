@@ -63,6 +63,27 @@ let macroStartedAt = 0;
 // divan's Polinex Detector hands the hunt to polinex's metal detector macro with macro.takeover: that stops Nuc Run
 // and starts it again once divan hands back. true while the takeover starts, then its handle until it has ended
 let handoff = null;
+const RESTART_WAIT_MS = 1500;
+const PANIC_KEY_DEFAULT = 80;
+const handback = require("./handback")(RESTART_WAIT_MS);
+let restarting = false;
+// Polinex's "Macro Panic" keybind from its config (P by default): its chat lines never reach chatReceive
+const panicKey = (() => {
+  try {
+    const k = JSON.stringify(script.readJson("../../config.json") || {}).match(/"name":"Macro Panic","keybind":(\d+)/);
+    return k ? Number(k[1]) : PANIC_KEY_DEFAULT;
+  } catch (e) {
+    return PANIC_KEY_DEFAULT;
+  }
+})();
+// a failsafe reacting refuses every claim; the weakest one is held 50ms and let go
+function failsafeRunning() {
+  try {
+    if (!priority.claim("hotbar", { priority: priority.override(99), duration: 50 })) return true;
+    priority.release("hotbar");
+  } catch (e) {}
+  return false;
+}
 function handingOff() {
   return handoff === true || (!!handoff && handoff.running());
 }
@@ -182,7 +203,8 @@ const modules = {
   placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer") },
 };
 
-const balTimer = createBalTimer(log, { store: storeFor("baltimer") });
+const balStore = storeFor("baltimer");
+const balTimer = createBalTimer(log, { store: balStore });
 
 for (const setting of [showPanel, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
@@ -205,7 +227,8 @@ const mac = macro.create({
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
   settings: [showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
-  profit: { sacks: false, inventory: false },
+  // profit.js credits bal shards itself, off chat
+  profit: { sacks: false, inventory: false, shards: false },
 });
 const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
 
@@ -288,21 +311,33 @@ on("chatSend", (text, event) => {
   }
   script.chat(`§6Nuc Run: §fforgot ${dead} dead end(s) and ${refused} refused teleport spot(s) for this lobby`);
 });
-const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()) });
+const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()), since: () => macroStartedAt });
 // bal's fight loadout left on when the governor moves on without him (same helper bal's loadout.js drives)
 let loadoutSwap = null;
+let loadoutBusySince = 0;
+// a swap asked while another polinex op of ours (a jax refill, a deposit) runs waits for it, up to this
+const LOADOUT_BUSY_WAIT_MS = 20000;
 const balLoadoutBack = {
   reset() {
     if (loadoutSwap && loadoutSwap.running()) loadoutSwap.stop();
     loadoutSwap = null;
+    loadoutBusySince = 0;
   },
   tick(target) {
     if (!loadoutSwap) {
       try {
         loadoutSwap = helper.loadout(target);
       } catch (e) {
-        return { ok: false, why: `loadout ${target} failed: ${e.message || e}` };
+        const msg = String(e.message || e);
+        if (/already running/i.test(msg) && (!loadoutBusySince || Date.now() - loadoutBusySince < LOADOUT_BUSY_WAIT_MS)) {
+          if (!loadoutBusySince) log("LOADOUT", `loadout ${target} waits: another polinex op is running`);
+          loadoutBusySince = loadoutBusySince || Date.now();
+          return null;
+        }
+        loadoutBusySince = 0;
+        return { ok: false, why: `loadout ${target} failed: ${msg}` };
       }
+      loadoutBusySince = 0;
       return null;
     }
     if (loadoutSwap.running()) return null;
@@ -417,8 +452,9 @@ mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
   mac.setState("NUC_RUN");
   // started again by the detector macro's takeover handing back: the run carries on where it was
-  if (handoff && governor.running()) {
-    log("HANDOFF", "Nuc Run back from the detector macro");
+  if ((handoff || restarting) && governor.running()) {
+    log("HANDOFF", restarting ? "Nuc Run started again after the detector macro gave up" : "Nuc Run back from the detector macro");
+    restarting = false;
     return;
   }
   macroStartedAt = Date.now();
@@ -469,6 +505,27 @@ on("chatReceive", (text) => {
   arrows.onChat(strip(text));
 });
 
+// bal's timer, saved whenever it changes and restored on a reload into the same lobby; older than this it's dropped
+const BAL_TIMER_KEEP_MS = 20 * 60 * 1000;
+let balSaved = null;
+function saveBalTimer() {
+  if (!lobbyServer) return;
+  const snap = JSON.stringify(balTimer.snapshot());
+  if (snap === balSaved) return;
+  balSaved = snap;
+  balStore.set("timer", JSON.stringify({ lobby: lobbyServer, savedAt: Date.now(), snap: JSON.parse(snap) }));
+}
+function restoreBalTimer(id) {
+  let saved = null;
+  try {
+    saved = JSON.parse(balStore.get("timer") || "null");
+  } catch (e) {}
+  if (!saved || saved.lobby !== id || !(Date.now() - saved.savedAt < BAL_TIMER_KEEP_MS)) return;
+  if (!balTimer.restore(saved.snap)) return;
+  balSaved = JSON.stringify(balTimer.snapshot());
+  log("BAL", `timer restored from before the reload (${Math.round((Date.now() - saved.savedAt) / 1000)}s old): ${balTimer.describe()}`);
+}
+
 // read once a second; a new id counts after LOBBY_READS same reads in a row, a cut-off read of the current one never
 // (11-11: "m74CV -> m74C" for one read while a restart notice redrew the scoreboard reset the bal timer, dropped divan)
 const LOBBY_READS = 3;
@@ -483,6 +540,7 @@ function lobbyChanged() {
   }
   if (!lobbyServer) {
     lobbyServer = id;
+    restoreBalTimer(id);
     return null;
   }
   if (lobbyServer.startsWith(id)) return null;
@@ -538,13 +596,29 @@ on("tick", () => {
       balTimer.reset();
       if (governor.running()) governor.stop("lobby changed");
     }
+    saveBalTimer();
   }
   const ref = macro.get("Nuc Run");
   // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too
+  try {
+    if (client.isKeyDown(panicKey)) handback.panic(Date.now());
+  } catch (e) {}
   if (handoff && handoff !== true && !handoff.running()) {
     const result = handoff.result();
     handoff = null;
-    if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+    if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) handback.ended(result, Date.now());
+  }
+  if (handback.waiting()) {
+    if (failsafeRunning()) handback.failsafe(Date.now());
+    if (!governor.running() || (ref && ref.isRunning())) handback.cancel();
+    const next = handback.step(Date.now());
+    if (next && next.stop) governor.stop(next.stop);
+    else if (next && !ref) governor.stop("the detector macro ended without handing back, and Nuc Run isn't listed to start again");
+    else if (next) {
+      log("HANDOFF", next.start);
+      restarting = true;
+      ref.start();
+    }
   }
   const helper = helperRunning();
   if (sellWanted && helper) {

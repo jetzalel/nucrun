@@ -492,10 +492,21 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       // no key: one click to see whether the door is already open, nothing to hand over after that
       if (run.keySlot < 0 && run.keyTries >= 1) return finish(false, "no Jungle Key in the hotbar and the guardian didn't say the door is open");
       if (run.keyTries >= KEY_TRIES) return finish(false, `guardian never took the key after ${run.keyTries} tries`);
+      // the item's slot is read again before each click (11-22 18:00: the grab moved the apparatus into slot 8 as the run
+      // started, the run kept the slot it read first and clicked the robot 9 times holding a Divan Fragment)
+      if (run.keySlot >= 0) {
+        const key = findKey();
+        if (key.hotbar !== run.keySlot) {
+          tracer.log("KEY", `the key is in hotbar ${key.hotbar} now, not ${run.keySlot}`);
+          run.keySlot = key.hotbar;
+        }
+        if (key.hotbar < 0) return finish(false, "the Jungle Key isn't in the hotbar any more");
+      }
       if (run.keySlot >= 0 && player.heldItemSlot() !== run.keySlot) {
         player.setHeldItemSlot(run.keySlot);
         return;
       }
+      if (run.keySlot >= 0 && player.heldItemSlot() === run.keySlot && !KEY_MATCH.test(util.stripColor(player.heldItemName() || ""))) return;
       const g = entity.byId(run.guardian.id) || run.guardian;
       if (!run.aimedAt && !(crosshairOnGuardian() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(g.id) || { x: g.x, y: g.y + 1.4, z: g.z };

@@ -468,10 +468,21 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       // no apparatus: one click to see whether it was already handed in, nothing to give after that
       if (!run.hadApparatus && run.tries >= 1) return finish(false, "no Precursor Apparatus and Professor Robot didn't say the task is already done");
       if (run.tries >= GIVE_TRIES) return finish(false, `Professor Robot never took the apparatus after ${run.tries} tries`);
+      // the item's slot is read again before each click (11-22 18:00: the grab moved the apparatus into slot 8 as the run
+      // started, the run kept the slot it read first and clicked the robot 9 times holding a Divan Fragment)
+      if (run.hadApparatus) {
+        const app = findApparatus();
+        if (app.hotbar !== run.apparatusSlot) {
+          tracer.log("GIVE", `the apparatus is in hotbar ${app.hotbar} now, not ${run.apparatusSlot}`);
+          run.apparatusSlot = app.hotbar;
+        }
+        if (app.hotbar < 0) return finish(false, app.anywhere ? "the Precursor Apparatus isn't in the hotbar" : "no Precursor Apparatus left to give");
+      }
       if (run.apparatusSlot >= 0 && player.heldItemSlot() !== run.apparatusSlot) {
         player.setHeldItemSlot(run.apparatusSlot);
         return;
       }
+      if (run.hadApparatus && !APPARATUS_MATCH.test(util.stripColor(player.heldItemName() || ""))) return;
       const r = entity.byId(run.robot.id) || run.robot;
       if (!run.aimedAt && !(crosshairOnRobot() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(r.id) || { x: run.origin.x + 0.5, y: run.origin.y + 1.4, z: run.origin.z + 0.5 };

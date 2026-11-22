@@ -712,10 +712,18 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         return enter("approach");
       }
       if (findEgg().anywhere === 0 && !scentActive()) return finish(false, "out of Goblin Eggs before the foul stench line");
+      // the item's slot is read again before each click (11-22 18:00: the grab moved the apparatus into slot 8 as the run
+      // started, the run kept the slot it read first and clicked the robot 9 times holding a Divan Fragment)
+      const eggNow = findEgg();
+      if (eggNow.hotbar !== run.eggSlot && (eggNow.hotbar >= 0 || run.eggSlot >= 0)) {
+        tracer.log("GIVE", `the egg is in hotbar ${eggNow.hotbar} now, not ${run.eggSlot}`);
+        run.eggSlot = eggNow.hotbar;
+      }
       if (run.eggSlot >= 0 && player.heldItemSlot() !== run.eggSlot) {
         player.setHeldItemSlot(run.eggSlot);
         return;
       }
+      if (run.eggSlot >= 0 && !EGG_NAME.test(util.stripColor(player.heldItemName() || "").trim())) return;
       const k = entity.byId(run.king.id) || run.king;
       if (!run.aimedAt && !(crosshairOnKing() && rotation.generalIsDone())) {
         const pt = entity.visiblePointOn(k.id) || { x: run.origin.x + 0.5, y: run.origin.y + 1.4, z: run.origin.z + 0.5 };

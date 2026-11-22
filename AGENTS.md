@@ -290,6 +290,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `chatReceive` runs on the network thread: only record there, act from the tick. `packetReceive` too: Bal queues
   `DAMAGE_EVENT` and `TELEPORT_ENTITY`/`ENTITY_POSITION_SYNC` for his cube there (naming `packet.X` opts a script into the
   auto-detected ones); `SET_ENTITY_DATA` (sizes, hp) never reaches scripts, and hooks only reach `net.minecraft.client`.
+- Never trust a hotbar slot read at a run's start for a hand-in: the grab can still be moving the item (11-22: 9
+  robot clicks holding a Divan Fragment). Find the item again before each click and check `player.heldItemName()`.
 - `player.leftClick()`/`rightClick()` and `player.setHeldItemSlot()` return false when nothing was sent, which happens
   right after a hotbar swap or another click. Check the return value and retry next tick; never count it as a try.
 - `player.sendCommand()` is not client rate limited; the server can still drop a command. Confirm it by the

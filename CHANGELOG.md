@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-22: hand-ins read the item's slot again before each click
+
+- 18:00 (user): the grab bought apparatus and moved them into hotbar slot 8 as the Precursor run started; the run kept
+  the slot it had read first (6, by then a Divan Fragment) and clicked Professor Robot 9 times holding the fragment,
+  then was set aside. Precursor, Jungle (key) and Goblin (egg) now find the item again before each click, switch to
+  its slot when it moved (`... is in hotbar N now, not M`), never click while holding anything else, and stop with a
+  reason if it left the hotbar.
+- Dry: robot_dry `moved`.
+
 ## 2026-11-22: Precursor waits for the box after the hand-in; a skipped crystal gets a late try; a desktop note when the run stops
 
 - 17:12 (user afk): right after the apparatus hand-in Precursor's crystal box read no barriers (loaded, 20 blocks

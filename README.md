@@ -51,8 +51,9 @@
   | Mines of Divan | ✅  Completed |
   | Goblin | ✅  Completed |
   | Bal | ✅  Completed |
-  | Crystal Placer | 🧪  Built, not tested in game |
-  | Governor (`nuc_run/`) | 🧪  Built, not tested in game (see `governor/README.md`) |
+  | Crystal Placer | ✅  Completed |
+  | Governor (`nuc_run/`) | ✅  Completed |
+
 
   
 󠁬󠁵󠁭󠁯󠁳󠀠󠁷󠁡󠁳󠀠󠁨󠁥󠁲󠁥󠀮󠀠󠁄󠁏󠀠󠁎󠁏󠁔󠀠󠁍󠁁󠁋󠁅󠀠󠁁󠀠󠁓󠁉󠁎󠁇󠁌󠁅󠀠󠁍󠁉󠁓󠁔󠁁󠁋󠁅󠀡󠀡󠀊

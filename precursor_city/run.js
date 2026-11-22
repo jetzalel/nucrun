@@ -681,6 +681,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         if (!res) return;
         grabbing.stop();
         grabbing = null;
+        // a buy that failed even after its retries: no trip with nothing to hand in, the governor retries from the nucleus
+        if (res.buyFailed) return finishEarly(res.why);
         // a failed grab still starts the run: its own item check says what's missing
         if (res.why) say(`§e${res.why}`);
         return api.start();

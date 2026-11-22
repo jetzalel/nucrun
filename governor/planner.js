@@ -52,12 +52,13 @@ function nucLeg(m, to, key) {
 // the faster way from `from` to `to`: { warp, seconds }. fromKey: `from` is where that area's task ended
 // an untimed straight leg from an area has to win by the margin instead (11-20: goblin -> bal priced 9.2s against 8.0s
 // warping went straight, 16.2s; the model's speed is learned on legs that mostly teleport)
-function chooseLeg(m, from, to, key, fromKey) {
+// exitS: the wait before a straight leg can start (goblin's den: the guards' kick 3s after the claim); a warp goes at once
+function chooseLeg(m, from, to, key, fromKey, exitS = 0) {
   const a = fromKey ? areaLeg(m, from, to, key, fromKey) : { s: legSeconds(m, from, to), timed: true };
-  const direct = a.s;
+  const direct = a.s + exitS;
   const viaNuc = nucLeg(m, to, key);
   const warp = a.timed ? viaNuc + NUC_MARGIN_S < direct : viaNuc <= direct + NUC_MARGIN_S;
-  return warp ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc };
+  return warp ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc, exitS };
 }
 
 // from the loot spot the warp lands a few blocks off, so straight-line pricing always walks: it warps only when both
@@ -74,11 +75,13 @@ function fromLoot(m, from, task) {
 // times one order. task: { key, start, end, workS, nucAfter, fightableAtS? (bal: seconds from now he can be fought),
 // missAtS?, nextS? (bal, contested lobby: there after missAtS finds him killed by others, next fightable at nextS) }
 // directFirst: the first leg never warps (a new run starting from the loot spot, where the warp lands a few blocks off)
-function simulate(m, order, pos, forceWarp, directFirst, fromKey) {
+// exitS: the wait a straight first leg has before it can start (task.exitWaitS for the legs after a task)
+function simulate(m, order, pos, forceWarp, directFirst, fromKey, exitS = 0) {
   let t = 0;
   let at = pos;
   let prev = fromKey || null;
   let mustWarp = forceWarp;
+  let exit = exitS;
   const legs = [];
   for (const task of order) {
     let leg;
@@ -86,7 +89,7 @@ function simulate(m, order, pos, forceWarp, directFirst, fromKey) {
     else if (mustWarp && !m.nucWarpLocked) {
       const s = nucLeg(m, task.start, task.key);
       leg = { warp: true, forced: true, seconds: s, direct: Infinity, viaNuc: s };
-    } else leg = chooseLeg(m, at, task.start, task.key, prev);
+    } else leg = chooseLeg(m, at, task.start, task.key, prev, exit);
     t += leg.seconds;
     let fightable = task.fightableAtS, missed = 0;
     if (fightable !== undefined && task.missAtS !== undefined && task.nextS > task.missAtS) {
@@ -102,12 +105,13 @@ function simulate(m, order, pos, forceWarp, directFirst, fromKey) {
     at = task.end;
     prev = task.key;
     mustWarp = !!task.nucAfter;
+    exit = task.exitWaitS || 0;
   }
   return { totalS: t, legs };
 }
 
 // ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst,
-// fromKey (pos is where that area's task ended) }
+// fromKey (pos is where that area's task ended), exitWaitS (what's left of that area's wait before a straight leg) }
 // returns null when there's nothing left, else { next, leg, order, totalS, legs }
 function plan(ctx) {
   const tasks = ctx.tasks;
@@ -120,7 +124,7 @@ function plan(ctx) {
   }
   let best = null;
   for (const order of orders) {
-    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst, ctx.fromKey);
+    const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst, ctx.fromKey, ctx.exitWaitS || 0);
     if (!best || sim.totalS < best.totalS - 1e-9) best = { order, ...sim };
   }
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };

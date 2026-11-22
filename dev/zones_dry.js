@@ -17,6 +17,16 @@ check(!land(482, 120, 330), "orange's row (z 330) is landable");
 check(!!land(482, 120, 329), "z 329 is still inside");
 check(!!land(482, 115, 323), "the temple (z 323) is still no-land");
 check(!land(482, 120, 336), "the old edge (z 336) is landable now");
+// a warp past one cast goes in hops along its line: one whose line crosses the bomb zone is refused, one cast isn't
+const warpFrom = (a, x, y, z) => zones.vet([{ type: "ETHERWARP", x, y, z }], zs, a);
+check(!!warpFrom({ x: 400, y: 120, z: 240 }, 480, 120, 345), "a 132-block warp whose line crosses the bomb zone is refused");
+check(!warpFrom({ x: 430, y: 120, z: 320 }, 470, 120, 340), "a one-cast warp over the zone's corner is fine");
+check(!warpFrom({ x: 400, y: 120, z: 350 }, 520, 120, 360), "a long warp that stays clear of it is fine");
+// a refusal keeps its landing out; casting near it is kept out of only once a second refusal comes there
+const refusedCast = () => zones.forTrip({ x: 479.5, y: 115, z: 265.5 }, {}).filter((z) => z.noCast && /refused/.test(z.name));
+check(zones.learnRefusal({ x: 600, z: 600 }, { x: 640, z: 600 }) === false && refusedCast().length === 0, "one refusal: no cast zone at the spot");
+check(zones.learnRefusal({ x: 603, z: 600 }, { x: 650, z: 600 }) === true && refusedCast().length === 1, "a second refusal within 8: casting there is kept out of");
+zones.clearLobby();
 // snags: a walk that fell twice at one spot is kept out of; a stall by the nucleus at once; a clean walk through clears
 const snagZones = () => zones.forTrip({ x: 479.5, y: 115, z: 265.5 }, {}).filter((z) => z.snag);
 const f1 = zones.learnSnag({ x: 100, y: 70, z: 100 }, "fell off at");
@@ -34,4 +44,19 @@ const s1 = zones.learnSnag({ x: 300, y: 70, z: 300 }, "stalled at");
 check(!s1.on, "one stall far from the nucleus is not");
 zones.clearLobby();
 check(snagZones().length === 0, "a new lobby starts with none");
+// the den's floor: a landing on goblin's own trip in (the stench), no landing off its roof or past it
+const oldStructures = global.skyblock.chStructures;
+global.skyblock.chStructures = () => [{ name: "Goblin Queen", x: 420, y: 118, z: 647 }];
+const roofGoal = { x: 428.5, y: 135, z: 645.5 }, balGoal = { x: 310, y: 62, z: 625 };
+const onto = (zs, x, y, z) => zones.vet([{ type: "ETHERWARP", x, y, z }], zs, { x: 423, y: 129, z: 609 });
+const inTrip = zones.forTrip(roofGoal, { allowQueenDen: true, denTrip: true });
+const offRoof = zones.forTrip(balGoal, { allowQueenDen: true });
+const past = zones.forTrip(balGoal, {});
+check(!onto(inTrip, 427.5, 116, 630.5), "goblin's trip into the den: the floor (427, 115, 630) is a landing");
+check(!onto(inTrip, 428.5, 135, 645.5), "goblin's trip into the den: the roof claim spot is a landing");
+check(!!onto(offRoof, 427.5, 116, 630.5), "off the roof after the claim: the floor is refused");
+check(!!onto(offRoof, 428.5, 117, 663.5), "off the roof: the floor's far side (428, 116, 663) is refused");
+check(!!onto(past, 427.5, 116, 630.5), "a trip past the den: the floor is refused");
+check(!zones.vet([{ type: "ETHERWARP", x: 426.5, y: 129, z: 609.5 }], offRoof, { x: 450, y: 125, z: 565 }), "38 out at y 129 is outside the floor zone");
+global.skyblock.chStructures = oldStructures;
 console.log(bad ? `zones: ${bad} BAD` : "zones: all OK");

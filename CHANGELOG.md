@@ -77,6 +77,94 @@
   `Polinex Detector: <why>` (`noHunt()` in run.js). Off, or switched off mid-run: as before.
 - Dry: the six divan fallback cases now expect the run to end (or the macro turned back on for a stall);
   `handback_race_dry.js`.
+## 2026-11-22: jungle's trip is timed as a leg
+
+- The governor took the first step that isn't travel as the arrival; jungle's trip to the guardian is its
+  findGuardian step, so every jungle leg was 0.0s (269 of 269, 11-20..22) and its ~23s trip went into its work.
+  Straight vs warp to jungle was two straight-line guesses at the ~35 b/s learned on teleport legs (06:54: direct
+  ~6.9s against nucleus ~8.2s, warped by 0.2s; it took 23.0s). findGuardian now counts as travel, so `jungle@nuc`,
+  `jungle@bal`, `jungle@goblin` ... get timed.
+
+## 2026-11-22: a failed bazaar buy is tried again, and a module with nothing to hand in doesn't travel
+
+- 06:04 m82S: polinex's Bazaar Buyer backed out of "Confirm Instant Buy" ("Bazaar confirmation does not match 10 x
+  Precursor Apparatus") at 1-2 fps; the precursor run went to the robot with none, was skipped as hopeless, the
+  session ended "can't place". 6 other buys that day went through on the same polinex.
+- grab.js (precursor, jungle, goblin): any failure but "cannot afford" is bought again up to 2 more times, 1.5-2.5s
+  apart; what the confirm screen showed is logged when the buyer backs out. Still failing, the module stops before
+  travelling ("bazaar buy failed ... after 3 tries", not a hopeless reason), so the governor retries it from the
+  nucleus. Short of coins keeps the old way (buy one, else check whether it's handed in already).
+- Dry: grab_dry mismatch / mismatchall.
+
+## 2026-11-22: setting Bal aside prices straight legs from his ledge, not only the warp
+
+- Leaving Bal for later ("doing the rest first") was weighed and then run with the first leg a forced /warp nucleus:
+  all 6 set-asides 11-22 m82S warped, the King ~60 from his ledge never priced straight. The leave is now weighed
+  like any plan from his ledge (straight legs with his learned `x@bal` times, or from where we stand mid-trip), and
+  the plan after it is made the same way (bal by his respawn), so the warp only goes when it wins.
+- Dry: baldormant / baldormantsig re-expected (a near precursor now goes straight from his ledge, 12.0s against
+  25.7s warping, and leaving pays there).
+
+## 2026-11-22: leaving the goblin den straight costs the guards' 3s kick, and waits for it
+
+- Still by the den 3.0-3.2s after the goblin claim, the guards teleport you out ("Whew! That was a close one", to
+  (417, 121, 619) or (446, 109, 668)): 34 of 36 straight exits 11-20..22 (bal 5/5 today, 12.8-15.0s against the
+  8.6-10.3s planned), never after /warp nucleus (warped 0-1s after the claim).
+- The planner adds the wait left until the kick (3.2s from the claim) to every straight leg out of goblin, so the
+  warp wins when it should; a warp still goes at once. Every order is timed with it, so goblin moves to the end of a
+  chain of near areas (or just before a near jungle, which warps after anyway).
+- Going straight anyway: the governor waits (state kickWait) for the kick (the chat line, or 12+ moved), at most 4s
+  after the claim, then starts the next task from where the guards put us. Its leg is timed from then, from the den.
+- Dry: planner_dry kick cases. Not covered: the kickWait state in a governor flow.
+
+## 2026-11-22: the Goblin Queen's den floor is no-landing on every trip, dud-spawn waits spread out
+
+- A user's m82S log: warps onto the den floor at (427, 115, 630), (426, 123, 631), (428, 116, 663) on trips into
+  the den and an IT through (403, 117, 644) off its roof, 16.7-18.6 from the queen at y 115-124. Den trips and trips
+  off the roof dropped the den zone. Now a no-landing cylinder r25, the queen's y +-12, stays on for trips off the
+  roof and trips past the den; goblin's own trip in (under the stench) may still land on the floor (user).
+- polinex's trips: a warp onto lower ground was read as a fall ("fell 11" at 20:44, a user); the drop now counts
+  from each landing, and from the start of each follower stretch.
+- Bal: every user waiting out a dud spawn stood on the one same block (the hole's nearest column, the nearest spot
+  seen outside Khazad-dûm). Each now takes a random free block within 3 (never nearer his spawn than the spot,
+  inside the hole for a hole), off its middle, and steps to another after a random 0.6-2.4s if a player stands on
+  it, like the ledge and the crystal claims.
+- Dry: zones_dry den floor cases. Not covered: the bal crowd step while waiting, live roof exits.
+
+## 2026-11-22: blatant trips kept like ours (falls, landings, the finishing jump), blatant warps priced, refusals
+
+From a user's m82S log (normal build, Blatant Etherwarp on most of the time).
+- Recording polinex's trips: a fast straight drop is a fall, not a warp landing (8 warps kept for 4 casts); a landing
+  is kept only on floor; a drop of 8+ on polinex's trip is learned like one of our walks falling there.
+- The jump that ends a trip (an IT, polinex's arrival tick) is kept as a warp onto the goal, and any kept walk step
+  no walk covers (24+ apart, or a climb over 4 steeper than 1 in 2) is kept, and replayed, as a warp. The user's
+  den trip had kept a walk 43 out and 18 up onto the roof: walked into the hole under it, warped back, walked it
+  again (30.3s against 17.7s); his precursor walked off a treetop 5 of 8 trips.
+- A kept walk that climbs is forgotten on its first fall, not its second.
+- Blatant warps cost 0.4s over their flight (was 0); a walk over 10 blocks becomes warps only when warping is priced
+  quicker.
+- A warps-only plan that found nothing isn't asked again from the same 4-block cell to the same goal this lobby
+  (15 in a row at our bal pit, 36 in one of his sessions).
+- polinex's blatant follower keeps a warp's reach (61, not 40) off the den and the temple boxes.
+- A server refusal ("You cannot use this item here!") keeps its landing out for the lobby; casting near the spot
+  is kept out of only after a second refusal there. One refusal at the temple's south edge (377, 125, 555) had left
+  no cast within 8 and no walk out: 40s stood, two trip fails.
+- Dry: zones_dry refusal cases; travel refused case re-expected. Not covered: the recording and gap changes.
+
+## 2026-11-22: jungle's north routes stop breaking at the bomb zone, a door someone else opened gets our key
+
+- m82S 03:32-03:49: every jungle trip in from the north dropped its route at the bomb zone's north-east corner
+  ("walk only now"), walked the last ~82 blocks, then kept that trip and broke the same way next time (findGuardian
+  19.5-35.3s; the south route from 03:51 takes 14.6-18.8s). Two causes:
+  - polinex's IT plan was 7 teleports then a 70-block walk into the zone. Once an IT piece's teleports are all
+    behind us its walk carries on; only later pieces with warps or teleports drop the route.
+  - a kept warp 123 out onto (416, 115, 441) went in hops and the 4th landed inside at (442, 117, 450).
+    zones.vet now refuses a warp past one cast's reach whose straight line crosses a no-cast zone.
+- A trip that had a route dropped by "walk only now" isn't kept; later trips plan afresh.
+- Jungle no longer skips the key because the door looks open from afar (no emerald in its face): that was another
+  player's key and the crystal said "You haven't earned this Crystal!" 2/2 here, 6 of 24 such skips since 11-10,
+  ~40s each. The key is skipped only after our own key or the guardian's "door is open" this lobby.
+- Dry: zones_dry long-warp cases. Not covered: the IT walk tail carrying on, the door scan change.
 
 ## 2026-11-22: an item priced after it was credited counts in the run profit (Quick Claw)
 

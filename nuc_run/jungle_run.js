@@ -346,8 +346,14 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   function skipKeyIfDoorOpen(where) {
     const seen = doorState(run.origin);
     if (seen === "closed") doorOpenedAt = 0;
-    if (seen !== "open" && !doorOpenedAt) return false;
-    const why = seen === "open" ? `no ${DOOR_BLOCK} in its face, inside the temple ${((Date.now() - temple.enteredAt()) / 1000).toFixed(1)}s` : `key handed in ${((Date.now() - doorOpenedAt) / 1000).toFixed(0)}s ago, no Amethyst claimed since`;
+    // an open door we didn't open is someone else's key: the crystal isn't ours (11-22 m82S: 2/2 "You haven't earned
+    // this Crystal!", 6 of 24 such skips since 11-10, ~40s each)
+    if (!doorOpenedAt) {
+      if (seen === "open" && !run.doorNotOurs) tracer.log("KEY", `door open (no ${DOOR_BLOCK} in its face) ${where} but not by our key: giving ours anyway`);
+      if (seen === "open") run.doorNotOurs = true;
+      return false;
+    }
+    const why = `key handed in ${((Date.now() - doorOpenedAt) / 1000).toFixed(0)}s ago, no Amethyst claimed since`;
     // from the nucleus green is 220 out and unloaded: no warp lands and the walk there got stuck (11-14 15:20), so keep
     // the guardian trip (its kept routes) and only skip the key
     // in reach isn't enough: from the y105 basin 60 out no warp onto green ever lands (11-14 16:21, three failed casts,
@@ -826,6 +832,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         if (!res) return;
         grabbing.stop();
         grabbing = null;
+        // a buy that failed even after its retries: no trip with nothing to hand in, the governor retries from the nucleus
+        if (res.buyFailed) return finishEarly(res.why);
         // a failed grab still starts the run: its own item check says what's missing
         if (res.why) say(`§e${res.why}`);
         return api.start();

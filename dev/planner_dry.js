@@ -43,4 +43,22 @@ check("late to a contested bal waits for his next chance", balLast.legs[1].misse
 const calm = require(path.resolve(process.argv[2])).simulate(m2, [prec, { ...contestedBal, missAtS: undefined, nextS: undefined }], NUC, false, false);
 check("an uncontested bal costs nothing for being late", calm.legs[1].missed === 0 && calm.legs[1].waitS === 0, JSON.stringify(calm.legs[1]));
 
+// goblin's den: the guards' kick ~3s after the claim before a straight leg out; a warp goes at once
+const JG = { x: 371, y: 115, z: 491 };
+const KBAL = { x: 310, y: 62, z: 625 }, KING = { x: 300, y: 121, z: 567 }, DEN = { x: 428, y: 135, z: 645 };
+const mk = model({ "bal@nuc": { s: 11, to: KBAL }, "goblin@nuc": { s: 7, to: KING }, "bal@goblin": { s: 9, to: KBAL, from: DEN }, "goblin@bal": { s: 6, to: KING, from: KBAL } });
+const mk11 = model({ "bal@nuc": { s: 11, to: KBAL }, "bal@goblin": { s: 11, to: KBAL, from: DEN } });
+let k = chooseLeg(mk11, DEN, KBAL, "bal", "goblin", 3.2);
+check("kick: bal 11s straight from the den +3.2s loses to the warp (12s, it wins by the margin)", k.warp && Math.abs(k.direct - 14.2) < 1e-9, JSON.stringify(k));
+k = chooseLeg(mk11, DEN, KBAL, "bal", "goblin", 0);
+check("kick: without it the same leg goes straight", !k.warp, JSON.stringify(k));
+k = chooseLeg(mk, DEN, KBAL, "bal", "goblin", 0);
+check("kick: once it's past, a 9s straight leg goes at once", !k.warp && k.seconds === 9, JSON.stringify(k));
+const kt = (w) => [{ key: "goblin", start: KING, end: DEN, workS: 12, exitWaitS: w }, { key: "bal", start: KBAL, end: KBAL, workS: 20 }];
+const k0 = plan({ model: mk, pos: NUC, forceWarp: false, tasks: kt(0) });
+const k3 = plan({ model: mk, pos: NUC, forceWarp: false, tasks: kt(3.2) });
+check("kick: priced in, goblin moves to the end of the chain (bal > goblin, was goblin > bal)", k0.order.join(">") === "goblin>bal" && k3.order.join(">") === "bal>goblin", `${k0.order} / ${k3.order}`);
+const kj = plan({ model: model({ "goblin@nuc": { s: 7, to: KING }, "jungle@nuc": { s: 18, to: JG }, "jungle@goblin": { s: 9, to: JG, from: DEN } }), pos: NUC, forceWarp: false,
+  tasks: [{ key: "goblin", start: KING, end: DEN, workS: 12, exitWaitS: 3.2 }, { key: "jungle", start: JG, end: JG, workS: 25, nucAfter: true }] });
+check("kick: goblin then straight to a near jungle with the 3.2s in it", kj.order.join(">") === "goblin>jungle" && !kj.legs[1].warp && Math.abs(kj.legs[1].seconds - 12.2) < 1e-9, JSON.stringify(kj.legs));
 console.log(bad ? `planner: ${bad} BAD` : "planner: all OK");

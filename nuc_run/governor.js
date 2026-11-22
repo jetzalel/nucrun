@@ -13,7 +13,9 @@ const GUESS = { speed: 14, overheadS: 2, nucWarpS: 3.5 };
 const WORK_GUESS_S = { jungle: 30, precursor: 10, goblin: 25, divan: 60, bal: 30 };
 const EMA = 0.3;
 // steps that are the trip to the area, not the work there (their time teaches the travel speed)
-const TRAVEL_STEPS = /^(travel|toGuardian|settle|climb)$/;
+// jungle's trip to the guardian is its findGuardian step: without it every jungle leg was 0.0s (269 of 269, 11-20..22)
+// and its ~23s trip counted as work, so straight vs warp to it was two straight-line guesses
+const TRAVEL_STEPS = /^(travel|findGuardian|toGuardian|settle|climb)$/;
 // bal's time on the ledge before his fight: the planner adds it from the timer, so it's kept out of his work time
 const BAL_IDLE_STEPS = /^(wait|grow|outside)$/;
 // done standing where the module started (divan taking its tools out of storage): kept out of the leg's travel speed
@@ -43,6 +45,12 @@ const CRYSTAL_NAME = /\b(amethyst|sapphire|amber|jade|topaz) crystal\b/i;
 const WARP_LOCKED = /haven't unlocked this fast travel destination/i;
 const WARP_REFUSED = /couldn't warp you|can't fast travel|can't use this while in combat/i;
 const WARPING = /^warping\.\.\./i;
+// still by the goblin queen's den 3.0-3.2s after the claim, the guards teleport you out ("Whew! That was a close
+// one", 34 of 36 straight exits 11-20..22, to (417, 121, 619) or (446, 109, 668)); a warp before then never was
+const GOBLIN_KICK_S = 3.2;
+const GOBLIN_KICK_MAX_MS = 4000;
+const GOBLIN_KICKED = /^whew! that was a close one/i;
+const GOBLIN_KICK_MOVE = 12;
 const WARP_UNHEARD_MS = 3000;
 const WARP_REFUSED_WAIT_MS = 2000;
 const RETRY_WARP_DIST = 60;
@@ -65,7 +73,7 @@ const LOOT_FREE_SLOTS = 4;
 const AREAS = {
   jungle: { crystal: "Amethyst", scan: /jungle temple/i, guess: { x: 300, y: 110, z: 300 }, nucAfter: true },
   precursor: { crystal: "Sapphire", scan: /precursor/i, guess: { x: 720, y: 110, z: 720 } },
-  goblin: { crystal: "Amber", scan: /yolkar|goblin king|^king\b/i, endScan: /queen/i, guess: { x: 300, y: 110, z: 720 } },
+  goblin: { crystal: "Amber", scan: /yolkar|goblin king|^king\b/i, endScan: /queen/i, guess: { x: 300, y: 110, z: 720 }, exitWaitS: GOBLIN_KICK_S },
   divan: { crystal: "Jade", scan: /^mines of divan$/i, guess: { x: 720, y: 90, z: 300 } },
   bal: { crystal: "Topaz", scan: /^bal$/i, guess: { x: 512, y: 50, z: 512 } },
 };
@@ -231,9 +239,12 @@ module.exports = function createGovernor(env) {
     const lastEnd = g.lastDone && areaOf(g.lastDone).end;
     const fromKey = !fromLoot && lastEnd && dist(env.pos(), lastEnd) < AREA_END_NEAR ? g.lastDone : null;
     g.lastDone = null;
-    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, false, fromLoot, fromKey);
+    // just set bal aside: planned the way the leave was weighed (bal by his respawn), or the plan can pick him again
+    const aside = !!g.balAside;
+    g.balAside = false;
+    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, aside, fromLoot, fromKey);
     const l = p.leg;
-    log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
+    log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s${l.exitS ? ` with ${l.exitS.toFixed(1)}s for the guards' kick` : ""}, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}`);
     g.task = p.next.key;
     g.lastStep = null;
@@ -244,6 +255,12 @@ module.exports = function createGovernor(env) {
     // where the leg starts, for the per-area times: the warp spot, the loot spot, or anywhere else (not kept)
     g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : fromKey;
     g.forceWarp = false;
+    // straight out of the den: the guards teleport us out ~3s after the claim, the trip starts from where they put us
+    if (!l.warp && l.exitS > 0) {
+      g.kickFrom = env.pos();
+      g.kickUntil = (g.claimedAt[fromKey] || Date.now()) + GOBLIN_KICK_MAX_MS;
+      return enter("kickWait");
+    }
     leaveFor(l.warp && !model.nucWarpLocked ? "warp" : "start");
   }
 
@@ -264,10 +281,18 @@ module.exports = function createGovernor(env) {
     return `, at bal in ~${at.toFixed(0)}s (fightable ${f > 0 ? `in ~${f.toFixed(0)}s` : "now"})${l.missed ? `, likely killed by others by then: next chance waited for` : ""}`;
   }
 
+  // what's left of an area's wait before a straight leg out of it: goblin's from its claim to the guards' kick
+  function kickLeftS(key) {
+    if (!AREAS[key] || !AREAS[key].exitWaitS) return 0;
+    const at = g.claimedAt[key] || 0;
+    if (!at || (g.kickedAt || 0) >= at) return 0;
+    return Math.max(0, AREAS[key].exitWaitS - (Date.now() - at) / 1000);
+  }
+
   function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false, fromKey = null) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
-      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter };
+      const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter, exitWaitS: AREAS[k].exitWaitS || 0 };
       if (k === "bal") {
         t.fightableAtS = (env.balTimer.fightableAt() - Date.now()) / 1000;
         const w = env.balTimer.missWindow && env.balTimer.missWindow();
@@ -282,15 +307,24 @@ module.exports = function createGovernor(env) {
     const goneBeforeWeArrive = !!bal && bal.missAtS !== undefined && balLegMs / 1000 > bal.missAtS;
     const balSoon = !goneBeforeWeArrive && (balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS));
-    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), fromKey });
+    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), fromKey, exitWaitS: fromKey ? kickLeftS(fromKey) : 0 });
   }
 
   // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way
   // the next plan would (warp, other crystals, back for him). leaving only pays when that plan doesn't start with bal
+  // by bal's ledge: legs straight out of there are priced from his area (his learned `x@bal` times)
+  function balHere() {
+    const a = areaOf("bal");
+    return dist(env.pos(), a.end) < AREA_END_NEAR ? "bal" : null;
+  }
+
+  // leaving prices straight legs from where we stand too, not only the warp: the King is ~60 from his ledge (11-22:
+  // all 6 set-asides warped, "warp forced", goblin still in the order)
   function balRethink(mod) {
     const keys = needed();
     const stay = planFrom(keys, false, true);
-    const go = planFrom(keys, true, false, true);
+    const here = balHere();
+    const go = planFrom(keys, inJungleZone(), false, true, false, here);
     const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
     if (go.next.key === "bal" || stay.totalS <= go.totalS) {
       if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s, staying: ~${stay.totalS.toFixed(0)}s vs ~${go.totalS.toFixed(0)}s leaving (${env.balTimer.describe()})`);
@@ -300,7 +334,9 @@ module.exports = function createGovernor(env) {
     log("BAL", `fightable in ~${left.toFixed(0)}s (${env.balTimer.describe()}): doing the rest first, ~${go.totalS.toFixed(0)}s vs ~${stay.totalS.toFixed(0)}s staying`);
     g.expectAbort = true;
     mod.stop(`Bal is fightable in ~${left.toFixed(0)}s, doing the rest first`);
-    g.forceWarp = true;
+    g.forceWarp = false;
+    g.lastDone = here;
+    g.balAside = true;
     g.task = null;
     enter("plan");
     return true;
@@ -422,6 +458,7 @@ module.exports = function createGovernor(env) {
       g.claimedAt[key] = now;
     }
     if (WARPING.test(line)) g.warpHeardAt = now;
+    if (GOBLIN_KICKED.test(line)) g.kickedAt = now;
     if (WARP_LOCKED.test(line)) g.warpError = { at: now, locked: true, text: line };
     else if (WARP_REFUSED.test(line)) g.warpError = { at: now, locked: false, text: line };
   }
@@ -565,6 +602,15 @@ module.exports = function createGovernor(env) {
       }
       if (!g.warpHeardAt && elapsed() > WARP_UNHEARD_MS) return retryWarp(`got no "Warping..." in ${WARP_UNHEARD_MS / 1000}s`, 0);
       if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
+    },
+
+    kickWait() {
+      const moved = g.kickFrom && dist(env.pos(), g.kickFrom) > GOBLIN_KICK_MOVE;
+      const kicked = (g.kickedAt || 0) >= g.stateAt;
+      if (!moved && !kicked && Date.now() < g.kickUntil) return;
+      log("PLAN", moved || kicked ? `the guards put us at ${fmt(env.pos())} after ${((Date.now() - g.stateAt) / 1000).toFixed(1)}s: on to ${g.task} from here` : `no kick by ${GOBLIN_KICK_MAX_MS / 1000}s after the claim: on to ${g.task} from here`);
+      g.kickFrom = null;
+      leaveFor("start");
     },
 
     loadoutBack() {

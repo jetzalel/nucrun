@@ -64,7 +64,8 @@ this lobby's scanner once a second and replaced if it's from another lobby. Befo
    counts. A click that didn't go out (`leftClick()` false) is retried next tick, not counted. "Thanks for bringing" means a part was taken instead, which gets logged. 3 tries.
    `You've already completed the task! Go claim your crystal!` (apparatus handed in earlier this lobby) counts as
    taken too. With no apparatus at all the run clicks him once to check, and stops only if he doesn't say that.
-4. **toCrystal**: finds the box (waits up to 3 s for it to load) and plans the cheapest floor block in reach of it
+4. **toCrystal**: finds the box (waits up to 3 s for it to load, up to 20 s after a hand-in while its barriers are gone, logging what
+   the box reads every 5 s) and plans the cheapest floor block in reach of it
    from where you are, then the straight W walk with yaw re-aim and coast release, the same as the jungle crystal
    walk. Uses nav from the start if it's over 25 blocks or there's no straight line, and falls back to nav after
    a 0.5 s stall or 6 s. Stops as soon as a barrier of the box is within 3.5 blocks, wherever that is.

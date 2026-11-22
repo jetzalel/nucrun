@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-22: Precursor waits for the box after the hand-in; a skipped crystal gets a late try; a desktop note when the run stops
+
+- 17:12 (user afk): right after the apparatus hand-in Precursor's crystal box read no barriers (loaded, 20 blocks
+  off), on all three tries of the run and the governor's second run, so precursor was skipped and the loop stopped with
+  "can't place: skipped precursor". Every earlier run that session found the box within 2s of the hand-in.
+- Precursor: after a hand-in (this run's, or the one before it for the governor's retry) the box gets up to 20s to
+  show its barriers before the step fails; while it waits, a `CRYSTAL the box at ... reads ...` line every 5s says
+  which blocks are there, so the next time shows what the box turns into.
+- Governor: a crystal skipped for a reason that isn't hopeless gets one more try after the others are done, before
+  placing gives up (`LATE` line, once per loop).
+- A stop that isn't yours (can't place, a lobby change, a failed placing...) sends a Polinex and a desktop
+  notification, since you may be afk. Session Limit and the alloy stop keep their own.
+- Dry: robot_dry `nobox`, governor_dry `boxlate`.
+
 ## 2026-11-22: lobby id from the structure scanner, Jungle learns its way in, Bal's death from packets, Session Limit
 
 - **Lobby id without the server id** (user 11-22): with Polinex's Streamer Mode hiding the server, the shared reader

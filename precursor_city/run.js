@@ -46,6 +46,10 @@ const CRYSTAL_ARRIVAL = 0.3;
 const CRYSTAL_NAV_PARKED = 0.6;
 // a box that hasn't loaded when the walk starts gets this long before the run gives up on it
 const BOX_WAIT_MS = 3000;
+// right after the hand-in the robot "opens the giant's storage compartment", and once (11-22 17:12, afk) the box read no
+// barriers from the hand-in on, through three tries and a second run: wait this long for them to come back first
+const BOX_WAIT_AFTER_GIVE_MS = 20000;
+const BOX_READ_LOG_MS = 5000;
 const CRYSTAL_STALL_TICKS = 10;
 const CRYSTAL_DIRECT_TIMEOUT_MS = 6000;
 const CRYSTAL_NAV_TIMEOUT_MS = 15000;
@@ -97,6 +101,8 @@ function crystalStillNeeded(name) {
 }
 
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opts = {}) {
+  // the last hand-in this script saw, across runs (a retry from the governor comes back to an already handed in robot)
+  let lastGiveAt = 0;
   const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
@@ -270,8 +276,23 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   }
 
   // the crystal's box and the cheapest spot in reach of it from here; null while the box isn't loaded
+  // what the box's spot reads when its barriers aren't there (11-22: a loaded box read none, nothing said what was in it)
+  function logBoxRead() {
+    const res = getCrystal();
+    const b = res.box || run.knownBox;
+    if (!b) return void tracer.log("CRYSTAL", `no box to read yet (${res.why})`);
+    const counts = {};
+    for (let x = b.min.x; x <= b.max.x; x += 5) for (let y = b.min.y; y <= b.max.y; y += 6) for (let z = b.min.z; z <= b.max.z; z += 5) {
+      const id = String(world.blockAt(x, y, z) || "?").replace("minecraft:", "");
+      counts[id] = (counts[id] || 0) + 1;
+    }
+    const mid = String(world.blockAt(Math.floor(b.centre.x), Math.floor(b.centre.y), Math.floor(b.centre.z)) || "?").replace("minecraft:", "");
+    tracer.log("CRYSTAL", `the box at ${b.min.x} ${b.min.y} ${b.min.z} reads ${Object.entries(counts).map(([k, n]) => `${k} x${n}`).join(", ")} (centre ${mid}), ${flatDist(player.pos(), b.centre).toFixed(0)} away, ${run.gaveAt ? `${((Date.now() - run.gaveAt) / 1000).toFixed(1)}s after the hand-in` : "no hand-in this run"} (${res.why})`);
+  }
+
   function planClaim() {
     const res = getCrystal();
+    if (res.box && res.box.from === "barriers") run.knownBox = res.box;
     if (!res.box || res.box.from !== "barriers") return { why: res.why };
     // walk prices off the game thread (sync ones waited behind background searches, 11-02)
     if (!run.claimPlan) run.claimPlan = crystal.planSpotsLater(res.box, { from: player.pos() }, { owner: run, log: tracer.log });
@@ -414,12 +435,15 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
         const taken = tracer.chatSince(run.clickedAt, APPARATUS_TAKEN);
         if (taken) {
           tracer.log("GIVE", `accepted: "${taken.text}"`);
+          lastGiveAt = run.gaveAt = Date.now();
           run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
         const done = tracer.chatSince(run.clickedAt, ALREADY_DONE);
         if (done) {
           tracer.log("GIVE", `already handed in, skipping the apparatus: "${done.text}"`);
+          // handed in by the run before this one: its wait for the barriers carries on from then
+          if (lastGiveAt && Date.now() - lastGiveAt < BOX_WAIT_AFTER_GIVE_MS) run.gaveAt = lastGiveAt;
           run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
           return enter("toCrystal");
         }
@@ -471,7 +495,13 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
       if (!run.claimSpot) {
         const plan = planClaim();
         if (!plan.box) {
-          if (elapsed() > BOX_WAIT_MS) return finish(false, `crystal box not found: ${plan.why}`);
+          // just handed in (this run or the one before it): the barriers can be gone a while, keep waiting for them
+          const wait = run.gaveAt && Date.now() - run.gaveAt < BOX_WAIT_AFTER_GIVE_MS ? BOX_WAIT_AFTER_GIVE_MS - (Date.now() - run.gaveAt) + elapsed() : BOX_WAIT_MS;
+          if (!plan.pricing && Date.now() - (run.boxReadAt || 0) >= BOX_READ_LOG_MS) {
+            run.boxReadAt = Date.now();
+            logBoxRead();
+          }
+          if (elapsed() > Math.max(BOX_WAIT_MS, wait)) return finish(false, `crystal box not found: ${plan.why}`);
           return;
         }
         run.box = plan.box;

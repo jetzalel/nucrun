@@ -127,10 +127,14 @@ function run(scenario) {
             if (scenario === "balloadout" || scenario === "balshrinkloadout") emit(key, { type: "signal", title, loadout: 0 });
             emit(key, { type: "step", title, step: "claim" });
           }
-          const fail = (scenario === "fail" || scenario.startsWith("stall")) && key === "precursor" && !fakeModule.failedOnce;
+          // boxlate (11-22 17:12): precursor's box reads no barriers on both tries, then works after the others are done
+          const boxFail = scenario === "boxlate" && key === "precursor" && (fakeModule.boxFails || 0) < 2;
+          if (boxFail) fakeModule.boxFails = (fakeModule.boxFails || 0) + 1;
+          const fail = boxFail || ((scenario === "fail" || scenario.startsWith("stall")) && key === "precursor" && !fakeModule.failedOnce);
           // a travel stall right at the area: trapped (31 out) or just short of the spot (1.2 out)
           const failWhy = scenario === "stall" ? "couldn't get to the robot: stopped getting closer (31.0 blocks away), no way out from here (no closer than 27 last time)"
-            : scenario === "stallnear" ? "couldn't get to the robot: stopped getting closer (1.2 blocks away)" : "the robot never took it";
+            : scenario === "stallnear" ? "couldn't get to the robot: stopped getting closer (1.2 blocks away)"
+            : scenario === "boxlate" ? "crystal box not found: robot (737, 110, 761), not loaded yet" : "the robot never took it";
           if (fail) fakeModule.failedOnce = true;
           const unproven = scenario.startsWith("claim") && key === "precursor" && !fakeModule.unprovenOnce;
           if (unproven) fakeModule.unprovenOnce = true;

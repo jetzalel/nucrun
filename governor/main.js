@@ -524,9 +524,19 @@ governor = createGovernor({
   loadout: balLoadoutBack,
   helperItem,
   freeSlots: () => inventory.freeSlots(),
-  onStop: () => {
+  onStop: (ok, reason) => {
     const ref = macro.get("Nuc Run");
     if (ref && ref.isRunning()) ref.stop();
+    // stopped by something other than you (a run that can't place, a lobby change...): you may be afk, so say it on
+    // the desktop too (user 11-22). the session limit and the alloy stop send their own
+    if (!ok && reason && !/^macro stopped$|Divan's Alloy|session limit/.test(reason)) {
+      try {
+        notification.desktop(`Nuc Run stopped: ${reason}`.slice(0, 200));
+      } catch (e) { /* no desktop notifications */ }
+      try {
+        notification.error("Nuc Run stopped", reason);
+      } catch (e) { /* no in-game notifications */ }
+    }
   },
 });
 

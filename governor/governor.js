@@ -208,6 +208,16 @@ module.exports = function createGovernor(env) {
         return stop(true, "the tab list still shows every crystal placed, nothing left to run");
       }
       const skipped = Object.keys(g.skipped);
+      // one more try at a crystal skipped for a reason that can pass (11-22 17:12, afk: precursor's box read no
+      // barriers twice right after the hand-in, and the run stopped though the rest were done): after the others
+      const late = skipped.find((k) => !g.lateTried[k] && !HOPELESS.test(g.skipped[k]));
+      if (late) {
+        g.lateTried[late] = true;
+        log("LATE", `one more try at ${late} before placing (skipped: ${g.skipped[late]})`);
+        delete g.skipped[late];
+        g.attempts[late] = MAX_ATTEMPTS - 1;
+        return nextStep();
+      }
       if (skipped.length) return stop(false, `can't place: skipped ${skipped.map((k) => `${k} (${g.skipped[k]})`).join(", ")}`);
       g.task = "placer";
       return leaveFor(dist(env.pos(), NUCLEUS) > 30 && !model.nucWarpLocked ? "warp" : "start");
@@ -361,7 +371,7 @@ module.exports = function createGovernor(env) {
     log("END", `${ok ? "ok" : "stopped"} after ${secs}s: ${reason}; done ${Object.keys(g.done).join(", ") || "none"}`);
     env.say(ok ? `§a${reason} (${secs}s)` : `§c${reason}`);
     g = null;
-    if (env.onStop) env.onStop(ok);
+    if (env.onStop) env.onStop(ok, reason);
   }
 
   // one task failed for good or for now: hopeless reasons skip it, others retry once from the nucleus
@@ -728,6 +738,7 @@ module.exports = function createGovernor(env) {
     g.done = {};
     g.attempts = {};
     g.deaths = {};
+    g.lateTried = {};
     g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
@@ -786,7 +797,7 @@ module.exports = function createGovernor(env) {
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
-        deaths: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
+        deaths: {}, lateTried: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },

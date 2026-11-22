@@ -75,6 +75,7 @@ let leftClicks = 0;
 // YOGS=1: Kill Yogs While Waiting on and nothing else left (the governor's alone signal); the yog dies after 1s of
 // our arrows aimed at it. YOGS=busy: other crystals are still to do, so it's never shot
 if (process.env.YOGS) globalThis.__nucBalAlone = () => process.env.YOGS !== "busy";
+// (YOGS=again: see the loop)
 let yogShots = 0;
 const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
 const bal = { id: 175855, type: "minecraft:magma_cube", x: 702, y: 51, z: 482, health: 0.1, maxHealth: 0.1, name: "" };
@@ -228,7 +229,12 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   emit("tick");
   // YOGS: arrows aimed at the yog hit it, not Bal
   const atYog = !!process.env.YOGS && useDown && !!aimedAt && Math.abs(aimedAt.x - Math.floor(yog.x)) <= 1 && Math.abs(aimedAt.z - Math.floor(yog.z)) <= 1;
-  if (atYog && yog.health > 0 && ++yogShots >= 20) { yog.health = 0; console.log(`${t.toFixed(2)}s YOGDEAD yog killed after ${yogShots} ticks of shots`); }
+  if (atYog && yog.health > 0 && ++yogShots >= 20) { yog.health = 0; yog.diedAt = t; console.log(`${t.toFixed(2)}s YOGDEAD yog killed after ${yogShots} ticks of shots`); }
+  // YOGS=again: another yog turns up 6s after the first dies (mid-grow), and one more at 27s (under 2s before he's full)
+  if (process.env.YOGS === "again" && yog.health === 0 && ((yog.diedAt < 10 && t >= yog.diedAt + 6) || (yog.diedAt >= 10 && t >= 27 && !yog.late))) {
+    if (yog.diedAt >= 10) yog.late = true;
+    Object.assign(yog, { id: yog.id + 1, health: 1024 }); yogShots = 0; console.log(`${t.toFixed(2)}s YOGBACK yog ${yog.id} turns up`);
+  }
   if (useDown && !atYog) { shots++; heldTicks++; }
   // a held Terminator's first arrow spawns at our eyes a few ticks in (ARROWLAG ticks; NOARROW: none ever seen)
   arrowTicks = useDown ? arrowTicks + 1 : 0;

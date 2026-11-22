@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-22: Kill Yogs While Waiting also while Bal spawns
+
+- The yog hunt now keeps going through the shake line, his spawn particles and his grow on the spawn block, and stops
+  2s before his full size (from the grow's hp steps, `YOG stopped hunting yogs (Bal full in 2.0s)`), user 11-22.
+  Wait <-> grow step changes no longer stop it.
+- Dry: bal_dry `YOGS=again` (yogs turning up mid-grow and under 2s before full), the shake case now expects no stop.
+
 ## 2026-11-22: Kill Yogs While Waiting
 
 - New Bal setting **Kill Yogs While Waiting** (off by default, user 11-22): while Bal is dormant and the run is

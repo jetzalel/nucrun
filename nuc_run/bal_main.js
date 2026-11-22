@@ -1312,7 +1312,9 @@ function fightSummary(end) {
 }
 
 function enter(step) {
-  if (run.yog) yogStop(`then ${step}`);
+  // wait <-> grow keeps the yog hunt going: yogTick itself stops it 2s before his full size
+  const waiting = (x) => x === "wait" || x === "grow";
+  if (run.yog && !(waiting(run.step) && waiting(step))) yogStop(`then ${step}`);
   if (run.step === "fight" && step !== "fight") fightSummary(`then ${step}`);
   if (run.defending && step !== "outside") standDown("leaving the outside wait");
   if (run.drifting) stopDriftWalk();
@@ -1430,8 +1432,9 @@ function aimAt(p) {
 const YOG_RANGE = 40;
 const YOG_REPICK_MS = 1500;
 const YOG_ON_TARGET_DEG = 4;
+const YOG_FULL_LEAD_MS = 2000;
 function yogAllowed(cube) {
-  if (!killYogs.value || run.step !== "wait") return false;
+  if (!killYogs.value || (run.step !== "wait" && run.step !== "grow")) return false;
   let alone = true;
   try {
     if (typeof globalThis.__nucBalAlone === "function") alone = !!globalThis.__nucBalAlone();
@@ -1439,11 +1442,10 @@ function yogAllowed(cube) {
     alone = false;
   }
   if (!alone) return false;
-  if (cube && cube.health > DORMANT_HP) return false;
-  const since = Math.max(run.stepAt, run.pitAt || 0);
-  if (chat.some((c) => c.at >= since && SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text))) return false;
-  if (spawnParticles.some((q) => isSignature(q) && q.at >= since)) return false;
-  return true;
+  // dormant, or the shake / his spawn particles (spawning, no cube yet): keep shooting
+  if (!cube || cube.health <= DORMANT_HP) return true;
+  // growing on his spawn: until 2s before his full size (user 11-22), so the bow is back on him in time
+  return run.step === "grow" && run.growFullAt > 0 && Date.now() < run.growFullAt - YOG_FULL_LEAD_MS;
 }
 function isYog(e) {
   if (!MAGMA.test(e.type || "") || !(e.health > 0) || e.id === run.cubeId || e.id === balCubeId) return false;
@@ -1476,7 +1478,7 @@ function yogStop(why) {
 // true while it has a yog to shoot (the caller skips its own look)
 function yogTick(cube) {
   if (!yogAllowed(cube)) {
-    if (run.yog) yogStop(cube && cube.health > DORMANT_HP ? "Bal is spawning" : "Bal is on his way, or there's more to do");
+    if (run.yog) yogStop(cube && cube.health > DORMANT_HP ? `Bal ${run.growFullAt ? `full in ${Math.max(0, (run.growFullAt - Date.now()) / 1000).toFixed(1)}s` : "up"}` : "there's more to do");
     return false;
   }
   if (!run.yog) run.yog = { id: -1, pickedAt: 0, shotAt: 0 };
@@ -1568,6 +1570,7 @@ function readPhase(prevHp, hp, prevAt) {
   if (prevHp != null && hp > prevHp) {
     if (s > fullSize) fullSize = s;
     sig = { bal: "grow", size: s, startAt: now - (s - 1) * stepMs, fullAt: now + (fullSize - s) * stepMs };
+    run.growFullAt = sig.fullAt;
   } else if (prevHp != null && hp < prevHp) {
     // one size step down isn't a death: hits from other players knock him down a size while he's alive (529 -> 484
     // 0.26s apart, alive and fightable, read as dead and left, 2026-10-21). a death shrinks him one size every step
@@ -1575,6 +1578,7 @@ function readPhase(prevHp, hp, prevAt) {
     const gap = prevAt ? now - prevAt : 0;
     const timed = gap >= stepMs * 0.5 && gap <= stepMs * 2.5;
     run.downSteps = timed ? (run.downSteps || 0) + 1 : 0;
+    if (run.downSteps >= 2) run.growFullAt = 0;
     if (run.downSteps >= 2) sig = { bal: "dead", size: s, killAt: now - Math.max(0, fullSize - s) * stepMs };
     else log("PHASE", `down a size (hp ${prevHp} -> ${hp}${gap ? `, ${(gap / 1000).toFixed(2)}s after the last` : ""}): not called dead until he keeps shrinking at his step pace`);
   }

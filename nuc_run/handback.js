@@ -5,6 +5,9 @@ module.exports = function createHandback(waitMs) {
   let pending = null;
   let panicAt = null;
   let failsafeAt = 0;
+  // divan can ask before the governor has seen the takeover end (11-22 16:19: it asked at the self-off, the end was
+  // seen a tick later and the ask was lost, so nuc run was started instead and divan hunted with our own detector)
+  let wanted = false;
   return {
     panic(at) {
       panicAt = at;
@@ -15,14 +18,17 @@ module.exports = function createHandback(waitMs) {
     // divan turns the detector macro back on itself instead of Nuc Run being started again
     wantDetector() {
       if (pending) pending.detector = true;
+      else wanted = true;
     },
     ended(result, at) {
-      pending = { result, at };
+      pending = { result, at, detector: wanted };
+      wanted = false;
       failsafeAt = 0;
     },
     waiting: () => !!pending,
     cancel() {
       pending = null;
+      wanted = false;
     },
     // null while it waits, else { stop: why } or { start: why }
     step(at) {

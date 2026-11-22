@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-22: with Polinex Detector on, Divan never falls back to our own hunt
+
+- 16:19 (user): the Metal Detector Macro switched itself off ("no position change for 300 ms, giving up"), Divan
+  asked to turn it back on, but the governor's hand-back hadn't seen the takeover end yet and dropped the ask; a tick
+  later it started Nuc Run again instead, the detector gate said "no" and Divan hunted with our own detector.
+  `handback.js` now keeps an ask made before the end is seen (cleared by `cancel()`).
+- With **Polinex Detector** on our own hunt is never a fallback: a self-off or a 15 s stall by a treasure turns the
+  macro back on (up to 5 times a run, was 3, and a stall counts), the gate saying "no" after Nuc Run was started again
+  turns it back on too, and everything that used to hand the hunt to us (no such macro, no takeover, start failed, the
+  sidebar never saying Mines of Divan, a failsafe, the restarts used up, stopped inside 3 s) ends the Divan run with
+  `Polinex Detector: <why>` (`noHunt()` in run.js). Off, or switched off mid-run: as before.
+- Dry: the six divan fallback cases now expect the run to end (or the macro turned back on for a stall);
+  `handback_race_dry.js`.
+
 ## 2026-11-22: an item priced after it was credited counts in the run profit (Quick Claw)
 
 - Polinex's tracker adds an item it has no price for yet at 0 and prices it a moment later. The run profit took

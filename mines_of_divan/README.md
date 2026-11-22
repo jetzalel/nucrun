@@ -34,7 +34,11 @@ Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.j
   items carried; once all are, `until()` hands back and the keepers and Jade claim run as before. Inside Nuc Run the
   takeover stops the Nuc Run macro and starts it again on hand-back; the governor keeps its run through that
   (`HANDOFF` lines). Not handed back after 6 min ends the run; the macro stopped by hand or a failsafe ends the run
-  (and Nuc Run). No such macro listed, or no `macro.takeover`: a `WARN` and our own hunt below. Off: our own hunt.
+  (and Nuc Run). **With it on, our own hunt below is never used** (user 11-22): the macro switching itself off or
+  standing still 15 s by a treasure is turned back on (up to 5 times a run, not within 3 s of starting, not right after
+  a failsafe); anything that used to hand the hunt to us (no such macro listed, no takeover, it wouldn't start, the
+  sidebar never saying Mines of Divan, a failsafe, the restarts used up) ends the Divan run with `Polinex Detector:
+  <why>`. Off, or switched off mid-run: our own hunt.
 - **Tools From Storage** (off by default) and **Tool Storages** (e.g. `ec 5, ec 6, bp 1`): see step 0 below.
 - **Etherwarp Hunt** (off by default): a treasure more than 10 blocks away or 3+ blocks above/below is reached by a
   direct etherwarp onto a full-block stand spot beside it in sight (inside the area, `HUNT treasure ... warp to ...

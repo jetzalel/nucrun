@@ -1,0 +1,33 @@
+// governor/handback.js: divan's ask to turn the detector macro back on, before or after the takeover's end is seen
+// usage: node dev/handback_dry.js <governor dir>
+const path = require("path");
+const createHandback = require(path.resolve(process.argv[2], "handback.js"));
+const ok = (c, what) => console.log(`${c ? "OK " : "BAD"} ${what}`);
+let h = createHandback(1500);
+h.wantDetector();
+h.ended("interrupted", 1000);
+ok(h.step(2000) === null, "waits the 1.5s");
+const a = h.step(2600);
+ok(a && a.detector && !a.start, "asked before the end was seen: turned back on, not nuc run started");
+h = createHandback(1500);
+h.ended("interrupted", 1000);
+h.wantDetector();
+const b = h.step(2600);
+ok(b && b.detector, "asked after: turned back on");
+h = createHandback(1500);
+h.ended("interrupted", 1000);
+const c = h.step(2600);
+ok(c && c.start, "never asked: nuc run started again");
+h = createHandback(1500);
+h.wantDetector();
+h.cancel();
+h.ended("interrupted", 1000);
+const d = h.step(2600);
+ok(d && d.start, "a cancelled ask isn't carried into the next end");
+h = createHandback(1500);
+h.wantDetector();
+h.ended("interrupted", 1000);
+h.panic(900);
+const e = h.step(2600);
+ok(e && e.stop, "the panic key still stops it");
+console.log("handback: done");

@@ -256,7 +256,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   empty source, held cursor item or concurrent swap fails through `onDone(false)`; `inventory.open()` is also available.
 - Divan's Polinex Detector uses `macro.takeover(name, { until })`: it stops the running macro (Nuc Run) and starts it
   again on hand-back. `governor/main.js` gets the handle through the module store's `handoff()` and skips its
-  `onDisable` stop / `onEnable` restart while it runs; keep that path if the Nuc Run macro lifecycle changes.
+  `onDisable` stop / `onEnable` restart while it runs; keep that path if the Nuc Run macro lifecycle changes. With
+  Polinex Detector on, Divan never falls back to our own hunt (user rule): restart the macro or end the run (`noHunt`).
 - `helper.loadout(n)` uses GearSwapper and shares the script's menu-operation slot with bazaar, deposit and jax.
   Another macro owning the gear menus fails the swap. A module toggle-off stops its handle.
 - `module.create({ restoreEnabled: false })` starts disabled after load/reload; only a real toggle enables it.

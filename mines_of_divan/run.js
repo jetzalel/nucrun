@@ -116,7 +116,9 @@ const NATIVE_RESUME_MAX = 3;
 // polinex's metal detector macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
 // turning it back on carries on fine: started again this many times a run, unless a failsafe just went off or it
 // stopped within NATIVE_RESTART_MIN_MS of starting
-const NATIVE_RESTARTS = 3;
+// with Polinex Detector on our own hunt is never used (user 11-22: it fell back to it after one self-off), so a stall
+// by a treasure is a restart too, and the budget is bigger
+const NATIVE_RESTARTS = 5;
 const NATIVE_RESTART_MIN_MS = 3000;
 const FAILSAFE_LINE = /disabling current macro|failsafe|\[cerberus\]|incorrect etherwarp/i;
 const FAILSAFE_RECENT_MS = 5000;
@@ -991,6 +993,19 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     else enter("travel");
   }
 
+  // with Polinex Detector on, our own detector hunt is never a fallback (user 11-22): what used to hand the hunt to us
+  // ends the divan run instead, saying why. off (or switched off mid-run): our hunt as before
+  const nativeOnly = () => !!(options.nativeDetector && options.nativeDetector());
+  function noHunt(why) {
+    if (nativeOnly()) {
+      tracer.log("WARN", `Polinex Detector: ${why}; not hunting with our own detector (Polinex Detector is on), ending the run`);
+      return finish(false, `Polinex Detector: ${why}`);
+    }
+    tracer.log("WARN", `${why}: hunting with our own detector`);
+    run.nativeOff = true;
+    return enter("hunt");
+  }
+
   const STEPS = {
     moveDetector() {
       if (!run.detectorMove) {
@@ -1037,11 +1052,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           const gate = options.detectorGate();
           if (gate === "wait") return;
           run.nativeAgain = false;
-          if (gate !== "go") {
+          // "no" with Nuc Run started again (the hand-back missed our ask): with Polinex Detector on, on again anyway; a
+          // panic key or failsafe stops the whole macro, which ends this run before we get here
+          if (gate !== "go" && !nativeOnly()) {
             tracer.log("NATIVE", "not turning the detector macro back on (the hand-back said no): hunting the rest with our own detector");
             run.nativeOff = true;
             return enter("hunt");
           }
+          if (gate !== "go") tracer.log("NATIVE", "the hand-back said no, but Polinex Detector is on: turning the detector macro back on");
         }
         if (!inDivanArea()) {
           if (!run.sidebarWaitAt) {
@@ -1049,20 +1067,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
             tracer.log("NATIVE", `waiting for the sidebar to say Mines of Divan before the handoff (it says "${areaLine() || "nothing"}")`);
           }
           if (Date.now() - run.sidebarWaitAt < SIDEBAR_WAIT_MS) return;
-          tracer.log("WARN", `the sidebar still says "${areaLine() || "nothing"}" after ${SIDEBAR_WAIT_MS / 1000}s, Polinex's macro won't start outside Mines of Divan: hunting with our own detector`);
           run.sidebarWaitAt = 0;
-          run.nativeOff = true;
           run.sidebarOff = true;
-          return enter("hunt");
+          return noHunt(`the sidebar still says "${areaLine() || "nothing"}" after ${SIDEBAR_WAIT_MS / 1000}s, and Polinex's macro won't start outside Mines of Divan`);
         }
         if (run.sidebarWaitAt) tracer.log("NATIVE", `sidebar says Mines of Divan after ${((Date.now() - run.sidebarWaitAt) / 1000).toFixed(1)}s`);
         run.sidebarWaitAt = 0;
         const m = nativeMacro();
         if (!m.name) {
-          tracer.log("WARN", `Polinex Detector: ${m.why}; hunting with our own detector instead`);
-          say(`§ePolinex Detector: ${m.why}; hunting with our own detector`);
-          run.nativeOff = true;
-          return enter("hunt");
+          say(`§ePolinex Detector: ${m.why}`);
+          return noHunt(m.why);
         }
         releaseControls();
         walker.stop();
@@ -1080,8 +1094,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         if (options.handoff) options.handoff(n.t);
         if (!n.t) {
           run.native = null;
-          run.nativeOff = true;
-          return enter("hunt");
+          return noHunt(`${m.name} didn't take over`);
         }
         return;
       }
@@ -1117,10 +1130,13 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       // it switched itself off part way: on again from here, up to NATIVE_RESTARTS times
       const ran = Date.now() - n.startedAt;
       const failsafe = tracer.chatSince(Date.now() - FAILSAFE_RECENT_MS, FAILSAFE_LINE) || failsafeActive();
-      if (!n.handBack && result !== "start failed" && !failsafe && ran >= NATIVE_RESTART_MIN_MS && (run.nativeRestarts || 0) < NATIVE_RESTARTS) {
+      // with Polinex Detector on a stall by a treasure is turned back on too (our hunt would have dug it)
+      const again = !n.handBack || (n.stalled && nativeOnly());
+      if (again && result !== "start failed" && !failsafe && ran >= NATIVE_RESTART_MIN_MS && (run.nativeRestarts || 0) < NATIVE_RESTARTS) {
         run.nativeRestarts = (run.nativeRestarts || 0) + 1;
-        tracer.log("NATIVE", `${n.name} switched itself off (${result || "?"}) after ${(ran / 1000).toFixed(1)}s with ${have.length}/${owed.length} items: turning it back on (${run.nativeRestarts}/${NATIVE_RESTARTS})`);
-        say(`§e${n.name} switched itself off with ${have.length}/${owed.length} items, turning it back on`);
+        const how = n.stalled ? "stood still by a treasure" : "switched itself off";
+        tracer.log("NATIVE", `${n.name} ${how} (${result || "?"}) after ${(ran / 1000).toFixed(1)}s with ${have.length}/${owed.length} items: turning it back on (${run.nativeRestarts}/${NATIVE_RESTARTS})`);
+        say(`§e${n.name} ${how} with ${have.length}/${owed.length} items, turning it back on`);
         // a self-off, your stop and a failsafe all read "interrupted": the governor's hand-back wait (panic key, claim
         // probe) says whether it may go on again
         if (options.detectorAgain) {
@@ -1130,16 +1146,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return;
       }
       if (failsafe && !n.handBack) tracer.log("NATIVE", `${n.name} stopped (${result || "?"}) right after a failsafe: not turning it back on`);
+      if (failsafe && nativeOnly()) return noHunt(`${n.name} stopped (${result || "?"}) right after a failsafe`);
       // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
-      if (result === "start failed") {
-        tracer.log("WARN", `${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}"): hunting with our own detector`);
-        run.nativeOff = true;
-        return enter("hunt");
-      }
+      if (result === "start failed") return noHunt(`${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}")`);
       // it gave up on its own ("no IT route, giving up", "no progress for 5 s"; 11-19 17:53, 18:09, 22:46 each ended the
       // whole run): we take the hunt back with what it dug, and Nuc Run is started again by the governor (a PANIC stops it)
       // only the stuck treasure is ours: it digs about twice as fast as our hunt (11-20 03:52: we kept the hunt and
       // took 32 treasures, 238s, ~7s each against its ~3.6s)
+      if (n.stalled && nativeOnly()) return noHunt(`${n.name} ${n.why}, and it was turned back on ${run.nativeRestarts || 0} time(s) already`);
       if (n.stalled) {
         run.nativeStalls = (run.nativeStalls || 0) + 1;
         run.nativeResume = run.nativeStalls <= NATIVE_RESUME_MAX;
@@ -1148,10 +1162,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return enter("hunt");
       }
       if (!n.handBack) {
-        tracer.log("WARN", `${n.name} ended (${result || "?"}) with ${have.length}/${owed.length} items before handing back: hunting the rest with our own detector`);
-        say(`§e${n.name} gave up with ${have.length}/${owed.length} items, hunting the rest ourselves`);
-        run.nativeOff = true;
-        return enter("hunt");
+        say(`§e${n.name} gave up with ${have.length}/${owed.length} items${nativeOnly() ? "" : ", hunting the rest ourselves"}`);
+        return noHunt(`${n.name} ended (${result || "?"}) with ${have.length}/${owed.length} items before handing back${ran < NATIVE_RESTART_MIN_MS ? `, ${(ran / 1000).toFixed(1)}s after starting` : `, turned back on ${run.nativeRestarts || 0} time(s) already`}`);
       }
       return finish(false, n.why && n.handBack ? `${n.name} ${n.why} (${have.length}/${owed.length} items)` : `${n.name} stopped (${result || "?"}) with ${have.length}/${owed.length} items`);
     },

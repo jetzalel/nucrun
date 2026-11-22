@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-22: Kill Yogs While Waiting
+
+- New Bal setting **Kill Yogs While Waiting** (off by default, user 11-22): while Bal is dormant and the run is
+  waiting for him, with no other crystal left to do, it shoots the nearest visible yog (within 40) with the bow. It
+  stops as soon as the shake line, his spawn particles or a grown cube show up, or the wait step ends. The governor
+  says whether anything else is left through `globalThis.__nucBalAlone`. `YOG` lines.
+- Dry: bal_dry `YOGS=1` / `YOGS=busy` (with `GROW=1`) and the shake-line stop.
+
 ## 2026-11-22: two bug reports: the alloy stop undone, a lobby change that wasn't
 
 - Stop On Divan's Alloy (bug report, 01:02-01:03): the alloy came in the loot bundle at 01:02:11, but the stop only

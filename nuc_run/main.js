@@ -775,6 +775,12 @@ let noLobbyWarned = false;
 const HOLD_STOP_MS = 15000;
 let holdStop = null;
 
+// Bal's Kill Yogs While Waiting asks this: every crystal but Topaz done, found or placed this loop (user 11-22)
+globalThis.__nucBalAlone = () => {
+  const st = governor && governor.running() ? governor.status() : null;
+  return !!st && st.crystals.every((c) => c.key === "bal" || c.state === "done" || c.state === "found" || c.state === "placed");
+};
+
 // Session Limit (user 11-22): a session is one macro start; at the first loop end past the hours it stops with a summary
 // (also in chat and on the desktop). a loop still going SESSION_GRACE_MS past the limit is stopped where it is
 const SESSION_GRACE_MS = 15 * 60000;

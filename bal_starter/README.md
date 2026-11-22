@@ -21,6 +21,12 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
+- **Kill Yogs While Waiting** (off by default, user 11-22): while the run sits in its wait step with Bal dormant
+  (no shake line, none of his spawn particles, his cube not grown) and nothing else is left to do, it aims at the
+  nearest visible yog within 40 blocks (a magma cube with more hp than Bal can have) and holds right click with the
+  bow. It stops the moment Bal starts to spawn or the step changes. "Nothing else left" comes from the governor
+  (`globalThis.__nucBalAlone`: every crystal other than Bal done, found or placed); standalone it's always true.
+  Yog shots don't count toward Bal's fight (their own `run.yogHolding`). `YOG` lines.
 - **Death from packets**: the server's teleport / position sync packets for his cube are read; one landing him on his
   spawn block from 3+ out is his death teleport (`PKT` and `BOSS ... (teleport packet)` lines), the tick reads stay as
   the fallback.

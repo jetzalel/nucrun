@@ -207,13 +207,14 @@ const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while f
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
+const killYogs = BooleanSetting("Kill Yogs While Waiting", "While waiting at the ledge for Bal to spawn, and only once every other crystal is done: shoot the Yogs in sight with the bow. Stops as soon as Bal starts spawning", false);
 const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
-  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout],
+  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout, killYogs],
   shownWith,
   onEnable: () => start(),
   onDisable: () => {
@@ -1222,6 +1223,7 @@ function recover(reason) {
 }
 
 function finish(ok, reason) {
+  if (run && (run.yog || run.yogHolding)) yogStop("run ended");
   if (!run) return;
   if (!ok && recover(reason)) return;
   if (run.step === "fight") fightSummary(ok ? "run done" : `run ended: ${reason}`);
@@ -1308,6 +1310,7 @@ function fightSummary(end) {
 }
 
 function enter(step) {
+  if (run.yog) yogStop(`then ${step}`);
   if (run.step === "fight" && step !== "fight") fightSummary(`then ${step}`);
   if (run.defending && step !== "outside") standDown("leaving the outside wait");
   if (run.drifting) stopDriftWalk();
@@ -1416,6 +1419,101 @@ function aimAt(p) {
     rotation.generalRotateToVec(p.x, p.y, p.z);
     run.aim = p;
   }
+}
+
+// Kill Yogs While Waiting (user 11-22, off by default): at the ledge with nothing else left to do (the governor says every
+// other crystal is done; standalone, the toggle is the say) and Bal not on his way yet (no cube above dormant, no
+// shake since the wait began), the bow shoots the Yogs in sight. its own right click hold, so Bal's shot count (who
+// hit him, the crystal's credit) never counts a yog arrow; dropped the moment any of that changes
+const YOG_RANGE = 40;
+const YOG_REPICK_MS = 1500;
+const YOG_ON_TARGET_DEG = 4;
+function yogAllowed(cube) {
+  if (!killYogs.value || run.step !== "wait") return false;
+  let alone = true;
+  try {
+    if (typeof globalThis.__nucBalAlone === "function") alone = !!globalThis.__nucBalAlone();
+  } catch (e) {
+    alone = false;
+  }
+  if (!alone) return false;
+  if (cube && cube.health > DORMANT_HP) return false;
+  const since = Math.max(run.stepAt, run.pitAt || 0);
+  if (chat.some((c) => c.at >= since && SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text))) return false;
+  if (spawnParticles.some((q) => isSignature(q) && q.at >= since)) return false;
+  return true;
+}
+function isYog(e) {
+  if (!MAGMA.test(e.type || "") || !(e.health > 0) || e.id === run.cubeId || e.id === balCubeId) return false;
+  // more hp than bal can ever have: a yog (couldBeBal rules it out for the lobby and says so once)
+  return !couldBeBal(e);
+}
+function pickYog() {
+  const me = player.pos();
+  let best = null;
+  for (const e of Array.from(entity.near(YOG_RANGE))) {
+    if (!isYog(e)) continue;
+    const pt = entity.visiblePointOn(e.id);
+    if (!pt) continue;
+    const d = Math.hypot(e.x - me.x, e.y - me.y, e.z - me.z);
+    if (!best || d < best.d) best = { id: e.id, pt, d };
+  }
+  return best;
+}
+function yogHold(on) {
+  if (!!run.yogHolding === on) return;
+  player.setKey("use", on);
+  run.yogHolding = on;
+}
+function yogStop(why) {
+  yogHold(false);
+  if (run.yog) log("YOG", `stopped hunting yogs (${why}): ${run.yogKills || 0} gone after our arrows this wait`);
+  run.yog = null;
+  run.aim = null;
+}
+// true while it has a yog to shoot (the caller skips its own look)
+function yogTick(cube) {
+  if (!yogAllowed(cube)) {
+    if (run.yog) yogStop(cube && cube.health > DORMANT_HP ? "Bal is spawning" : "Bal is on his way, or there's more to do");
+    return false;
+  }
+  if (!run.yog) run.yog = { id: -1, pickedAt: 0, shotAt: 0 };
+  const y = run.yog;
+  let e = y.id >= 0 ? entity.byId(y.id) : null;
+  if (y.id >= 0 && (!e || !(e.health > 0))) {
+    if (y.shotAt) {
+      run.yogKills = (run.yogKills || 0) + 1;
+      log("YOG", `yog ${y.id} gone after our arrows (${run.yogKills} this wait)`);
+    }
+    Object.assign(y, { id: -1, shotAt: 0 });
+    e = null;
+  }
+  if (!e || Date.now() - y.pickedAt >= YOG_REPICK_MS) {
+    const pick = pickYog();
+    if (pick && pick.id !== y.id) {
+      log("YOG", `shooting yog ${pick.id} ${pick.d.toFixed(0)} away (hp ${entity.byId(pick.id) ? entity.byId(pick.id).health : "?"})`);
+      Object.assign(y, { id: pick.id, shotAt: 0 });
+    }
+    y.pickedAt = Date.now();
+    if (!pick) {
+      Object.assign(y, { id: -1, shotAt: 0 });
+      yogHold(false);
+      return false;
+    }
+  }
+  const pt = entity.visiblePointOn(y.id);
+  if (!pt) {
+    yogHold(false);
+    return false;
+  }
+  aimAt(pt);
+  const eye = player.eyePos ? player.eyePos() : { x: player.pos().x, y: player.pos().y + 1.62, z: player.pos().z };
+  const want = Math.atan2(-(pt.x - eye.x), pt.z - eye.z) * 180 / Math.PI;
+  const off = Math.abs(((player.yaw() - want) % 360 + 540) % 360 - 180);
+  const on = off <= YOG_ON_TARGET_DEG || rotation.generalIsDone();
+  yogHold(on);
+  if (on && !y.shotAt) y.shotAt = Date.now();
+  return true;
 }
 
 function waitLook(c) {
@@ -1909,7 +2007,8 @@ const STEPS = {
     if (run.cloak) run.cloak.wanted = false;
     if (!holdBow()) return;
     const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
-    if (c || balSpawn) waitLook(c);
+    const hunting = yogTick(c);
+    if (!hunting && (c || balSpawn)) waitLook(c);
     if (run.stepTicks % 5 !== 1) return;
     const { tag, cube } = trackBal();
     checkDud(cube);

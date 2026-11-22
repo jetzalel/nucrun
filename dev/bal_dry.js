@@ -21,7 +21,7 @@ global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ na
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
 global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-const SETTING_VALUES = { "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
+const SETTING_VALUES = { "Kill Yogs While Waiting": !!process.env.YOGS, "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v, dependsOn() { return this; } });
 global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
 // cage anchor (700, 51, 466): the topaz crystal's 11x13x11 barrier box, x 695..705 y 51..63 z 461..471
@@ -72,6 +72,10 @@ let veil = false, veilDropped = false, shotsBare = 0, veilOnAt = 0;
 // "You haven't earned this Crystal!" (someone else did the damage)
 const IGNORED_CLICKS = Number(process.env.LAG || 0);
 let leftClicks = 0;
+// YOGS=1: Kill Yogs While Waiting on and nothing else left (the governor's alone signal); the yog dies after 1s of
+// our arrows aimed at it. YOGS=busy: other crystals are still to do, so it's never shot
+if (process.env.YOGS) globalThis.__nucBalAlone = () => process.env.YOGS !== "busy";
+let yogShots = 0;
 const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
 const bal = { id: 175855, type: "minecraft:magma_cube", x: 702, y: 51, z: 482, health: 0.1, maxHealth: 0.1, name: "" };
 const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, customName: "§c[Lv200] Bal", name: "Bal" };
@@ -222,11 +226,14 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   }
   later.splice(0).forEach((f) => f());
   emit("tick");
-  if (useDown) { shots++; heldTicks++; }
+  // YOGS: arrows aimed at the yog hit it, not Bal
+  const atYog = !!process.env.YOGS && useDown && !!aimedAt && Math.abs(aimedAt.x - Math.floor(yog.x)) <= 1 && Math.abs(aimedAt.z - Math.floor(yog.z)) <= 1;
+  if (atYog && yog.health > 0 && ++yogShots >= 20) { yog.health = 0; console.log(`${t.toFixed(2)}s YOGDEAD yog killed after ${yogShots} ticks of shots`); }
+  if (useDown && !atYog) { shots++; heldTicks++; }
   // a held Terminator's first arrow spawns at our eyes a few ticks in (ARROWLAG ticks; NOARROW: none ever seen)
   arrowTicks = useDown ? arrowTicks + 1 : 0;
   if (useDown && !process.env.NOARROW && arrowTicks === Number(process.env.ARROWLAG || 3)) emit("packetReceive", { name: "CLIENTBOUND_ADD_ENTITY", data: () => ({ id: 9000 + shots, type: "minecraft:arrow", x: P.x, y: P.y + 1.5, z: P.z }) });
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /a dud spawn|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));
+console.log(logs.filter((l) => /a dud spawn|YOG |HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

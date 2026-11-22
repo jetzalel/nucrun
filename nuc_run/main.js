@@ -21,6 +21,7 @@ function toggleNucRun() {
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 const sessionLimit = BooleanSetting("Session Limit", "Stop the macro after a set time of running: it finishes the loop it's on (all five placed), then stops with a summary in chat and a desktop notification", false);
 const sessionHours = DecimalSliderSetting("Session Hours", "How long a session runs before Session Limit stops it, in hours", 0.5, 12, 2, 0.25);
+const balWindow = SliderSetting("Bal Priority Window", "Between modules (never cutting one short): Bal goes next once he's fightable within this many seconds of getting there, and isn't gone to before that while other crystals are left", 0, 60, 10, 1);
 const debugLog = BooleanSetting("Debug Log", "Write a full debug record of each run to latest.log as [DBG] lines: chat in and out, screens, held item, teleports, macro state, a snapshot each second. Cut one run out with node dev/debuglog.js. /nucmark <note> marks a moment", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
@@ -233,7 +234,7 @@ const modules = {
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, sellSacks, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, sellSacks, storeItems, refillArrows, balWindow, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 sessionHours.visibleWhen(sessionLimit);
 noInstantRot.visibleWhen(blatantEther);
@@ -256,7 +257,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, sellSacks, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, sellSacks, storeItems, storageEdit, refillArrows, balWindow, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
@@ -560,6 +561,7 @@ governor = createGovernor({
   store: govStore,
   modules,
   balTimer,
+  balWindowS: () => balWindow.value,
   betweenEvery: () => betweenEvery.value,
   sell: {
     on: () => autoSell.value,

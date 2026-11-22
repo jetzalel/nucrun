@@ -110,7 +110,7 @@ function simulate(m, order, pos, forceWarp, directFirst, fromKey, exitS = 0) {
   return { totalS: t, legs };
 }
 
-// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst,
+// ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst, balNotFirst,
 // fromKey (pos is where that area's task ended), exitWaitS (what's left of that area's wait before a straight leg) }
 // returns null when there's nothing left, else { next, leg, order, totalS, legs }
 function plan(ctx) {
@@ -121,6 +121,10 @@ function plan(ctx) {
   if (ctx.balFirst) {
     const first = orders.filter((o) => o[0].key === "bal");
     if (first.length) orders = first;
+  } else if (ctx.balNotFirst) {
+    // bal further off than the priority window: something else first (when there's anything else)
+    const later = orders.filter((o) => o[0].key !== "bal");
+    if (later.length) orders = later;
   }
   let best = null;
   for (const order of orders) {

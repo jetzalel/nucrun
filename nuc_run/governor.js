@@ -33,6 +33,9 @@ const BAL_RETHINK_STEPS = /^(travel|wait|grow|outside)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
+// Bal Priority Window (user 11-22): between modules, bal goes next when he's fightable within this long of us getting
+// there, and isn't gone to (other crystals first) when he's further off than that. never cuts a running module short
+const BAL_WINDOW_S = 10;
 const MAX_ATTEMPTS = 2;
 const MAX_DEATHS = 3;
 const LOOP_TAB_WAIT_MS = 15000;
@@ -242,10 +245,11 @@ module.exports = function createGovernor(env) {
     // just set bal aside: planned the way the leave was weighed (bal by his respawn), or the plan can pick him again
     const aside = !!g.balAside;
     g.balAside = false;
-    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, aside, fromLoot, fromKey);
+    g.balWhy = "";
+    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, aside, fromLoot, fromKey, true);
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s${l.exitS ? ` with ${l.exitS.toFixed(1)}s for the guards' kick` : ""}, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
-      + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}`);
+      + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}${g.balWhy ? `; bal ${g.balWhy}` : ""}`);
     g.task = p.next.key;
     g.lastStep = null;
     g.planTotalS = p.totalS;
@@ -289,7 +293,13 @@ module.exports = function createGovernor(env) {
     return Math.max(0, AREAS[key].exitWaitS - (Date.now() - at) / 1000);
   }
 
-  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false, fromKey = null) {
+  function balWindowMs() {
+    const v = env.balWindowS ? Number(env.balWindowS()) : BAL_WINDOW_S;
+    return (Number.isFinite(v) && v >= 0 ? v : BAL_WINDOW_S) * 1000;
+  }
+
+  // priority: the plan between modules, with the Bal Priority Window (bal first once he's in it, never next before)
+  function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false, fromKey = null, priority = false) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
       const t = { key: k, start: a.start, end: a.end, workS: model.workS[k], nucAfter: !!AREAS[k].nucAfter, exitWaitS: AREAS[k].exitWaitS || 0 };
@@ -305,9 +315,14 @@ module.exports = function createGovernor(env) {
       : forceWarp ? chooseLeg(model, NUCLEUS, bal.start, "bal").viaNuc : chooseLeg(model, env.pos(), bal.start, "bal").seconds) * 1000;
     const fightableInMs = env.balTimer.fightableAt() - Date.now();
     const goneBeforeWeArrive = !!bal && bal.missAtS !== undefined && balLegMs / 1000 > bal.missAtS;
-    const balSoon = !goneBeforeWeArrive && (balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
+    const known = env.balTimer.state() === "up" || env.balTimer.state() === "dead";
+    const inWindow = known && fightableInMs <= balLegMs + balWindowMs();
+    const balSoon = !goneBeforeWeArrive && (priority ? inWindow : balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS));
-    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), fromKey, exitWaitS: fromKey ? kickLeftS(fromKey) : 0 });
+    // further off than the window with something else to do: not next (31 trips 16:00-22:00 went, waited ~25s or left)
+    const balNotFirst = priority && !!bal && known && !balSoon && !balFirst;
+    if (priority && bal) g.balWhy = known ? (balSoon ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: within the ${balWindowMs() / 1000}s window, bal first` : balNotFirst ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: past the ${balWindowMs() / 1000}s window, not next` : "") : "";
+    return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), balNotFirst, fromKey, exitWaitS: fromKey ? kickLeftS(fromKey) : 0 });
   }
 
   // at bal before the fight, with a fresh reading of him: staying (bal first from his ledge) against leaving the way

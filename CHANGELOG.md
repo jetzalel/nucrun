@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-22: Bal Priority Window
+
+- New governor slider **Bal Priority Window** (0-60 s, default 10, user 11-22): between modules, Bal goes next once
+  he's fightable within that long of us getting there, and isn't made next while he's further off and other crystals
+  are left. A running module is never cut short for him (the plan only runs between modules). Before: Bal went first
+  whenever he was up (often ~25 s still to grow when we got there) and the timed order could send us early; 16:00-22:00
+  had 31 Bal trips set aside again (~13 s each) and ~25 s of waiting per arrival. The plan line says why
+  (`bal fightable in ~31s, there in ~22s: within the 10s window, bal first`).
+- Dry: governor_dry `baldead` checks both sides of the window; settings lists updated.
+
 ## 2026-11-22: Kill Yogs While Waiting hunts whenever the governor waits at Bal
 
 - Your 21:34-21:38 runs all said `YOG not hunting yogs: other crystals are still to do`: the governor times Bal mid

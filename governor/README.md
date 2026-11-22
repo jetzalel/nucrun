@@ -151,6 +151,11 @@ a while to kill a grown Bal. How long is learned: every kill by someone else aft
 shot, seen shrinking) is a sample; the lobby's own quick (25th percentile) and typical (median) times are used from 3
 kills, else the last 40 saved across lobbies (`baltimer.otherKillsAfterGrown` in the store) from 5, else 18 s and
 38 s. `BAL others killed him ...` lines show each sample and the times in use; a dormant-on-arrival kill is already dated near its earliest, so that aim stays early.
+**Bal Priority Window** (slider, 0-60 s, default 10, user 11-22): each plan between modules (never mid-module) puts
+Bal first once he's fightable within that many seconds of us getting there, and won't make him next while he's further
+off with other crystals left (`PLAN ... bal fightable in ~Ns, there in ~Ns: within / past the 10s window`). Before it,
+bal went first whenever he was up (often 25 s still to grow on arrival) and the plan could send us early (16:00-22:00:
+31 trips set aside again, ~13 s each). The rethink on his ledge is unchanged.
 The HUD cell shows `grows` with his growth countdown between the shake and full size, `up` only once he's fightable.
 
 ## Timings it learns

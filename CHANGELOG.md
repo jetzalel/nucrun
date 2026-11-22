@@ -7,6 +7,15 @@
 
 
 
+## 2026-11-22: Blatant mode keeps Instant Rotations on
+
+- While Nuc Run runs with Blatant Etherwarp on and no module holds it off, Polinex's **Instant Rotations** is switched
+  on if it's off (user 11-22), every tick, so turning it off by hand mid-run doesn't stick. Bal at the ledge and Jungle
+  in the temple zone still hold it off and win; letting go turns it back on. Once the macro stops or blatant mode
+  ends it goes back off, only if we were the ones who turned it on (`instantRotationsForced` in the governor's store;
+  a crash while forced puts it back off at the next load). `instantrot.js`'s `keepOn`, called from the governor's tick.
+- Dry: `instantrot_dry.js` keep-on cases.
+
 ## 2026-11-22: Instant Rotations in blatant mode only, also for the Jungle Temple; Stop On Divan's Alloy
 
 - Instant Rotations is now switched only in **Blatant Etherwarp** mode (user 11-22), by a shared

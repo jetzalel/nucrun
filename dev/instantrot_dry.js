@@ -49,6 +49,39 @@ create = fresh();
 create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
 ok(mod.on && !store["bal.k"], "reload: put back on and the key cleared");
 
+// blatant mode keeps it on: forced on when it was off, held off by a module still wins, back off when the macro stops
+create = fresh();
+const gstore = {};
+const gov = { get: (k) => gstore[k] ?? null, set: (k, v) => { gstore[k] = v; }, remove: (k) => { delete gstore[k]; } };
+const keep = (active) => globalThis.__nucInstantRot.keepOn(active, { log: (m) => logs.push(`GOV ${m}`), store: gov });
+const b2 = create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
+mod.on = false;
+keep(false);
+ok(!mod.on, "macro not running: an off Instant Rotations stays off");
+keep(true);
+ok(mod.on && gstore.instantRotationsForced === "1", "blatant run: switched on and remembered");
+b2.off("reached Bal");
+keep(true);
+ok(!mod.on, "bal holding it off wins over blatant mode");
+b2.restore("Bal run ended");
+ok(mod.on, "bal lets go: back on");
+mod.on = false;
+keep(true);
+ok(mod.on, "switched off by hand mid-run: blatant mode turns it back on");
+keep(false);
+ok(!mod.on && !gstore.instantRotationsForced, "macro stops: back off, as it was before the run");
+mod.on = true;
+keep(true);
+keep(false);
+ok(mod.on, "it was on to begin with: left on after the run");
+// a crash while forced on: the next load (macro off) puts it back off
+mod.on = false;
+keep(true);
+create = fresh();
+create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
+globalThis.__nucInstantRot.keepOn(false, { log: (m) => logs.push(`GOV ${m}`), store: gov });
+ok(!mod.on && !gstore.instantRotationsForced, "crash while forced on: back off at the next load");
+
 getModule = () => null;
 create = fresh();
 const none = create({ log: (m) => logs.push(`X ${m}`), who: "Bal", key: "x" });

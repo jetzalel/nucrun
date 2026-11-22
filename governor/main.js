@@ -675,6 +675,8 @@ on("tick", () => {
     governor.resume();
   }
   if (!paused) governor.tick();
+  // blatant mode wants polinex's instant rotations on; bal and jungle still hold it off where they need (instantrot.js)
+  if (globalThis.__nucInstantRot && globalThis.__nucInstantRot.keepOn) globalThis.__nucInstantRot.keepOn(governor.running() && !!blatantEther.value, { log: (m) => log("ROT", m), store: govStore });
   dbg.tick(governor.running());
 });
 

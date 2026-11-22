@@ -583,7 +583,7 @@ return module.exports;
 // whole script, so two modules holding it off keep it off until both let go, and only what we switched goes back.
 // a run that ends without letting go (reload, crash) leaves its store key; the next load switches it back on
 const NAME = "Instant Rotations";
-const G = globalThis.__nucInstantRot || (globalThis.__nucInstantRot = { ref: undefined, holders: {}, switched: false });
+const G = globalThis.__nucInstantRot || (globalThis.__nucInstantRot = { ref: undefined, holders: {}, switched: false, forced: false });
 
 const blatant = () => {
   try {
@@ -663,6 +663,45 @@ function createInstantRot({ log, who, key }) {
     held: () => !!G.holders[who],
   };
 }
+
+// blatant mode wants it on (user 11-22): while the macro runs blatant and no module holds it off, it's switched on if
+// it was off, and that's remembered (forced) so it goes back off once the macro stops or blatant mode ends. a module
+// holding it off always wins; letting go turns it back on as before. the governor calls this every tick (store: its
+// script store, so a crash while forced switches it back off at the next load)
+const FORCED_KEY = "instantRotationsForced";
+G.keepOn = function keepOn(active, { log, store }) {
+  if (G.forcedLoaded === undefined) {
+    G.forcedLoaded = true;
+    try {
+      if (store.get(FORCED_KEY) && !active) {
+        const ref = moduleRef(log);
+        if (ref && ref.isEnabled()) ref.setEnabled(false);
+        store.remove(FORCED_KEY);
+        log("instant rotations back off (turned on for blatant mode by a run that didn't finish)");
+      }
+    } catch (e) { /* no store */ }
+  }
+  if (Object.keys(G.holders).length) return;
+  const ref = moduleRef(log);
+  if (!ref) return;
+  try {
+    if (active && !ref.isEnabled()) {
+      ref.setEnabled(true);
+      if (!G.forced) {
+        G.forced = true;
+        store.set(FORCED_KEY, "1");
+        log("instant rotations on for blatant mode (it was off)");
+      }
+    } else if (!active && G.forced) {
+      G.forced = false;
+      store.remove(FORCED_KEY);
+      if (ref.isEnabled()) ref.setEnabled(false);
+      log("instant rotations back off (only on for blatant mode)");
+    }
+  } catch (e) {
+    log(`instant rotations couldn't be switched: ${e}`);
+  }
+};
 
 module.exports = { createInstantRot };
 return module.exports;

@@ -252,7 +252,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `module.get(name)` only finds **toggle modules**, and the API has no module list. To find a module's exact name,
   read `polinex/config.json` in the game folder (`modules.boolean[].name` are the toggle modules, each with its
   `settings`). Some things that look like settings are modules of their own: **Instant Rotations** is a toggle module
-  (shared `instantrot.js` switches it with `setEnabled`, blatant mode only; Bal at the ledge, Jungle in the temple), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
+  (shared `instantrot.js` switches it with `setEnabled`, blatant mode only: on for the whole run via the governor's
+  `keepOn`, held off by Bal at the ledge and Jungle in the temple; holders always win), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
   doesn't return.
 - Scripts can't write files: `script.log` (into `latest.log`) and the script store are the only outputs. The governor's
   **Debug Log** (`governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts

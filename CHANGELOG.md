@@ -7,6 +7,17 @@
 
 
 
+## 2026-11-22: Jungle no longer warps back onto an edge it backed out of; a warning when there's no server id
+
+- Travel's edge spot for a goal inside a no-warp box (the temple's bomb zone) skips dead ends, and a cached edge
+  spot that's become one is picked afresh. 11-22 jungle (temple moved, the way in south of it banned as the long way
+  round): warped onto the east edge (399, 447), found nothing on, backed 30 out "keeping out of here", then warped onto
+  the same edge spot again, twice, about 10s of the 48s trip.
+- No server id 10s into a run (both Polinex's `serverId` and the scoreboard blank): one chat line and a `WARN`.
+  11-22's cause: Polinex's **Streamer Mode** with **Hide Server** on, which also writes the nick over the scoreboard's
+  server id, so route memory, leg memory and the lobby check never had a lobby.
+- Dry: travel_dry `zone` with `DEADEDGE=1`.
+
 ## 2026-11-22: Blatant mode keeps Instant Rotations on
 
 - While Nuc Run runs with Blatant Etherwarp on and no module holds it off, Polinex's **Instant Rotations** is switched

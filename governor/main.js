@@ -605,6 +605,7 @@ function onAlloy(why) {
   if (was) governor.stop("Divan's Alloy dropped");
 }
 
+let noLobbyWarned = false;
 let tickNo = 0;
 let wasPaused = false;
 const HELPER_PAUSE_TICKS = 5;
@@ -622,6 +623,13 @@ on("tick", () => {
     profit.onChat(raw, line);
   }
   while (alloySeen.length) onAlloy(alloySeen.shift());
+  // no server id 10s into a run: route memory, leg memory and the lobby check are off. 11-22: polinex's streamer mode
+  // (hide server) blanked both polinex's serverId and the scoreboard's date line all session; say so once
+  if (!noLobbyWarned && governor.running() && macroStartedAt && Date.now() - macroStartedAt > 10000 && globalThis.__nucServerId && !globalThis.__nucServerId()) {
+    noLobbyWarned = true;
+    log("WARN", "no server id (polinex's serverId and the scoreboard both blank): route memory is off this session");
+    script.chat("§6Nuc Run: §eno server id, so routes aren't remembered. If Polinex's Streamer Mode has §fHide Server§e on, turn it off");
+  }
   while (runEvents.length) {
     const e = runEvents.shift();
     dbg.runEvent(e.key, e.ev);

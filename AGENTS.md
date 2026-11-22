@@ -173,7 +173,9 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   guardian walk, wherever a hop saves 1 s or more. A refused hook stops hops within 5 of that spot for the lobby.
 - **Lobby id**: every shared file reads it through `globalThis.__nucServerId` (defined the same in `routemem.js`,
   `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
-  sessions in 11-21/11-22, which silently turned off route memory; never read `skyblock.lobby()` directly.
+  sessions in 11-21/11-22, which silently turned off route memory; never read `skyblock.lobby()` directly. The cause:
+  Polinex's **Streamer Mode** with **Hide Server** on (it also writes the nick over the scoreboard's server id); the
+  governor says so in chat 10 s into a run with no id.
 - **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
   time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
   lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.

@@ -1523,7 +1523,10 @@ module.exports = function createTravel(opts) {
         return d3(ap, p) > EDGE_REACHED ? { ...a, label: `approach to ${zn.name}`, edge: true } : null;
       }
     }
-    if (t.edge && flat(p, t.edge.from) < SAME_SPOT) return t.edge.spot && d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;
+    // a cached edge spot that's since become a dead end (backed out of it: 11-22 jungle warped onto the same edge spot
+    // again after "keeping out of here", twice, 10s) is picked afresh
+    const deadAt = (q) => !!zones.blocking(t.zones, { x: q.x + 0.5, y: q.y + 1, z: q.z + 0.5 }, "noVia");
+    if (t.edge && flat(p, t.edge.from) < SAME_SPOT && !(t.edge.spot && deadAt(t.edge.spot))) return t.edge.spot && d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;
     t.edge = { from: { x: p.x, z: p.z }, spot: null };
     const k = zones.entry(p, s, { ...zn, y0: undefined, y1: undefined });
     const fl = flat(s, p);
@@ -1535,7 +1538,7 @@ module.exports = function createTravel(opts) {
       for (const side of EDGE_LATERAL) {
         const x = Math.floor(p.x + ux * (along - back) - uz * side), z = Math.floor(p.z + uz * (along - back) + ux * side);
         const spot = openFloor(x, z, y0, y0 - SAMPLE_WINDOW_Y);
-        if (!spot || zones.blocking(t.zones, spot, "noLand") || zones.blocking(t.zones, spot, "noCast")) continue;
+        if (!spot || zones.blocking(t.zones, spot, "noLand") || zones.blocking(t.zones, spot, "noCast") || zones.blocking(t.zones, spot, "noVia")) continue;
         t.edge.spot = { x: Math.floor(spot.x), y: spot.y - 1, z: Math.floor(spot.z), label: `edge of ${zn.name}`, edge: true };
         log("TRAVEL", `goal is inside ${zn.name}, warps aim for ${fmt(t.edge.spot)} ${back} out from its edge, then walk`);
         return d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;

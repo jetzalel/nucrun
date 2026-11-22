@@ -339,6 +339,11 @@ const FAR_LANDINGS = [{ x: 80, y: FLOOR - 1, z: 60 }, { x: 80, y: FLOOR - 1, z: 
 let tripAt = now;
 function trip(label) {
   tripAt = now;
+  // DEADEDGE: a dead end (backed out of before) sits on the edge spot the zone trip would aim for
+  if (process.env.DEADEDGE && !globalThis.__deadEdgeSeeded) {
+    globalThis.__deadEdgeSeeded = true;
+    globalThis.__nucZones.dead.push({ x: 247.5, y: 60, z: 0.5 });
+  }
   const t = createTravel({
     log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`),
     walk: goal, walkRange: 3,

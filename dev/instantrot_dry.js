@@ -82,6 +82,33 @@ create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
 globalThis.__nucInstantRot.keepOn(false, { log: (m) => logs.push(`GOV ${m}`), store: gov });
 ok(!mod.on && !gstore.instantRotationsForced, "crash while forced on: back off at the next load");
 
+// No Instant Rotations: kept off the whole blatant run, back on after only if it was on, a hold let go doesn't turn it on
+create = fresh();
+const off = (active) => globalThis.__nucInstantRot.keepOff(active, { log: (m) => logs.push(`GOV ${m}`), store: gov });
+const b3 = create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
+mod.on = true;
+off(true);
+ok(!mod.on && gstore.instantRotationsKeptOff === "1", "No Instant Rotations: switched off for the run and remembered");
+b3.off("reached Bal");
+b3.restore("Bal run ended");
+off(true);
+ok(!mod.on, "bal letting go doesn't turn it back on mid-run");
+mod.on = true;
+off(true);
+ok(!mod.on, "switched on by hand mid-run: off again");
+off(false);
+ok(mod.on && !gstore.instantRotationsKeptOff, "macro stops: back on, as it was");
+mod.on = false;
+off(true);
+off(false);
+ok(!mod.on, "it was off to begin with: left off after the run");
+mod.on = true;
+off(true);
+create = fresh();
+create({ log: (m) => logs.push(`BAL ${m}`), who: "Bal", key: "bal.k" });
+globalThis.__nucInstantRot.keepOff(false, { log: (m) => logs.push(`GOV ${m}`), store: gov });
+ok(mod.on && !gstore.instantRotationsKeptOff, "crash while kept off: back on at the next load");
+
 getModule = () => null;
 create = fresh();
 const none = create({ log: (m) => logs.push(`X ${m}`), who: "Bal", key: "x" });

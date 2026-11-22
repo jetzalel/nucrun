@@ -700,7 +700,8 @@ function createInstantRot({ log, who, key }) {
       if (!G.holders[who]) return;
       delete G.holders[who];
       save(false);
-      if (Object.keys(G.holders).length || !G.switched) return;
+      // No Instant Rotations keeps it off the whole run: its own end puts it back (G.switched stays for that)
+      if (Object.keys(G.holders).length || !G.switched || G.keepOffNow) return;
       const ref = moduleRef(log);
       if (!ref) return;
       try {
@@ -748,6 +749,46 @@ G.keepOn = function keepOn(active, { log, store }) {
       store.remove(FORCED_KEY);
       if (ref.isEnabled()) ref.setEnabled(false);
       log("instant rotations back off (only on for blatant mode)");
+    }
+  } catch (e) {
+    log(`instant rotations couldn't be switched: ${e}`);
+  }
+};
+
+// No Instant Rotations (user 11-22, governor setting, off by default): in blatant mode it's kept off the whole run
+// instead, switched off if it's on and back on once the macro stops or blatant mode ends, only if it was on before
+// (ours, or a module's hold let go meanwhile). called every tick with keepOn, each for its own setting; a crash while
+// off puts it back on at the next load
+const OFF_KEY = "instantRotationsKeptOff";
+G.keepOff = function keepOff(active, { log, store }) {
+  if (G.offLoaded === undefined) {
+    G.offLoaded = true;
+    try {
+      if (store.get(OFF_KEY) && !active) {
+        const ref = moduleRef(log);
+        if (ref && !ref.isEnabled()) ref.setEnabled(true);
+        store.remove(OFF_KEY);
+        log("instant rotations back on (kept off by a run that didn't finish)");
+      }
+    } catch (e) { /* no store */ }
+  }
+  G.keepOffNow = !!active;
+  const ref = moduleRef(log);
+  if (!ref) return;
+  try {
+    if (active && ref.isEnabled()) {
+      ref.setEnabled(false);
+      if (!G.forcedOff) {
+        G.forcedOff = true;
+        store.set(OFF_KEY, "1");
+        log("instant rotations off for the whole run (No Instant Rotations)");
+      }
+    } else if (!active && (G.forcedOff || (G.switched && !Object.keys(G.holders).length))) {
+      G.forcedOff = false;
+      G.switched = false;
+      store.remove(OFF_KEY);
+      if (!ref.isEnabled()) ref.setEnabled(true);
+      log("instant rotations back on (only kept off for the run)");
     }
   } catch (e) {
     log(`instant rotations couldn't be switched: ${e}`);

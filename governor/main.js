@@ -31,6 +31,7 @@ const storeItems = BooleanSetting("Store Items", "Put junk and save items into t
 // travel mode: every module's travel reads it through globalThis.__nucBlatant (shared travel.js)
 const blatantEther = BooleanSetting("Blatant Etherwarp", "Travel mode: etherwarp every leg a warp can reach and walk only where none can (or a few blocks). No instant transmission, no limits on warps in a row. Short of mana it walks until there's enough again", false);
 globalThis.__nucBlatant = () => !!blatantEther.value;
+const noInstantRot = BooleanSetting("No Instant Rotations", "With Blatant Etherwarp on: keep Polinex's Instant Rotations off the whole run instead of on (Bal and the Jungle Temple turn it off anyway). Back to how you had it when the macro stops", false);
 const stopOnAlloy = BooleanSetting("Stop On Divan's Alloy", "When you get a Divan's Alloy (the ALLOY! line with your name, or the item landing in your inventory): stop the macro and notify you, in game and on the desktop", true);
 const refillArrows = BooleanSetting("Refill Arrows", "On any quiver low or empty message, refill Flint Arrows with /call jax (needs Jax as an Abiphone contact)", true);
 const storageEdit = ButtonSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
@@ -231,9 +232,10 @@ const modules = {
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 sessionHours.visibleWhen(sessionLimit);
+noInstantRot.visibleWhen(blatantEther);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
   if (m.dep) m.setting.visibleWhen(m.dep);
@@ -252,7 +254,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
@@ -815,7 +817,14 @@ on("tick", () => {
   }
   if (!paused) governor.tick();
   // blatant mode wants polinex's instant rotations on; bal and jungle still hold it off where they need (instantrot.js)
-  if (globalThis.__nucInstantRot && globalThis.__nucInstantRot.keepOn) globalThis.__nucInstantRot.keepOn(governor.running() && !!blatantEther.value, { log: (m) => log("ROT", m), store: govStore });
+  // or, with No Instant Rotations on, keeps it off the whole run; each puts back its own when it's no longer asked
+  const ir = globalThis.__nucInstantRot;
+  if (ir && ir.keepOn) {
+    const blat = governor.running() && !!blatantEther.value;
+    const opts = { log: (m) => log("ROT", m), store: govStore };
+    ir.keepOn(blat && !noInstantRot.value, opts);
+    if (ir.keepOff) ir.keepOff(blat && !!noInstantRot.value, opts);
+  }
   dbg.tick(governor.running());
 });
 

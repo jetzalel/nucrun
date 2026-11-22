@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-22: No Instant Rotations
+
+- New governor setting **No Instant Rotations** (off by default, shown with Blatant Etherwarp, user 11-22): in blatant
+  mode Polinex's Instant Rotations is kept off the whole run instead of on (switched off if it's on, every tick), and
+  back on once the macro stops or blatant mode ends, only if it was on before. Bal's and Jungle's holds letting go don't
+  turn it on mid-run. A crash while kept off puts it back on at the next load (`instantRotationsKeptOff`).
+  `instantrot.js`'s `keepOff`, called from the governor's tick beside `keepOn`.
+- Dry: `instantrot_dry.js` keep-off cases.
+
 ## 2026-11-22: hand-ins read the item's slot again before each click
 
 - 18:00 (user): the grab bought apparatus and moved them into hotbar slot 8 as the Precursor run started; the run kept

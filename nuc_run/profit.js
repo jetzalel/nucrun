@@ -25,6 +25,10 @@ const NPC_IDS = { PREHISTORIC_EGG: "Prehistoric Egg" };
 // install has; priced like the tracker at the time of the import, waiting a while for prices to load
 const HISTORY_FILE = "nuc_history.json";
 const HISTORY_PRICE_WAIT_MS = 180000;
+// the tracker adds an item it has no price for yet at 0 and prices it a moment later: a credit that added nothing is
+// read again until its row has a price (11-18 03:22, 11-20 15:23: Quick Claw counted 0, ~72M short each)
+const LATE_PRICE_MS = 120000;
+const LATE_PRICE_EVERY_MS = 1000;
 
 function createProfit(mac, log, active, store) {
   let bundle = null;
@@ -36,6 +40,8 @@ function createProfit(mac, log, active, store) {
   let alloyWait = null;
   let history = null;
   let historyFrom = 0;
+  let latePrices = [];
+  let latePriceAt = 0;
   const supported = typeof mac.addLoot === "function";
   if (!supported) log("LOOT", "this Polinex build has no macro profit API (addLoot): loot isn't tracked until you update");
 
@@ -66,12 +72,42 @@ function createProfit(mac, log, active, store) {
   function valued(fn) {
     const before = total();
     fn();
-    saved.runValue += total() - before;
+    const got = total() - before;
+    saved.runValue += got;
+    return got;
   }
 
   function credit(item, amount, why) {
-    valued(() => mac.addLoot(item, amount));
+    const got = valued(() => mac.addLoot(item, amount));
     log("LOOT", `+${amount} ${item} (${why})`);
+    if (!(got > 0)) latePrices.push({ item, amount, run: saved.runs, until: Date.now() + LATE_PRICE_MS });
+  }
+
+  // the tracker names books by their enchant alone ("Lapidary I")
+  const rowKey = (n) => String(n).replace(/§./g, "").replace(BOOK, "$1").toLowerCase();
+  const rowFor = (p, item) => p.items.find((it) => it.id === item || rowKey(it.name) === rowKey(item));
+
+  // a credit priced after the fact goes into its run if that's still open, else into the run it ended and the lifetime
+  function checkLatePrices(p) {
+    if (!latePrices.length || Date.now() - latePriceAt < LATE_PRICE_EVERY_MS) return;
+    latePriceAt = Date.now();
+    latePrices = latePrices.filter((c) => {
+      const row = rowFor(p, c.item);
+      const unit = row && row.count > 0 ? row.value / row.count : 0;
+      if (!(unit > 0)) return Date.now() < c.until;
+      const add = unit * c.amount;
+      // finishRun counts the run, so a credit made under the current count is in a run not yet finished
+      if (c.run === saved.runs) {
+        saved.runValue += add;
+        log("LOOT", `late price: ${c.amount} ${c.item} worth ${coins(add)}, added to this run`);
+      } else {
+        saved.earned += add;
+        if (runProfits.length) runProfits[runProfits.length - 1] += add;
+        log("LOOT", `late price: ${c.amount} ${c.item} worth ${coins(add)}, added to the last run (now ${runProfits.length ? coins(runProfits[runProfits.length - 1]) : "?"}); lifetime ${coins(saved.earned)} over ${saved.runs} run(s)`);
+      }
+      save();
+      return false;
+    });
   }
 
   function creditNpc(item, amount) {
@@ -165,8 +201,7 @@ function createProfit(mac, log, active, store) {
 
   // an item worth 0 (no price source, or a name addLoot couldn't turn into an id) silently undercounts the run
   function reportUnpriced(p, names) {
-    // the tracker names books by their enchant alone ("Lapidary I")
-    const key = (n) => String(n).replace(/§./g, "").replace(BOOK, "$1").toLowerCase();
+    const key = rowKey;
     const byName = new Map(p.items.map((it) => [key(it.name), it]));
     const wanted = new Set(names.map(key));
     for (const name of names) {
@@ -235,6 +270,7 @@ function createProfit(mac, log, active, store) {
         unpricedCheck = null;
       }
       // the session average follows the tracker's session, like its own coins/hr
+      checkLatePrices(p);
       const fresh = p.items.length === 0 && p.coins === 0;
       if (fresh && trackerUsed) runProfits.length = 0;
       trackerUsed = !fresh;

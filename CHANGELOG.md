@@ -1,5 +1,15 @@
 # Changelog
 
+## 2026-11-22: an item priced after it was credited counts in the run profit (Quick Claw)
+
+- Polinex's tracker adds an item it has no price for yet at 0 and prices it a moment later. The run profit took
+  the tracker's change right at the credit, so the item counted 0 there and in the lifetime: 11-18 03:22 and
+  11-20 15:23 a Quick Claw (~72M each, SkyHanni 78.6M / 81M for those runs against our 6.5M / 8.0M), and a user's
+  11-22 22:11 run (67.7M against 6.60M). A credit that added nothing is read again every second for 2 minutes;
+  once its row has a price it goes into its run if that's still open (an alloy waiting on the meter line), else
+  into the last run's profit and the lifetime, logged as "late price". Never priced: dropped after the wait, the
+  UNPRICED line as before. Dry: profit_dry late price cases.
+
 ## 2026-11-22: yar's blatant mode merged with the 11-18..11-21 local work
 
 - The detector macro switching itself off is turned back on (yar, up to 3 a run) only after the governor's hand-back

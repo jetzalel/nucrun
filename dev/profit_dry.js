@@ -20,10 +20,10 @@ const createProfit = m.exports;
 // dropped, unknown names get no row here so the unpriced check can tell the two apart
 const NAMES = {
   "Divan's Alloy": "DIVAN_ALLOY", Treasurite: "TREASURITE", "Jaded Gemstone": "JADED_GEM", "Fine Amber Gemstone": "FINE_AMBER_GEM",
-  "Enchanted Book (Lapidary I)": "ENCHANTMENT_LAPIDARY_1", "Prehistoric Egg": "PREHISTORIC_EGG", "Ruby Crystal": "RUBY_CRYSTAL",
+  "Enchanted Book (Lapidary I)": "ENCHANTMENT_LAPIDARY_1", "Prehistoric Egg": "PREHISTORIC_EGG", "Ruby Crystal": "RUBY_CRYSTAL", "Quick Claw": "PET_ITEM_QUICK_CLAW",
 };
-const SHOWN = { DIVAN_ALLOY: "Divan's Alloy", TREASURITE: "Treasurite", JADED_GEM: "Jaded Gemstone", FINE_AMBER_GEM: "Fine Amber Gemstone", ENCHANTMENT_LAPIDARY_1: "Lapidary I", PREHISTORIC_EGG: "Prehistoric Egg", RUBY_CRYSTAL: "Ruby Crystal", "BAL;3": "Bal", "BAL;4": "Bal" };
-const VALUE = { DIVAN_ALLOY: ALLOY, TREASURITE: 100, JADED_GEM: 5, FINE_AMBER_GEM: 1000, ENCHANTMENT_LAPIDARY_1: 200000, PREHISTORIC_EGG: 0, RUBY_CRYSTAL: 0, "BAL;3": 50, "BAL;4": 80 };
+const SHOWN = { DIVAN_ALLOY: "Divan's Alloy", TREASURITE: "Treasurite", JADED_GEM: "Jaded Gemstone", FINE_AMBER_GEM: "Fine Amber Gemstone", ENCHANTMENT_LAPIDARY_1: "Lapidary I", PREHISTORIC_EGG: "Prehistoric Egg", RUBY_CRYSTAL: "Ruby Crystal", PET_ITEM_QUICK_CLAW: "Quick Claw", "BAL;3": "Bal", "BAL;4": "Bal" };
+const VALUE = { DIVAN_ALLOY: ALLOY, TREASURITE: 100, JADED_GEM: 5, FINE_AMBER_GEM: 1000, ENCHANTMENT_LAPIDARY_1: 200000, PREHISTORIC_EGG: 0, RUBY_CRYSTAL: 0, PET_ITEM_QUICK_CLAW: 0, "BAL;3": 50, "BAL;4": 80 };
 const rows = new Map();
 let trackerCoins = 0;
 const credited = [];
@@ -178,6 +178,36 @@ p.tick();
 now += 180001;
 p.tick();
 ok("history: an item with no price after the wait stops the import", p.lifetime().runs === 0 && logs.some((x) => x.includes("not added: no price for NOTHING")), p.lifetime().runs);
+
+// 11-18 03:22, 11-20 15:23: the tracker adds a Quick Claw it has no price for yet at 0 and prices it a moment later
+const lateStore = new Map();
+p = createProfit(tracker, log, () => on, { get: (k) => lateStore.get(k), set: (k, v) => lateStore.set(k, v) });
+newSession();
+p.tick();
+bundle(["Treasurite x1", "Quick Claw"]);
+const beforeLate = p.lifetime().earned;
+VALUE.PET_ITEM_QUICK_CLAW = 70000000;
+now += 1500;
+p.tick();
+ok("late price: a claw priced after its run is added to that run and the lifetime", p.lifetime().earned - beforeLate === 70000000 && logs.some((x) => x.includes("late price: 1 Quick Claw worth 70,000,000, added to the last run")), p.lifetime().earned - beforeLate);
+p.tick();
+now += 1500;
+p.tick();
+ok("late price: added once", p.lifetime().earned - beforeLate === 70000000, p.lifetime().earned - beforeLate);
+VALUE.PET_ITEM_QUICK_CLAW = 0;
+bundle(["Divan's Alloy", "Quick Claw"]);
+VALUE.PET_ITEM_QUICK_CLAW = 70000000;
+now += 1500;
+p.tick();
+ok("late price: priced while the alloy waits on the meter line goes into that run", logs.some((x) => x.includes("late price: 1 Quick Claw worth 70,000,000, added to this run")));
+say("RNG METER! Reselected the Divan's Alloy for Crystal Nucleus RNG Meter!");
+ok("late price: and that run's profit has it", /run profit 70,908,000 /.test(logs.filter((x) => x.includes("run profit")).pop()), logs.filter((x) => x.includes("run profit")).pop());
+VALUE.PET_ITEM_QUICK_CLAW = 0;
+bundle(["Quick Claw"]);
+now += 120001;
+p.tick();
+p.tick();
+ok("late price: never priced gives up after the wait, nothing added", !logs.slice(-3).some((x) => x.includes("late price")));
 
 createProfit({}, log, () => true).onChat("✦ CRYSTAL FOUND", "✦ CRYSTAL FOUND");
 console.log(logs.join("\n"));

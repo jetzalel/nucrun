@@ -315,8 +315,8 @@ function mount(lobbyTest) {
       const byId = (id) => allSettings.find((x) => x.id === id);
       const own = { onEnable: (fn) => { enableFns.push(fn); }, setting: (id) => (byId(id) ? byId(id).value : null), setSetting: (id, v) => { const x = byId(id); if (!x) return false; x.value = v; return true; } };
       return new Proxy({}, { get: (t, k) => own[k] || (() => {}) });
-    }, get: () => null, export() {} },
-    packet: any, player: any, world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
+    }, get: () => null, active: () => null, profit: () => null, export() {} },
+    packet: any, player: new Proxy({}, { get: (t, k) => (k === "name" ? () => "Yar" : any) }), world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n, d, fn) => Object.assign(setting(n, null), { click: fn }), MultiBoolSetting: (n, d, opts) => setting(n, []),
     SliderSetting: (n, d, a, b, v) => setting(n, v),
     StringSetting: (n, d, v) => setting(n, v),
@@ -407,6 +407,19 @@ function mount(lobbyTest) {
     console.log(`helper slot copies: jungle tab ${hj.tabName}, bal tab ${hb.tabName}; set jungle 4 then bal 6 -> jungle ${hj.value}, bal ${hb.value}`);
   }
   console.log(`dependsOn calls: ${allSettings.reduce((a, x) => a + x.deps.length, 0)}`);
+  // stop on divan's alloy: someone else's ALLOY! line is ignored, ours tells you, a repeat inside 30s doesn't
+  const fire = (name, ...args) => (hooks[name] || []).forEach((fn) => fn(...args));
+  const tick = () => fire("tick");
+  const alloyChats = () => chats.filter((c) => /DIVAN'S ALLOY/.test(c)).length;
+  fire("chatReceive", "ALLOY! [MVP+] Someone just found a Divan's Alloy!");
+  tick();
+  console.log(`alloy chats after someone else's: ${alloyChats()}`);
+  fire("chatReceive", "ALLOY! [MVP+] Yar just found a Divan's Alloy!");
+  tick();
+  console.log(`alloy chats after ours: ${alloyChats()}: ${chats.filter((c) => /DIVAN'S ALLOY/.test(c)).join(" | ")}`);
+  fire("itemGain", "DIVAN_ALLOY", 1, "sack");
+  tick();
+  console.log(`alloy chats after the item lands too: ${alloyChats()}`);
 }
 
 const scenario = process.argv[2] || "flow";

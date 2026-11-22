@@ -7,6 +7,10 @@ const grappleSampler = require("./grapple").createSampler((m) => script.log(`[JT
 const createSkip = require("./skip");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
+const temple = require("./temple");
+// polinex's Instant Rotations off once the run is in the temple's no-ability zone, back on when the jungle module is
+// done (the run and the skip it hands over to); blatant mode only (instantrot.js, user 11-22)
+const instantRot = require("./instantrot").createInstantRot({ log: (m) => script.log(`[JTS] ROT ${m}`), who: "Jungle", key: "jungleInstantRotations" });
 
 const OFFSETS = [
   [3, 8, 63],
@@ -37,7 +41,7 @@ const tracer = createTracer();
 // the run hands over to the skip and stays on through it, so turning the run off stops either one
 const skip = createSkip(tracer, () => runModule.toggle(false));
 const grabOn = BooleanSetting("Jungle Grabber", "At the nucleus before the run: /gfs the Jungle Key, or insta-buy it from the bazaar if your sacks have none", false);
-const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 10, 1, 1);
+const grabAmount = SliderSetting("Key Amount", "How many Jungle Keys to take from sacks or buy when you carry none", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Key Slot", "Hotbar slot (1-8) the Jungle Key is moved to", 1, 8, 7, 1);
 const grab = { item: { label: "Jungle Key", id: "JUNGLE_KEY", name: "Jungle Key" }, on: () => !!grabOn.value, amount: () => grabAmount.value, slot: () => grabSlot.value };
 const shownWith = [[grabAmount, grabOn], [grabSlot, grabOn]];
@@ -53,6 +57,7 @@ const runModule = module.create({
   onDisable: () => {
     if (runner.running()) runner.abort("toggled off");
     if (skip.running()) skip.abort("toggled off");
+    instantRot.restore("jungle module off");
   },
 });
 // on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
@@ -149,6 +154,9 @@ on("tick", () => {
   tracer.onTick();
   runner.tick();
   skip.tick();
+  const busy = runner.running() || skip.running();
+  if (busy && temple.inside()) instantRot.off("entered the temple");
+  else if (!busy) instantRot.restore("jungle module done");
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   checkLobby();

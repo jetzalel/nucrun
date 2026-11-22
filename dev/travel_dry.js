@@ -130,6 +130,7 @@ if (mode === "exitkept") globalThis.__nucCoarse = { paths: [], tried: {}, job: n
 if (mode === "ahead") { structs.push({ name: "Bal", x: 300, y: FLOOR, z: 20 }); globalThis.__nucCoarse = { paths: [], tried: {}, job: null, tripAt: 0, driver: null, nextAt: 0, starts: [{ x: 0, y: FLOOR, z: 0 }] }; }
 if (mode === "bounds" || mode === "maze" || mode === "prefix") structs.push(TEMPLE);
 // skyblock.mana() is taken as live (polinex counts casts itself); MANA_LAG=1 reads it half a second behind like the bar
+if (process.env.BLATANT) globalThis.__nucBlatant = () => true;
 global.skyblock = { mana: () => (MANA_MODES.includes(mode) ? { current: process.env.MANA_LAG ? (manaShown.length ? manaShown[Math.max(0, manaShown.length - 10)] : manaNow) : manaNow, max: mode === "tight" || mode === "mana" ? 500 : 1382, overflow: 0, live: true } : null), location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => structs.map((s) => ({ ...s, pos: { x: s.x, y: s.y, z: s.z }, bounds: s.bounds || null })), tablist: () => [],
   scoreboard: () => [mode === "queen" && Math.hypot(P.x - QUEEN.x, P.z - QUEEN.z) <= 35 ? "⏣ Goblin Queen's Den" : "⏣ Goblin Holdout"] };
 
@@ -202,7 +203,8 @@ global.transmission = {
 let held = 0;
 const HOTBAR = [{ id: "ASPECT_OF_THE_END", name: "§9Warped Aspect of the End" }, { id: "DIAMOND_PICKAXE", name: "§aPickaxe" }];
 global.packet = { SERVERBOUND_USE_ITEM: "SERVERBOUND_USE_ITEM" };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
+let sneakReleases = 0;
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { if (k === "sneak" && keys.sneak && !v) { sneakReleases++; if (process.env.DBG_SNEAK) console.log("SNEAKOFF", now, new Error().stack.split("\n").slice(2,5).join(" | ")); } keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
   heldItemSlot: () => held, setHeldItemSlot(i) { held = i; return true; }, itemInfo: (i) => HOTBAR[i] || null };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {}, generalRotateToVec() {} };
 let itOn = true, itSwitches = 0;
@@ -280,6 +282,7 @@ let walkOnlyNow = false;
 const inFitted = (p) => p.x >= FITTED.x0 && p.x <= FITTED.x1 && Math.abs(p.z) <= 50;
 const inBounds = (p) => p.x >= TEMPLE.bounds[0] && p.x <= TEMPLE.bounds[3] && Math.abs(p.z) <= 60;
 const inTempleZone = (p) => (mode === "zone" || mode === "approach" || mode === "lateapproach" || mode === "badapproach" || mode === "itzone" ? inFitted(p) : ["bounds", "maze", "prefix"].includes(mode) ? inBounds(p) : false);
+let blatantCalls = 0, blatantFail = false;
 global.etherwarp = {
   findPathAsync: (from, to, opts) => {
     const S = start(from);
@@ -374,8 +377,11 @@ global.etherwarp = {
     return true;
   },
   pathfindTo(x, y, z) { nativeCalls++; if (nativeCalls < 10 || inTrap(P) || LEDGE_MODES.includes(mode)) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
-  stop() { warpReq = null; }, failed: () => !!(warpReq && warpReq.fail), pathfindFailed: () => false, range: () => 57,
+  // BLATANT_NATIVE=1: polinex's blatant follower gets there in 20 ticks; =fail: it gives up after 10
+  blatantTo(x, y, z, o) { blatantCalls++; if (process.env.BLATANT_NATIVE === "fail") { if (blatantCalls >= 10) blatantFail = true; return false; } if (blatantCalls < 20) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; return true; },
+  stop() { warpReq = null; blatantFail = false; }, failed: () => !!(warpReq && warpReq.fail) || blatantFail, pathfindFailed: () => false, range: () => 57,
 };
+if (!process.env.BLATANT_NATIVE) delete etherwarp.blatantTo;
 if (mode === "skipahead" && process.env.SKIP !== "0") etherwarp.canReach = (x, y, z) => Math.hypot(x + 0.5 - P.x, z + 0.5 - P.z) <= (process.env.SKIP === "hole" ? 25 : 55);
 
 const cache = {};
@@ -401,6 +407,11 @@ const FAR_LANDINGS = [{ x: 80, y: FLOOR - 1, z: 60 }, { x: 80, y: FLOOR - 1, z: 
 let tripAt = now;
 function trip(label) {
   tripAt = now;
+  // DEADEDGE: a dead end (backed out of before) sits on the edge spot the zone trip would aim for
+  if (process.env.DEADEDGE && !globalThis.__deadEdgeSeeded) {
+    globalThis.__deadEdgeSeeded = true;
+    globalThis.__nucZones.dead.push({ x: 247.5, y: 60, z: 0.5 });
+  }
   const t = createTravel({
     log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`),
     walk: goal, walkRange: 3,
@@ -663,5 +674,6 @@ if (process.env.ITLATE) console.log(`IT pieces stopped on their target before po
 if (mode === "slownative") console.log(`slow native: ${slowFreezes} cast(s) inside the slow spell`);
 if (mode === "busycast") console.log(`planner at the first cast: ${castBusy || "free"}, background asked: ${bgAsked}`);
 if (mode === "native") console.log(`pathfindTo calls: ${nativeCalls}`);
+console.log(`sneak releases: ${sneakReleases}`);
 if (mode === "bare") console.log(`nav.walkTo calls: ${walkCalls}`);
 console.log(`terrain windows read: ${windows}, total ${((now - startAt) / 1000).toFixed(1)}s`);

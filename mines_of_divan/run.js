@@ -56,7 +56,7 @@ const LANDINGS_SAME = 15;
 // only a list seen this close to the mines is kept: one seen from a trip stuck further off is that trip's
 const LANDINGS_KEEP_NEAR = 40;
 const LANDINGS_SEEN = { lobby: null, center: null, list: [] };
-const lobbyNow = () => (skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null);
+const lobbyNow = () => (globalThis.__nucServerId ? globalThis.__nucServerId() : skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null);
 // etherwarp only lands on a full block with room above; the mines' middle at keeper level is carpet, which the planner
 // refused every time, so the trip in tries a list of full blocks: keeper floors, the centre, then the treasure floor
 const NOT_FULL_BLOCK = /air|carpet|slab|stairs|pane|fence|wall|trapdoor|door|button|pressure_plate|torch|sign|banner|bed|chest|snow|vine|ladder|rail|flower|lantern|chain|bars|head|skull|pot|candle|scaffold|leaves|grass|fern|bush|cobweb|lever|repeater|comparator|campfire|anvil|cauldron|hopper|bell|rod|cluster|bud|dripstone|sapling|mushroom|coral|kelp|water|lava|fire/;
@@ -113,6 +113,13 @@ const NATIVE_TIMEOUT_MS = 360000;
 const NATIVE_STALL_MS = 15000;
 const NATIVE_STILL_MOVE = 1;
 const NATIVE_RESUME_MAX = 3;
+// polinex's metal detector macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
+// turning it back on carries on fine: started again this many times a run, unless a failsafe just went off or it
+// stopped within NATIVE_RESTART_MIN_MS of starting
+const NATIVE_RESTARTS = 3;
+const NATIVE_RESTART_MIN_MS = 3000;
+const FAILSAFE_LINE = /disabling current macro|failsafe|\[cerberus\]|incorrect etherwarp/i;
+const FAILSAFE_RECENT_MS = 5000;
 const NATIVE_MACRO = "Metal Detector Macro";
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
@@ -136,6 +143,19 @@ const VANISH_LIMIT = 3;
 // no chest anywhere near the spot means the guess was wrong, so re-read quickly instead of waiting out DIG_WAIT_MS
 const NO_CHEST_WAIT_MS = 700;
 const WARP_MIN_DIST = 8;
+// Nuc Run's Blatant Etherwarp (user 11-21): keeper legs warp from this close, go by polinex's blatant follower
+// (etherwarp.blatantTo, the Etherwarp Engine's Rotate or 1 Tick mode, sneak held) and skip instant transmission;
+// if the follower gives up, the usual etherwarp planner leg
+const BLATANT_WARP_MIN_DIST = 4;
+const BLATANT_BUDGET_MS = 600;
+const blatant = () => {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+};
 const WARP_LEG_TIMEOUT_MS = 20000;
 // an IT leg off the keepers' floor that drops this far under it is falling into the mines: polinex lost its aim onto a
 // covered landing (11-18 gold -> lapis: arced to y102, fell to y69, climbed back, 7.6s; it gives up itself only after
@@ -456,6 +476,10 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function stopWarps() {
     walker.ether.stop();
     transmission.stop();
+    if (run && run.warp && run.warp.blatant && run.warp.started) {
+      etherwarp.stop();
+      player.setKey("sneak", false);
+    }
   }
 
   function findItem(match) {
@@ -703,6 +727,15 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const warp = top.find((c) => etherwarp.canReach(c.x, c.y, c.z));
     if (warp) return { stand: warp, how: "warp", note: `${costs ? `none walkable of ${top.length}` : "walk prices unavailable"}, ${warp.score.toFixed(1)} from the goal in etherwarp sight` };
     return { stand: top[0], how: "planner", note: `${costs ? "none walkable" : "walk prices unavailable"} or in etherwarp sight of ${top.length}` };
+  }
+
+  // polinex's failsafe state, if this build has one to read
+  function failsafeActive() {
+    try {
+      return typeof failsafe !== "undefined" && failsafe && typeof failsafe.active === "function" && !!failsafe.active();
+    } catch (e) {
+      return false;
+    }
   }
 
   function nativeMacro() {
@@ -1000,6 +1033,16 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       const owed = TYPES.filter((t) => !run.done[t]);
       const have = carried();
       if (!run.native) {
+        if (run.nativeAgain && options.detectorGate) {
+          const gate = options.detectorGate();
+          if (gate === "wait") return;
+          run.nativeAgain = false;
+          if (gate !== "go") {
+            tracer.log("NATIVE", "not turning the detector macro back on (the hand-back said no): hunting the rest with our own detector");
+            run.nativeOff = true;
+            return enter("hunt");
+          }
+        }
         if (!inDivanArea()) {
           if (!run.sidebarWaitAt) {
             run.sidebarWaitAt = Date.now();
@@ -1071,6 +1114,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       releaseControls();
       tracer.log("NATIVE", `${n.name} ended: ${result || "?"}${n.why ? ` (${n.why})` : ""}, ${have.length}/${owed.length} owed items carried`);
       if (have.length && have.length === owed.length) return decide();
+      // it switched itself off part way: on again from here, up to NATIVE_RESTARTS times
+      const ran = Date.now() - n.startedAt;
+      const failsafe = tracer.chatSince(Date.now() - FAILSAFE_RECENT_MS, FAILSAFE_LINE) || failsafeActive();
+      if (!n.handBack && result !== "start failed" && !failsafe && ran >= NATIVE_RESTART_MIN_MS && (run.nativeRestarts || 0) < NATIVE_RESTARTS) {
+        run.nativeRestarts = (run.nativeRestarts || 0) + 1;
+        tracer.log("NATIVE", `${n.name} switched itself off (${result || "?"}) after ${(ran / 1000).toFixed(1)}s with ${have.length}/${owed.length} items: turning it back on (${run.nativeRestarts}/${NATIVE_RESTARTS})`);
+        say(`§e${n.name} switched itself off with ${have.length}/${owed.length} items, turning it back on`);
+        // a self-off, your stop and a failsafe all read "interrupted": the governor's hand-back wait (panic key, claim
+        // probe) says whether it may go on again
+        if (options.detectorAgain) {
+          options.detectorAgain();
+          run.nativeAgain = true;
+        }
+        return;
+      }
+      if (failsafe && !n.handBack) tracer.log("NATIVE", `${n.name} stopped (${result || "?"}) right after a failsafe: not turning it back on`);
       // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
       if (result === "start failed") {
         tracer.log("WARN", `${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}"): hunting with our own detector`);
@@ -1957,6 +2016,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       return true;
     }
     if (w.it) return itLeg(w, t);
+    if (w.blatant) return blatantLeg(w, t);
     if (!w.started) {
       releaseControls();
       w.started = Date.now();
@@ -1994,6 +2054,29 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       tracer.log("WARN", `etherwarp planner gave up at ${fmt(player.pos())} ${why}, walking instead`);
       return null;
     }
+    return false;
+  }
+
+  function blatantLeg(w, t) {
+    if (!w.started) {
+      releaseControls();
+      w.started = Date.now();
+      tracer.log("WARP", `blatant etherwarp onto ${fmtB(t)} ${world.blockAt(t.x, t.y, t.z)} from ${fmt(player.pos())}`);
+    }
+    if (etherwarp.blatantTo(t.x, t.y, t.z, { budgetMs: BLATANT_BUDGET_MS })) {
+      etherwarp.stop();
+      player.setKey("sneak", false);
+      tracer.log("WARP", `blatant etherwarp arrived at ${fmt(player.pos())} after ${((Date.now() - w.started) / 1000).toFixed(2)}s`);
+      return true;
+    }
+    player.setKey("sneak", true);
+    const ef = etherwarp.failed(), pf = etherwarp.pathfindFailed();
+    if (!ef && !pf && Date.now() - w.started <= WARP_LEG_TIMEOUT_MS) return false;
+    etherwarp.stop();
+    player.setKey("sneak", false);
+    tracer.log("WARN", `blatant etherwarp gave up at ${fmt(player.pos())} (failed=${ef}, pathfindFailed=${pf}) after ${Date.now() - w.started}ms, etherwarp planner instead`);
+    w.blatant = false;
+    w.started = 0;
     return false;
   }
 
@@ -2052,15 +2135,19 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   // start a warp leg if all four items are carried, there's an etherwarp item and it's far enough to be worth it
   function planWarp(point, dist, preferred, keeperLeg = false) {
-    if (!run.allCarried || player.etherwarpSlot() < 0 || dist < WARP_MIN_DIST) return false;
+    if (!run.allCarried || player.etherwarpSlot() < 0 || dist < (blatant() ? BLATANT_WARP_MIN_DIST : WARP_MIN_DIST)) return false;
     const support = preferred || pickStand({ x: Math.floor(point.x), y: Math.floor(point.y) - 1, z: Math.floor(point.z) }, 2);
     if (!support) return false;
     run.warpTarget = support;
     // the climb off the treasure floor goes by etherwarp (user 11-19): IT fell back between casts on 21 of 22 (2.8s),
     // the planner's few took 1.6s and never fell. keeper to keeper stays IT
     const climb = keeperLeg && support.y + 1 - player.pos().y >= CLIMB_ETHER_DY;
-    run.warp = { started: 0, it: transmission.range() > 0 && !climb };
-    if (climb && transmission.range() > 0) tracer.log("WARP", `${(support.y + 1 - player.pos().y).toFixed(0)} up to ${fmtB(support)}: etherwarp for the climb, not instant transmission`);
+    // a leg kept for the lobby is replayed (walker.ether) only where the planner would run anyway: a keeper to keeper
+    // leg that once fell back to the planner stays IT (user 11-22)
+    const viaPlanner = !keeperLeg || climb;
+    const kept = viaPlanner && walker.ether.remembered && walker.ether.remembered(support.x, support.y, support.z);
+    run.warp = { started: 0, it: !climb && !kept && !blatant() && transmission.range() > 0, blatant: !kept && blatant() && typeof etherwarp.blatantTo === "function" };
+    if (climb && transmission.range() > 0 && !blatant()) tracer.log("WARP", `${(support.y + 1 - player.pos().y).toFixed(0)} up to ${fmtB(support)}: etherwarp for the climb, not instant transmission`);
     return true;
   }
 

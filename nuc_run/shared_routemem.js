@@ -67,12 +67,32 @@ const saveFor = (r) => r && r.owner && r.owner.save();
 OWNER.save = save;
 G.owners.push(OWNER);
 
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
 // 11-11: the scoreboard read "m74C" for a tick while the restart notice redrew it (really m74CV). within a world a new
 // id only counts once it reads the same for LOBBY_STABLE_MS, and a cut-off read of the current one never does
 const LOBBY_STABLE_MS = 2000;
 function lobbyId() {
-  const l = skyblock.lobby();
-  const id = l && l.serverId ? l.serverId : null;
+  const id = serverId();
   const L = G.lobbyRead || (G.lobbyRead = { id: null, cand: null, candAt: 0 });
   if (!id || id === L.id) return L.id;
   if (!L.id) return (L.id = id);
@@ -377,6 +397,14 @@ function clearLobby() {
 
 const poolSize = (route) => G.routes.filter((r) => r.lobby === route.lobby && d3(r.goal, route.goal) <= SAME_GOAL && d3(r.nodes[0], route.nodes[0]) <= JOIN_RANGE).length;
 
-module.exports = { cutOvershoots, bestCost, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
+// a kept route for this goal with a node within reach of `from` (no pick, no logging): blatant travel replays its
+// memorized warps rather than handing the trip to polinex's own planner
+// only this lobby's: the pool keeps other lobbies' routes across reloads
+function near(goal, from, slack) {
+  const here = lobbyId();
+  return G.routes.some((r) => r.lobby === here && d3(r.goal, goal) <= Math.max(SAME_GOAL, slack || 0) && r.nodes.slice(0, -1).some((n) => d3(n, from) <= FAR_JOIN));
+}
+
+module.exports = { near, cutOvershoots, bestCost, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
 return module.exports;
 };

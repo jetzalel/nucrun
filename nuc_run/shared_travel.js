@@ -10,6 +10,28 @@ const pathq = require("./pathq");
 const routemem = require("./routemem");
 const terrain = require("./terrain");
 
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
+
 // the nucleus to bal trip alone takes ~45s, so only give up once it stops getting closer
 const STALL_MS = 20000;
 const PROGRESS = 5;
@@ -223,6 +245,23 @@ const IT_AHEAD_MS = 1000;
 const MAX_WARP_CHAIN = 1;
 // 80: 22:24 goblin's den kept a 61-flat hop a warp ("too far"), it never landed in two casts, 4.4s
 const MIX_HOP_FLAT = 80;
+// Blatant Etherwarp (Nuc Run's travel mode, user 11-20): etherwarp every leg a warp can reach, walking only where none
+// can or for a few blocks; no instant transmission, no warp-chain limits, shortcuts asked as often as they come up.
+// the governor sets globalThis.__nucBlatant to its setting's getter; standalone modules never set it (off)
+const BLATANT_WALK_MAX = 10;
+const BLATANT_SHORTCUT_EVERY_MS = 250;
+// Blatant hands the trip to polinex's own blatant follower (etherwarp.blatantTo: its planner, holding sneak, the
+// Etherwarp Engine's Rotate or 1 Tick mode) whenever no zone is near, and plans its own warps only if that gives up
+// (user 11-21: our warps tapped sneak every cast, turned before each one and planned slowly)
+const BLATANT_BUDGET_MS = 600;
+function blatant() {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+}
 const MIX_HOP_DY = 8;
 const MIX_MAX_TELEPORTS = 5;
 const MIX_LAND_FLAT = 4;
@@ -1054,7 +1093,7 @@ module.exports = function createTravel(opts) {
   // by the Goblin Queen's den it's etherwarps only: 34 of 106 IT pieces there stalled (2-6% elsewhere), 23 IT asks for
   // the goal failed (19s) and 22 walk asks found no path (7s), while 2 of 109 warps missed (11-17..19 logs)
   const denNear = (q) => !!q && (t.dens || []).some((d) => flat(q, d) <= d.r + DEN_WARP_MARGIN);
-  const itAt = (q) => !userWalkOnly() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q) && !denNear(q);
+  const itAt = (q) => !userWalkOnly() && !blatant() && Date.now() >= t.itRetryAt && transmission.range() > 0 && !castBlocked(q) && !denNear(q);
   const itCheap = (from, feet) => d3(from, feet) <= IT_SHORT || openLine(from, feet);
 
   function blindBlocker(p) {
@@ -1102,7 +1141,7 @@ module.exports = function createTravel(opts) {
 
   // cheap only on a live reading with mana in hand; no reading keeps the walk-first price
   const manaInHand = () => !!mana && !manaTight();
-  const warpPenalty = () => (manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
+  const warpPenalty = () => (blatant() ? 0 : manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
   // an IT route that ends up a climb is priced like one, so a warp route wins it (IT_UP_MAX)
   const itClimb = (route) => (route.kind === "it" && route.nodes.length > 1 && route.nodes[route.nodes.length - 1].y - (route.from || route.nodes[0]).y > IT_UP_MAX ? IT_CLIMB_S : 0);
   const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty() + itClimb(route);
@@ -1124,7 +1163,7 @@ module.exports = function createTravel(opts) {
     const walk = walkAsk ? yield* walkAsk() : null;
     const ys = walk ? walk.nodes.map((n) => n.y) : [];
     const ledgy = walk && walk.length > WALK_OUTRIGHT_MAX && Math.max(...ys) - Math.min(...ys) > WALK_FLAT_SPAN;
-    const quickWalk = walk && !walk.dips && !ledgy && walk.est <= ETHER_S + warpPenalty();
+    const quickWalk = walk && !walk.dips && !ledgy && (blatant() ? walk.length <= BLATANT_WALK_MAX : walk.est <= ETHER_S + warpPenalty());
     if (quickWalk && (!itAsk || walk.length <= POSITION_WALK)) return walk;
     const warp = warpAsk && !quickWalk ? yield* warpAsk() : null;
     const best = pickWalkOrWarp(walk, warp);
@@ -1137,6 +1176,11 @@ module.exports = function createTravel(opts) {
 
   function pickWalkOrWarp(walk, warp) {
     if (!warp || !walk) return warp || walk;
+    // short of mana it walks like the normal mode (user 11-20: walk until the mana is back, then warp again)
+    if (blatant() && walk.length > BLATANT_WALK_MAX && !manaTight()) {
+      log("PLAN", `${warp.label}: blatant etherwarp, warping (${warp.warps} warp${warp.warps === 1 ? "" : "s"} ~${manaPrice(warp).toFixed(1)}s) over walking ${walk.length.toFixed(0)} blocks ~${routeCost(walk).toFixed(1)}s`);
+      return warp;
+    }
     if (walk.dips) {
       log("PLAN", `${warp.label}: the walk dips ${walk.dips.toFixed(0)} under both ends, warping`);
       return warp;
@@ -1219,7 +1263,7 @@ module.exports = function createTravel(opts) {
 
   function* mixInIt(route, from) {
     const start = from || player.pos();
-    if (route.warps <= MAX_WARP_CHAIN || !itAt(start)) return route;
+    if (route.warps <= MAX_WARP_CHAIN || blatant() || !itAt(start)) return route;
     const nodes = route.nodes;
     const swaps = new Map();
     let spare = Math.max(0, manaLeft()) + regenRate() * route.est - (route.warps + MANA_RESERVE_WARPS) * manaCost();
@@ -1671,9 +1715,13 @@ module.exports = function createTravel(opts) {
     player.resetWASD();
   }
 
-  function release() {
+  function release(keepSneak) {
     pathq.cancel(owner);
     if (t) t.planner = null;
+    if (t && t.sneakHeld && !keepSneak) {
+      player.setKey("sneak", false);
+      t.sneakHeld = false;
+    }
     dropPrefetch();
     stopMoving();
   }
@@ -1778,7 +1826,10 @@ module.exports = function createTravel(opts) {
         return d3(ap, p) > EDGE_REACHED ? { ...a, label: `approach to ${zn.name}`, edge: true } : null;
       }
     }
-    if (t.edge && flat(p, t.edge.from) < SAME_SPOT) return t.edge.spot && d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;
+    // a cached edge spot that's since become a dead end (backed out of it: 11-22 jungle warped onto the same edge spot
+    // again after "keeping out of here", twice, 10s) is picked afresh
+    const deadAt = (q) => !!zones.blocking(t.zones, { x: q.x + 0.5, y: q.y + 1, z: q.z + 0.5 }, "noVia");
+    if (t.edge && flat(p, t.edge.from) < SAME_SPOT && !(t.edge.spot && deadAt(t.edge.spot))) return t.edge.spot && d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;
     t.edge = { from: { x: p.x, z: p.z }, spot: null };
     const k = zones.entry(p, s, { ...zn, y0: undefined, y1: undefined });
     const fl = flat(s, p);
@@ -1790,7 +1841,7 @@ module.exports = function createTravel(opts) {
       for (const side of EDGE_LATERAL) {
         const x = Math.floor(p.x + ux * (along - back) - uz * side), z = Math.floor(p.z + uz * (along - back) + ux * side);
         const spot = openFloor(x, z, y0, y0 - SAMPLE_WINDOW_Y);
-        if (!spot || zones.blocking(t.zones, spot, "noLand") || zones.blocking(t.zones, spot, "noCast")) continue;
+        if (!spot || zones.blocking(t.zones, spot, "noLand") || zones.blocking(t.zones, spot, "noCast") || zones.blocking(t.zones, spot, "noVia")) continue;
         t.edge.spot = { x: Math.floor(spot.x), y: spot.y - 1, z: Math.floor(spot.z), label: `edge of ${zn.name}`, edge: true };
         log("TRAVEL", `goal is inside ${zn.name}, warps aim for ${fmt(t.edge.spot)} ${back} out from its edge, then walk`);
         return d3(t.edge.spot, p) > EDGE_REACHED ? t.edge.spot : null;
@@ -1957,13 +2008,20 @@ module.exports = function createTravel(opts) {
       t.walkDeadSaid = true;
       return null;
     }
+    const etherOnly = kind === "ether" && blatant();
     const start = kind === "ether"
-      ? () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
+      ? () => etherwarp.findPathAsync(fromArg, goal, etherOnly ? { etherOnly: true, budgetMs: PLANNER_BUDGET_MS } : { budgetMs: PLANNER_BUDGET_MS })
       : kind === "it"
         ? () => transmission.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS })
         : () => nav.findPathAsync(fromArg, goal, { allowEtherwarp: false });
     if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), long: !!info.long, priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
     while (!box.done) yield;
+    if (etherOnly && !known && !(box.nodes && box.nodes.length)) {
+      log("PLAN", `blatant etherwarp: no warps-only route to ${info.label} ${fmt(target)} (${box.status}), asking for warps and walks`);
+      Object.assign(box, { done: false, nodes: null, error: null });
+      pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || ETHER_QUERY_MS, priority: purpose === "main" ? 0 : 1, start: () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
+      while (!box.done) yield;
+    }
     if (kind === "it" && box.nodes && box.nodes.length && !known) box.nodes = [{ x: p.x, y: p.y, z: p.z, block: supportAt(p), type: "WALK" }, ...box.nodes.map(itNode)];
     const what = `${kind === "ether" ? "etherwarp route" : kind === "it" ? "instant transmission route" : "walk"} to ${info.label} ${fmt(target)}`;
     info.status = box.status;
@@ -2140,7 +2198,7 @@ module.exports = function createTravel(opts) {
     // explored holds the warp price it was looked past under (true: before 11-11), so a new price looks again once
     const exploreBps = manaInHand() ? EXPLORE_BPS_FULL : EXPLORE_BPS;
     const prices = Array.isArray(hit.route.explored) ? hit.route.explored : typeof hit.route.explored === "number" ? [hit.route.explored] : [];
-    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const lobby = serverId();
     const exploreKey = `${lobby}|${Math.round(opts.walk.x)},${Math.round(opts.walk.y)},${Math.round(opts.walk.z)}`;
     const explores = EXPLORED.get(exploreKey) || 0;
     if (!from && opts.slowExplore !== false && !prices.includes(warpPenalty()) && explores < EXPLORE_PER_LOBBY && hit.route.ms / 1000 > straight / exploreBps) {
@@ -3429,8 +3487,13 @@ module.exports = function createTravel(opts) {
       // nothing of ours starts while a cast is out on a slow native side: after a 2s etherwarpTo, the next tick's waited
       // 3s behind a chain query (11-19)
       if (typeof pathq.slow === "function" && pathq.slow()) pathq.hold(CAST_HOLD_TICK_MS);
+      // blatant: polinex's blatant cast (the Etherwarp Engine's Rotate or 1 Tick mode), sneak held between warps
+      if (blatant()) {
+        player.setKey("sneak", true);
+        t.sneakHeld = true;
+      }
       const t0 = Date.now();
-      landed = etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
+      landed = blatant() ? etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z, { blatant: true }) : etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
       slowCall(sg, "etherwarpTo", t0);
     } catch (e) {
       etherwarp.stop();
@@ -3499,12 +3562,13 @@ module.exports = function createTravel(opts) {
     if (!sg.startedAt) {
       sg.startedAt = Date.now();
       sg.started = nav.walkTo(sg.target, { arrivalRange: 2 });
-      t.usedBare = true;
+      t.blatantLast = null;
       sg.moved = { p, at: Date.now() };
       log("ROUTE", `nav.walkTo ${fmt(sg.target)} (nothing loaded ahead to plan onto) started=${sg.started}`);
       if (!sg.started) return fail("nav.walkTo wouldn't start");
       return "moving";
     }
+    noteBlatantMove();
     const settled = Date.now() - sg.startedAt > SEG_SETTLE_MS;
     if (settled && nav.failed()) return fail("nav failed toward the bare point");
     if (settled && nav.finished()) return advance();
@@ -4118,7 +4182,7 @@ module.exports = function createTravel(opts) {
     if (!r.final && r.kind !== "bare" && !t.next && due) {
       t.nextTries++;
       startPlanner("next", { x: end.x, y: end.y, z: end.z });
-    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && !r.cutNote && Date.now() - lastCastAt > SHORTCUT_AFTER_CAST_MS && Date.now() - (t.shortcutAt || 0) > SHORTCUT_EVERY_MS && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
+    } else if (sg.kind === "walk" && !r.manaWalk && !walkOnly() && !r.cutNote && (blatant() || Date.now() - lastCastAt > SHORTCUT_AFTER_CAST_MS) && Date.now() - (t.shortcutAt || 0) > (blatant() ? BLATANT_SHORTCUT_EVERY_MS : SHORTCUT_EVERY_MS) && (t.shortcutAt = Date.now()) && shortcutCandidate(sg, player.pos())) {
       startPlanner("shortcut");
     } else if (r.kind !== "replay" && r.kind !== "it" && !r.manaWalk && r.segs.slice(t.seg).every((x) => x.kind !== "warp") && !walkOnly() && Date.now() - t.betterAt > BETTER_EVERY_MS) {
       t.betterAt = Date.now();
@@ -4130,17 +4194,55 @@ module.exports = function createTravel(opts) {
   function nativeAllowed() {
     if (walkOnly()) return false;
     const l = opts.landing(), p = player.pos();
-    if (unloaded(l) || d3(l, p) > PLANNER_RANGE) return false;
+    if (unloaded(l) || (!blatant() && d3(l, p) > PLANNER_RANGE)) return false;
     return !t.zones.some((zn) => zones.distance(zn, p) < NATIVE_CLEAR || zones.distance(zn, opts.walk) < NATIVE_CLEAR);
   }
 
-  function toNative() {
-    release();
+  const hasBlatantTo = () => typeof etherwarp.blatantTo === "function";
+  // blatant: sneak pressed every tick while warping (polinex's follower, or our warp pieces and the warp right after a
+  // landing), so the casts in a row never let it go in between (user 11-21: it tapped sneak on every warp); let go on
+  // the first walk and at the trip's end
+  function holdSneak() {
+    const segs = t.route && t.route.segs, sg = segs && segs[t.seg], nx = segs && segs[t.seg + 1];
+    const warping = blatant() && ((t.mode === "native" && t.nativeBlatant) || (t.mode === "run" && sg && (sg.kind === "warp" || (nx && nx.kind === "warp" && !sg.startedAt))));
+    // planning the next leg between two warps keeps it held too: only a walk under way lets go
+    const walking = !blatant() || t.mode === "creep" || t.mode === "nudge" || (t.mode === "run" && sg && sg.kind !== "warp" && !!sg.startedAt);
+    if (warping || (t.sneakHeld && !walking)) {
+      player.setKey("sneak", true);
+      t.sneakHeld = true;
+    } else if (t.sneakHeld) {
+      player.setKey("sneak", false);
+      t.sneakHeld = false;
+    }
+  }
+  const castInFlight = () => {
+    const sg = t.route && t.route.segs[t.seg];
+    return !!(sg && sg.kind !== "walk" && sg.startedAt);
+  };
+
+  // a trip polinex moves us on (blatantTo, pathfindTo, nav.walkTo with nothing loaded ahead) as executed nodes, so it's
+  // kept for the lobby like our own routes: a jump of more than BLATANT_JUMP in a tick is a warp landing, walking is
+  // recorded every BLATANT_WALK_STEP blocks (user 11-22: memorize routes in every case, blatant or not)
+  const BLATANT_JUMP = 3, BLATANT_WALK_STEP = 4;
+  function noteBlatantMove() {
+    const p = player.pos(), last = t.blatantLast || p;
+    t.blatantLast = p;
+    const node = (type) => ({ x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type });
+    if (d3(p, last) > BLATANT_JUMP) {
+      t.executed.push(node("ETHERWARP"));
+      t.warps++;
+    } else if (player.onGround() && d3(p, t.executed[t.executed.length - 1]) >= BLATANT_WALK_STEP) t.executed.push(node("WALK"));
+  }
+
+  function toNative(asBlatant) {
+    release(asBlatant);
     t.mode = "native";
-    t.usedNative = true;
+    t.blatantLast = null;
     t.nativeAt = Date.now();
     t.nativeFromD = opts.distance();
-    log("TRAVEL", `no route of our own after ${t.rounds} rounds and no zone near, handing over to etherwarp.pathfindTo ${opts.distance().toFixed(1)} out`);
+    t.nativeBlatant = !!asBlatant;
+    if (asBlatant) log("TRAVEL", `blatant etherwarp: handing the trip to etherwarp.blatantTo ${opts.distance().toFixed(1)} out`);
+    else log("TRAVEL", `no route of our own after ${t.rounds} rounds and no zone near, handing over to etherwarp.pathfindTo ${opts.distance().toFixed(1)} out`);
   }
 
   function nativeTick() {
@@ -4159,26 +4261,42 @@ module.exports = function createTravel(opts) {
       log("WARN", `server says "You cannot use this item here!" at ${fmt(player.pos())} during etherwarp.pathfindTo`);
       return "moving";
     }
+    const how = t.nativeBlatant ? "etherwarp.blatantTo" : "etherwarp.pathfindTo";
     // 11-20 06:44 divan: it took us from 57 out back to 103 out (aimed at a far landing), and the trip never recovered
     if (opts.distance() > t.nativeFromD + NATIVE_BACK_MAX) {
       etherwarp.stop();
       release();
       t.nativeFails++;
-      log("WARN", `etherwarp.pathfindTo took us ${(opts.distance() - t.nativeFromD).toFixed(0)} further out (${opts.distance().toFixed(1)}, from ${t.nativeFromD.toFixed(1)}): stopped, planning again here`);
+      log("WARN", `${how} took us ${(opts.distance() - t.nativeFromD).toFixed(0)} further out (${opts.distance().toFixed(1)}, from ${t.nativeFromD.toFixed(1)}): stopped, planning again here`);
+      if (t.nativeBlatant) {
+        t.blatantOff = true;
+        t.nativeBlatant = false;
+      }
       if (t.nativeFails >= NATIVE_TRIES) return "the etherwarp planner couldn't get there";
       t.mode = "plan";
       t.rounds = 0;
       return "moving";
     }
-    if (etherwarp.pathfindTo(l.x, l.y, l.z, { budgetMs: PLANNER_BUDGET_MS })) {
+    if (t.nativeBlatant ? etherwarp.blatantTo(l.x, l.y, l.z, { budgetMs: BLATANT_BUDGET_MS }) : etherwarp.pathfindTo(l.x, l.y, l.z, { budgetMs: PLANNER_BUDGET_MS })) {
       release();
-      log("TRAVEL", `etherwarp.pathfindTo reports arrival at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out`);
+      log("TRAVEL", `${how} reports arrival at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out after ${((Date.now() - t.nativeAt) / 1000).toFixed(2)}s`);
+      noteBlatantMove();
+      keepRoute(Date.now() - t.startedAt);
       return "arrived";
     }
     const failed = etherwarp.failed(), pathfindFailed = etherwarp.pathfindFailed();
     if (!failed && !pathfindFailed) return "moving";
     // read before stop(), which clears both flags
     etherwarp.stop();
+    if (t.nativeBlatant) {
+      // its follower gave up: our own blatant warp routes for the rest of this trip
+      t.blatantOff = true;
+      t.nativeBlatant = false;
+      log("WARN", `etherwarp.blatantTo gave up at ${fmt(player.pos())} ${opts.distance().toFixed(1)} out (failed=${failed}, pathfindFailed=${pathfindFailed}): our own warp routes for the rest of the trip`);
+      t.mode = "plan";
+      t.rounds = 0;
+      return "moving";
+    }
     if (opts.nextLanding && opts.nextLanding()) {
       log("WARN", `etherwarp.pathfindTo gave up on that landing (failed=${failed}, pathfindFailed=${pathfindFailed}), trying ${fmt(opts.landing())}`);
       t.nativeFromD = Math.min(t.nativeFromD, opts.distance());
@@ -4266,7 +4384,7 @@ module.exports = function createTravel(opts) {
     const headMs = ms - tailMs;
     const straight = d3(from, to);
     if (straight < STUDY_MIN || headMs / 1000 <= straight / (t.studyBps || EXPLORE_BPS)) return;
-    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const lobby = serverId();
     const key = `${lobby}|${Math.round(from.x / 4)},${Math.round(from.y / 4)},${Math.round(from.z / 4)}|${Math.round(goal.x)},${Math.round(goal.y)},${Math.round(goal.z)}${edge ? "|edge" : ""}`;
     if (Date.now() - (STUDIED.get(key) || 0) < STUDY_AGAIN_MS) return;
     STUDIED.set(key, Date.now());
@@ -4394,6 +4512,13 @@ module.exports = function createTravel(opts) {
       noteTrail();
       if (t.ticks % AREA_CHECK_TICKS === 0) checkAvoided();
       if (t.mode !== "native") checkWalkOnly();
+    // blatant: polinex's follower takes over once the goal's landing is loaded (from the start, or the moment our own
+    // warps toward it bring it in), never in the middle of one of our casts
+    // a route kept for this lobby is replayed instead (its warps memorized, nothing to plan); the follower's own trips
+    // are recorded and kept like ours, so the next trip has one
+    if (blatant() && !t.blatantOff && hasBlatantTo() && t.ticks % 2 === 0 && (t.mode === "plan" ? !t.planner && !routemem.near(opts.walk, player.pos(), GOAL_SLACK) : t.mode === "run" && t.route && t.route.kind !== "replay" && !castInFlight()) && nativeAllowed()) toNative(true);
+    if (t.mode === "native") noteBlatantMove();
+    holdSneak();
       if (t.ticks % 100 === 0) terrain.keep(log);
       stepPlanner();
       if (t.prefetch && !t.planner) stepPrefetch();
@@ -4403,6 +4528,8 @@ module.exports = function createTravel(opts) {
       else if (t.mode === "nudge") res = nudgeTick();
       else if (t.mode === "creep") res = creepTick();
       else if (t.mode === "wait" && Date.now() >= t.retryAt) t.mode = "plan";
+      // again after the piece ran: a cast or polinex's follower may have let sneak go inside it this tick
+      if (res === "moving") holdSneak();
       // planned mid-fall, a round starts from where we were, not where we land (20:30: 19 back, dropped)
       if (t.mode === "plan" && t.planner && t.exploring && Date.now() - (t.exploreCheckAt || 0) > EXPLORE_CHECK_MS) {
         t.exploreCheckAt = Date.now();

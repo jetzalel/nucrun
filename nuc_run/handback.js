@@ -12,6 +12,10 @@ module.exports = function createHandback(waitMs) {
     failsafe(at) {
       if (pending) failsafeAt = at;
     },
+    // divan turns the detector macro back on itself instead of Nuc Run being started again
+    wantDetector() {
+      if (pending) pending.detector = true;
+    },
     ended(result, at) {
       pending = { result, at };
       failsafeAt = 0;
@@ -34,6 +38,7 @@ module.exports = function createHandback(waitMs) {
       }
       if (at - p.at < waitMs) return null;
       pending = null;
+      if (p.detector) return { detector: `${what} part way: turning it back on` };
       return { start: `${what} without handing back: starting Nuc Run again, the run carries on` };
     },
   };

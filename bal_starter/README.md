@@ -21,6 +21,11 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
+- **Instant Rotations** (Blatant Etherwarp mode only): if Polinex's **Instant Rotations** module is on, the run
+  switches it off once it reaches Bal (any step past travel) and back on when the Bal run ends (only if it switched
+  it off), through the shared `instantrot.js`. Outside blatant mode, and standalone, it's never touched. In blatant mode the
+  governor keeps it on the rest of the time (and back off after the run if it was off before). A run that never finished (reload, crash) leaves store key
+  `balInstantRotations`, and the next load switches the module back on. `ROT` lines.
 
 ## Geometry (verified in game 2026-10-17)
 
@@ -84,6 +89,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 - The Wither Cloak cast (hold, right click, swap back) and which sign of the veil shows: chat lines assumed
   `Creeper Veil Activated!` / `De-activated!`, the action bar, or its charged creepers. A cooldown line is assumed
   to contain `on cooldown` (with its seconds, e.g. `3s`, if present).
+- Instant Rotations off for the fight: found as a toggle module in `polinex/config.json`, switched through
+  `module.get("Instant Rotations").setEnabled()`; check the `ROT` lines in game.
 - The full travel from the nucleus to the roof.
 - The roof claim block (taken from screenshots, assumed to be the roof block under the stand row).
 

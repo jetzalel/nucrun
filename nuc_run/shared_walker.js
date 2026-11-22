@@ -191,6 +191,7 @@ function planEther() {
       }
       E.segs = segments(nodes);
       E.seg = 0;
+      if (!E.planNodes) E.planNodes = nodes.map((n) => ({ x: n.x, y: n.y, z: n.z, type: n.type, block: n.block }));
       // options.noLand(block) names why a hop may not land there: run the hops before it, then plan again from there
       const noLand = E.options && typeof E.options.noLand === "function" ? E.options.noLand : null;
       const bad = noLand ? E.segs.findIndex((s) => s.kind === "warp" && noLand(supportOf(s.node))) : -1;
@@ -204,22 +205,136 @@ function planEther() {
         }
         say(`etherwarp plan to ${fmt(t)} hops onto ${fmt(hop)} (${noLand(hop)}), running the ${bad} piece(s) before it and planning again`);
         E.segs = E.segs.slice(0, bad);
+        E.partial = true;
       }
       E.state = "running";
     },
   });
 }
 
+// ---- leg memory --------------------------------------------------------------------------------------------------
+// the planner warp legs that got there, kept per lobby (user 11-22: memorize routes everywhere, not only travel's
+// trips): a leg to the same block from within LEG_FROM of where one started is run from memory with nothing to plan,
+// up to LEG_POOL per target, a different one from last time when there's a choice. a memorized leg that fails is
+// dropped. shared on globalThis so every module's walker copy uses the same memory
+const LEG_FROM = 6;
+const LEG_POOL = 3;
+const LEG_MAX = 120;
+const LEGMEM = globalThis.__nucLegMem || (globalThis.__nucLegMem = { lobby: null, legs: [], last: {} });
+
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
+function legLobby() {
+  return serverId();
+}
+
+function legs() {
+  const lobby = legLobby();
+  if (lobby && lobby !== LEGMEM.lobby) {
+    LEGMEM.lobby = lobby;
+    LEGMEM.legs = [];
+    LEGMEM.last = {};
+  }
+  return LEGMEM.legs;
+}
+
+on("worldLoad", () => {
+  // no lobby id in this build: a world change is a new lobby
+  if (!legLobby()) {
+    LEGMEM.legs = [];
+    LEGMEM.last = {};
+  }
+});
+
+function legsFor(key, p) {
+  return legs().filter((l) => l.key === key && d3(l.from, p) <= LEG_FROM);
+}
+
+function pickLeg(key, p) {
+  const all = legsFor(key, p);
+  if (!all.length) return null;
+  const fresh = all.length > 1 ? all.filter((l) => l !== LEGMEM.last[key]) : all;
+  const leg = fresh[Math.floor(Math.random() * fresh.length)];
+  LEGMEM.last[key] = leg;
+  leg.uses++;
+  return leg;
+}
+
+function keepLeg() {
+  if (!E.planNodes || E.partial || !E.from) return;
+  const ms = Date.now() - E.startedAt;
+  const all = legs();
+  if (E.replay) {
+    E.replay.ms = ms;
+    return;
+  }
+  all.push({ key: E.key, from: E.from, nodes: E.planNodes, ms, uses: 0, warps: E.planNodes.filter((n) => n.type === "ETHERWARP").length });
+  // the slowest past LEG_POOL for this target and start goes, and the oldest past LEG_MAX overall
+  const same = legsFor(E.key, E.from).sort((a, b) => a.ms - b.ms);
+  if (same.length > LEG_POOL) all.splice(all.indexOf(same[same.length - 1]), 1);
+  if (all.length > LEG_MAX) all.shift();
+  say(`kept this warp leg to ${fmt(E.target)} for the lobby (${same.length > LEG_POOL ? LEG_POOL : same.length} kept for it from here, ${(ms / 1000).toFixed(1)}s)`);
+}
+
+function dropLeg() {
+  if (!E.replay || E.replayDropped) return;
+  E.replayDropped = true;
+  const all = legs(), i = all.indexOf(E.replay);
+  if (i >= 0) all.splice(i, 1);
+  say(`the kept warp leg to ${fmt(E.target)} failed, forgotten`);
+}
+
+// Nuc Run's Blatant Etherwarp (globalThis.__nucBlatant, set by the governor): polinex's blatant casts, sneak held
+// through warps in a row and let go on the first walk (user 11-21: divan's keeper legs tapped sneak every warp)
+function blatant() {
+  try {
+    const f = globalThis.__nucBlatant;
+    return typeof f === "function" ? !!f() : !!f;
+  } catch (e) {
+    return false;
+  }
+}
+
+function sneakOff() {
+  if (!E.sneak) return;
+  player.setKey("sneak", false);
+  E.sneak = false;
+}
+
 function stepEther() {
-  if (E.state !== "running") return;
+  if (E.state === "failed") dropLeg();
+  if (E.state !== "running") return sneakOff();
   if (onTarget()) {
     E.state = "arrived";
     etherwarp.stop();
+    sneakOff();
+    keepLeg();
     return;
   }
   const sg = E.segs[E.seg];
   if (!sg) {
     // the plan ran out without putting us on the block: once more from here
+    E.partial = true;
+    if (E.replay) dropLeg();
     if (E.replans++ < REPLANS) return planEther();
     E.planFail = true;
     E.state = "failed";
@@ -229,6 +344,7 @@ function stepEther() {
   if (sg.kind === "walk") {
     const last = sg.nodes[sg.nodes.length - 1];
     const more = E.seg + 1 < E.segs.length;
+    if (!sg.at) sneakOff();
     if (!sg.at) {
       if (d3(p, last) <= NODE_REACHED) return next();
       sg.at = Date.now();
@@ -276,7 +392,11 @@ function stepEther() {
   }
   let landed = false;
   try {
-    landed = etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
+    if (blatant()) {
+      player.setKey("sneak", true);
+      E.sneak = true;
+    }
+    landed = blatant() ? etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z, { blatant: true }) : etherwarp.etherwarpTo(sg.support.x, sg.support.y, sg.support.z);
   } catch (e) {
     say(`etherwarpTo threw (${e})`);
   }
@@ -313,9 +433,25 @@ function pathfindTo(x, y, z, options) {
     E.lastHop = null;
     E.budget = (options && typeof options === "object" && options.budgetMs) || ETHER_BUDGET_MS;
     E.options = options;
+    E.from = player.pos();
+    E.startedAt = Date.now();
+    E.planNodes = null;
+    E.partial = false;
+    E.replay = null;
+    E.replayDropped = false;
     if (!asyncWarps()) E.state = "legacy";
     else if (onTarget()) E.state = "arrived";
-    else planEther();
+    else {
+      const leg = pickLeg(key, E.from);
+      if (leg) {
+        E.replay = leg;
+        E.planNodes = leg.nodes;
+        E.segs = segments(leg.nodes);
+        E.seg = 0;
+        E.state = "running";
+        say(`warp leg to ${fmt(E.target)} from memory: ${leg.warps} warp(s), ${(leg.ms / 1000).toFixed(1)}s last time, used ${leg.uses}x`);
+      } else planEther();
+    }
   }
   if (E.state === "legacy") return etherwarp.pathfindTo(x, y, z, E.options);
   stepEther();
@@ -323,6 +459,7 @@ function pathfindTo(x, y, z, options) {
 }
 
 function stopEther() {
+  sneakOff();
   pathq.cancel(owner, "ether");
   if (E.state === "running" || E.state === "legacy") nav.stop();
   etherwarp.stop();
@@ -339,6 +476,8 @@ const ether = {
   stop: stopEther,
   // the landing of the last hop cast (kept through stop(), for a refusal read after it)
   lastHop: () => E.lastHop || null,
+  // a leg to this block kept for the lobby from near here
+  remembered: (x, y, z) => legsFor(`${x},${y},${z}`, player.pos()).length > 0,
 };
 
 on("tick", () => {

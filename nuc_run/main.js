@@ -7,6 +7,7 @@ const { createDeposit, stateRows, itemCategories } = require("./deposit");
 const createDepositEditor = require("./deposit_editor");
 const { createArrowRefill } = require("./arrows");
 const createProfit = require("./profit");
+const { createDebugLog } = require("./debuglog");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -18,12 +19,17 @@ function toggleNucRun() {
 }
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
+const debugLog = BooleanSetting("Debug Log", "Write a full debug record of each run to latest.log as [DBG] lines: chat in and out, screens, held item, teleports, macro state, a snapshot each second. Cut one run out with node dev/debuglog.js. /nucmark <note> marks a moment", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
 // one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
 const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
+// travel mode: every module's travel reads it through globalThis.__nucBlatant (shared travel.js)
+const blatantEther = BooleanSetting("Blatant Etherwarp", "Travel mode: etherwarp every leg a warp can reach and walk only where none can (or a few blocks). No instant transmission, no limits on warps in a row. Short of mana it walks until there's enough again", false);
+globalThis.__nucBlatant = () => !!blatantEther.value;
+const stopOnAlloy = BooleanSetting("Stop On Divan's Alloy", "When you get a Divan's Alloy (the ALLOY! line with your name, or the item landing in your inventory): stop the macro and notify you, in game and on the desktop", true);
 const refillArrows = BooleanSetting("Refill Arrows", "On any quiver low or empty message, refill Flint Arrows with /call jax (needs Jax as an Abiphone contact)", true);
 const storageEdit = ButtonSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
 
@@ -44,8 +50,9 @@ function log(kind, msg) {
 // death and pause hooks go in before the modules' own, so the governor knows a run is being dropped before it ends
 let governor = null;
 let deathAt = 0;
-on("death", () => {
+on("death", (message) => {
   deathAt = Date.now();
+  dbg.event("DEATH", message || "died");
   if (governor) governor.interrupt("died");
 });
 
@@ -84,6 +91,8 @@ function failsafeRunning() {
   } catch (e) {}
   return false;
 }
+// divan asked for its detector macro again: set once the hand-back's wait passed with no panic or failsafe
+let detectorGo = false;
 function handingOff() {
   return handoff === true || (!!handoff && handoff.running());
 }
@@ -111,11 +120,25 @@ function storeFor(ns) {
     detailedTrace: () => detailedTrace.value,
     traceMusic: () => traceMusic.value,
     macroStartedAt: () => macroStartedAt,
-    handoff: (h) => { handoff = h || null; },
+    // a new takeover (divan turned the detector macro back on) ends any wait to start Nuc Run again
+    handoff: (h) => {
+      handoff = h || null;
+      if (h) handback.cancel();
+    },
+    // divan wants its detector macro back on after it switched itself off: same wait and panic/failsafe checks as
+    // starting Nuc Run again, then "go"; "wait" meanwhile, "no" when there's nothing to wait on (hunt ourselves)
+    detectorAgain: () => handback.wantDetector(),
+    detectorGate: () => {
+      if (detectorGo) {
+        detectorGo = false;
+        return "go";
+      }
+      return handback.waiting() ? "wait" : "no";
+    },
   };
 }
 
-const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab", "instantrot"];
 const PACKED = require("./packed");
 const handles = {};
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
@@ -206,7 +229,7 @@ const modules = {
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
@@ -226,11 +249,65 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
 const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
+
+// full debug record per run ([DBG] lines); every read is guarded in debuglog.js, hooks only queue
+const dbg = createDebugLog({
+  write: (line) => script.log(line),
+  enabled: () => !!debugLog.value,
+  store: storeFor("debug"),
+  read: {
+    pos: () => player.pos(),
+    yaw: () => player.yaw(),
+    pitch: () => player.pitch(),
+    onGround: () => player.onGround(),
+    health: () => player.health(),
+    mana: () => skyblock.mana(),
+    heldSlot: () => player.heldItemSlot(),
+    heldItem: () => player.heldItemName(),
+    gui: () => (player.isGuiOpen() ? player.getInventoryName() || "open" : ""),
+    macroState: () => mac.currentState(),
+    activeMacro: () => {
+      const a = macro.active();
+      return a ? a.name() : "";
+    },
+    location: () => skyblock.location(),
+    area: () => skyblock.area(),
+    lobby: () => (globalThis.__nucServerId ? globalThis.__nucServerId() : "") || "",
+    scoreboard: () => (skyblock.scoreboard() || []).slice(0, 3).join(" | "),
+    tps: () => client.tps(),
+    fps: () => client.fps(),
+    mcVersion: () => client.mcVersion(),
+    scriptName: () => script.name(),
+    task: () => (governor ? governor.hud() : ""),
+    settings: () => Array.from(mac.settings() || []).map((id) => [id, mac.setting(id)]),
+    hotbar: () => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => player.itemInfo(i)),
+  },
+});
+on("chatSend", (text, event) => {
+  const m = /^\/?nucmark\b\s*(.*)$/i.exec(String(text || "").trim());
+  if (m) {
+    event.cancel();
+    dbg.mark(m[1]);
+    script.chat(dbg.running() ? `§6Nuc Run: §fmarked in debug run #${dbg.run()}` : "§6Nuc Run: §fno run is being logged right now");
+    return;
+  }
+  dbg.chatOut(text);
+});
+on("guiOpen", (name, title) => dbg.guiOpen(name, title));
+on("guiClose", () => dbg.guiClose());
+on("actionBar", (text) => dbg.actionBar(text));
+on("worldLoad", () => dbg.event("WORLD", "world loaded"));
+on("serverDisconnect", (reason) => dbg.event("DISCONNECT", reason || "(no reason)"));
+on("itemGain", (id, amount, source) => {
+  dbg.event("ITEM", `${id} x${amount} (${source})`);
+  if (String(id || "").toUpperCase() === "DIVAN_ALLOY") alloySeen.push(`picked up ${amount > 1 ? `${amount} ` : ""}Divan's Alloy (${source || "?"})`);
+});
+on("purseChange", (coins, purse, reason) => dbg.event("PURSE", `${coins > 0 ? "+" : ""}${coins} -> ${purse} (${reason})`));
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
 keybind.create("Toggle Nuc Run", 0, () => {
@@ -502,6 +579,7 @@ const arrows = createArrowRefill({
 const chat = [];
 on("chatReceive", (text) => {
   chat.push(text);
+  dbg.chatIn(text);
   arrows.onChat(strip(text));
 });
 
@@ -532,8 +610,8 @@ const LOBBY_READS = 3;
 let lobbyServer = null;
 let lobbyCand = null, lobbyCandN = 0;
 function lobbyChanged() {
-  const l = skyblock.lobby();
-  const id = l && l.serverId;
+  // the shared travel's reader: polinex's serverId, or the scoreboard's date line when that reads null (11-22)
+  const id = globalThis.__nucServerId ? globalThis.__nucServerId() : null;
   if (!id || id === lobbyServer) {
     lobbyCand = null;
     return null;
@@ -571,6 +649,30 @@ function tpsProbe() {
   log("TPS", `${avg.toFixed(1)} avg, ${Math.min(...s).toFixed(1)} min over ${s.length}s; ${balTimer.describe()} (${balTimer.state()}${balTimer.contested() ? ", contested" : ""}); ${governor.hud()}`);
 }
 
+// a divan's alloy for us stops the macro and tells you (user 11-22, Stop On Divan's Alloy). the ALLOY! broadcast names
+// whoever found it, so only ours counts; the item landing in the inventory counts too. hooks only queue, the tick acts
+const ALLOY_LINE = /^ALLOY! (?:\[[^\]]+\] )?(\S+) just found a Divan's Alloy!/;
+const ALLOY_REPEAT_MS = 30000;
+const alloySeen = [];
+let alloyAt = 0;
+function onAlloy(why) {
+  if (Date.now() - alloyAt < ALLOY_REPEAT_MS) return;
+  alloyAt = Date.now();
+  dbg.event("ALLOY", why);
+  if (!stopOnAlloy.value) return void log("ALLOY", `${why}; Stop On Divan's Alloy is off, carrying on`);
+  const was = governor.running();
+  log("ALLOY", `${why}: ${was ? "stopping the macro" : "the macro wasn't running"}`);
+  script.chat("§6§lNuc Run: §d§lDIVAN'S ALLOY!§r §f" + (was ? "macro stopped" : "(macro wasn't running)"));
+  try {
+    notification.success("Divan's Alloy!", was ? "Nuc Run stopped" : "you got a Divan's Alloy");
+  } catch (e) { /* no in-game notifications */ }
+  try {
+    notification.desktop(`Divan's Alloy dropped! ${was ? "Nuc Run stopped." : ""}`);
+  } catch (e) { /* no desktop notifications */ }
+  if (was) governor.stop("Divan's Alloy dropped");
+}
+
+let noLobbyWarned = false;
 let tickNo = 0;
 let wasPaused = false;
 const HELPER_PAUSE_TICKS = 5;
@@ -581,12 +683,23 @@ on("tick", () => {
   while (chat.length) {
     const raw = chat.shift();
     const line = strip(raw);
+    const alloy = ALLOY_LINE.exec(line.trim());
+    if (alloy && alloy[1] === player.name()) onAlloy(`found a Divan's Alloy ("${line.trim()}")`);
     balTimer.onChat(line);
     governor.onChat(line);
     profit.onChat(raw, line);
   }
+  while (alloySeen.length) onAlloy(alloySeen.shift());
+  // no server id 10s into a run: route memory, leg memory and the lobby check are off. 11-22: polinex's streamer mode
+  // (hide server) blanked both polinex's serverId and the scoreboard's date line all session; say so once
+  if (!noLobbyWarned && governor.running() && macroStartedAt && Date.now() - macroStartedAt > 10000 && globalThis.__nucServerId && !globalThis.__nucServerId()) {
+    noLobbyWarned = true;
+    log("WARN", "no server id (polinex's serverId and the scoreboard both blank): route memory is off this session");
+    script.chat("§6Nuc Run: §eno server id, so routes aren't remembered. If Polinex's Streamer Mode has §fHide Server§e on, turn it off");
+  }
   while (runEvents.length) {
     const e = runEvents.shift();
+    dbg.runEvent(e.key, e.ev);
     governor.onRunEvent(e.key, e.ev);
   }
   if (++tickNo % 20 === 0 && /CRYSTAL_(HOLLOWS|NUCLEUS)/.test(skyblock.location())) {
@@ -606,6 +719,7 @@ on("tick", () => {
   if (handoff && handoff !== true && !handoff.running()) {
     const result = handoff.result();
     handoff = null;
+    detectorGo = false;
     if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) handback.ended(result, Date.now());
   }
   if (handback.waiting()) {
@@ -613,6 +727,10 @@ on("tick", () => {
     if (!governor.running() || (ref && ref.isRunning())) handback.cancel();
     const next = handback.step(Date.now());
     if (next && next.stop) governor.stop(next.stop);
+    else if (next && next.detector) {
+      log("HANDOFF", next.detector);
+      detectorGo = true;
+    }
     else if (next && !ref) governor.stop("the detector macro ended without handing back, and Nuc Run isn't listed to start again");
     else if (next) {
       log("HANDOFF", next.start);
@@ -638,6 +756,9 @@ on("tick", () => {
     governor.resume();
   }
   if (!paused) governor.tick();
+  // blatant mode wants polinex's instant rotations on; bal and jungle still hold it off where they need (instantrot.js)
+  if (globalThis.__nucInstantRot && globalThis.__nucInstantRot.keepOn) globalThis.__nucInstantRot.keepOn(governor.running() && !!blatantEther.value, { log: (m) => log("ROT", m), store: govStore });
+  dbg.tick(governor.running());
 });
 
 const COLORS = {

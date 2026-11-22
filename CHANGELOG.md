@@ -1,5 +1,180 @@
 # Changelog
 
+## 2026-11-22: yar's blatant mode merged with the 11-18..11-21 local work
+
+- The detector macro switching itself off is turned back on (yar, up to 3 a run) only after the governor's hand-back
+  wait: 1.5s with the panic key and the claim probe checked, like starting Nuc Run again. A self-off, a stop by hand
+  and a failsafe all end the takeover "interrupted", and Polinex's own chat never reaches the script, so the chat
+  line alone can't tell them apart. A new takeover cancels a pending Nuc Run start; yar's 2s grace is gone.
+- Divan legs replay a kept leg only where the planner runs anyway (climbs and non-keeper legs): keeper to keeper
+  stays instant transmission (user 11-22). Climbs still go by etherwarp; blatant mode skips IT everywhere.
+- routemem `near` only counts this lobby's routes (the pool keeps other lobbies' across reloads), so blatant mode
+  hands a new lobby's trip to Polinex's follower.
+- The route study key and divan's seen-landings lobby read the shared server id (scoreboard fallback).
+- Blatant: the NATIVE_BACK_MAX stop also ends Polinex's blatant follower for the trip.
+
+
+
+
+
+
+
+
+## 2026-11-22: Jungle no longer warps back onto an edge it backed out of; a warning when there's no server id
+
+- Travel's edge spot for a goal inside a no-warp box (the temple's bomb zone) skips dead ends, and a cached edge
+  spot that's become one is picked afresh. 11-22 jungle (temple moved, the way in south of it banned as the long way
+  round): warped onto the east edge (399, 447), found nothing on, backed 30 out "keeping out of here", then warped onto
+  the same edge spot again, twice, about 10s of the 48s trip.
+- No server id 10s into a run (both Polinex's `serverId` and the scoreboard blank): one chat line and a `WARN`.
+  11-22's cause: Polinex's **Streamer Mode** with **Hide Server** on, which also writes the nick over the scoreboard's
+  server id, so route memory, leg memory and the lobby check never had a lobby.
+- Dry: travel_dry `zone` with `DEADEDGE=1`.
+
+## 2026-11-22: Blatant mode keeps Instant Rotations on
+
+- While Nuc Run runs with Blatant Etherwarp on and no module holds it off, Polinex's **Instant Rotations** is switched
+  on if it's off (user 11-22), every tick, so turning it off by hand mid-run doesn't stick. Bal at the ledge and Jungle
+  in the temple zone still hold it off and win; letting go turns it back on. Once the macro stops or blatant mode
+  ends it goes back off, only if we were the ones who turned it on (`instantRotationsForced` in the governor's store;
+  a crash while forced puts it back off at the next load). `instantrot.js`'s `keepOn`, called from the governor's tick.
+- Dry: `instantrot_dry.js` keep-on cases.
+
+## 2026-11-22: Instant Rotations in blatant mode only, also for the Jungle Temple; Stop On Divan's Alloy
+
+- Instant Rotations is now switched only in **Blatant Etherwarp** mode (user 11-22), by a shared
+  `instantrot.js` (Bal and Jungle, identical; packed into `packed.js` as `shared_instantrot`). One state for the
+  whole script: each module holds it off, it goes back on once none does, and only if we switched it off. Standalone
+  modules never touch it.
+- Jungle holds it off once its run or skip is inside the temple's no-ability zone (`temple.inside()`: the entry line
+  or a refused warp) and lets go when the jungle module is done or switched off. Bal still at the ledge, until its
+  run ends. Store keys `balInstantRotations` / `jungleInstantRotations` put it back on at the next load.
+- Build: a shared file also listed in `PACKED` goes into `packed.js` once as `shared_<name>` (the mount shim already
+  asked `PACKED` first), so the bundle stays at 39 files.
+- **Stop On Divan's Alloy** (governor Settings, on by default): our `ALLOY!` line or a `DIVAN_ALLOY` item gain stops
+  the macro, says so in chat and sends a Polinex and a desktop notification. Someone else's line is ignored.
+- Dry: `instantrot_dry.js`; bal_dry `INSTANTROT=noblatant`; governor mount checks the alloy stop.
+
+
+- Polinex's `skyblock.lobby().serverId` read null for whole sessions (11-21 and 11-22 logs: 521 and 337 `route not
+  kept: no lobby id yet`, not one route kept), so route memory, the walker's leg memory and the governor's lobby
+  check never had a lobby. One reader shared by `routemem.js`, `walker.js` and `travel.js`
+  (`globalThis.__nucServerId`) takes the serverId when there is one, else the server id from the scoreboard's date
+  line (`11/22/26 m74CV`, other characters stripped), read at most every 0.5 s. The governor's lobby check uses it too.
+- Debug Log: `BOARD` line (top scoreboard lines) in the header; `TASK` lines only when the task changes, not each
+  second Bal's countdown ticks.
+- Dry: `serverid_dry.js`.
+
+## 2026-11-22: Debug Log: a full record of each run in latest.log
+
+- New **Debug Log** setting on the Nuc Run Settings tab (on by default, user 11-22), `governor/debuglog.js`: every run
+  gets numbered `[DBG] #<run>` lines in `latest.log`, from a header (settings, hotbar, where, task) through every chat
+  line in and out, screens, action bar, module run events, teleports, held item / macro state / area / lobby / task /
+  hp changes, items, purse, death, world loads and disconnects, plus a snapshot each second, to an `END` line with
+  counts, and 10 s after it. Hooks on the network thread only queue; lines are written from the tick, and every game
+  read is guarded so a failing one shows as `?`.
+- `/nucmark <note>` writes a `MARK` line into the current run.
+- The stats bar Hypixel also sends as chat (hp, defense, mana; no letters in it) is logged as `BAR` with the action
+  bar's repeat filter, and Polinex's untitled screen opens are dropped (both were most of run #1's lines in game).
+- `node dev/debuglog.js [run] [latest.log]` cuts one run (the last by default), with every module and Polinex line
+  inside it, into `logs/nuc_debug_<run>.log`. Polinex has no file writes for scripts, so this is how a run gets its
+  own file.
+- Dry: `debuglog_dry.js`; the governor's settings lists now include Debug Log.
+
+## 2026-11-22: Bal switches Polinex's Instant Rotations off for the fight
+
+- Bal turns Polinex's **Instant Rotations** off once its run reaches Bal (the first step past travel: settle, or
+  the wait when it starts on the ledge) and back on when the Bal run ends, only if it was on (user 11-22). The travel
+  there keeps them. Instant Rotations is a toggle module of its own (`polinex/config.json` lists it under the boolean
+  modules, no settings), not a setting of a rotation engine: the first try searched Rotation Engine, Combat and the
+  rest for an "instant" setting, and the 11-22 log showed none of those modules exist to `module.get`. Now it's
+  `module.get("Instant Rotations")` with `isEnabled()` / `setEnabled()`.
+- A run that ends without switching it back (reload, crash) leaves store key `balInstantRotations`; the next load
+  switches the module back on.
+- Dry: three bal_dry cases (`INSTANTROT=1`: off at the ledge, on after; `INSTANTROT=far`: still on through the
+  travel; `INSTANTROT=left`: put back on at load).
+
+## 2026-11-22: Route memory everywhere
+
+- Travel now keeps every trip that gets there, not only our own planned routes (user 11-22): trips polinex moves us on
+  (`etherwarp.pathfindTo` handovers, `etherwarp.blatantTo`, `nav.walkTo` with nothing loaded ahead) are recorded (warp
+  landings from position jumps, walks every 4 blocks) and kept for the lobby like the rest. An instant transmission
+  that gave up part way still isn't kept.
+- The walker's planner warp legs (every module's own legs: Divan's keepers and hunt warps, the grabbers' and the
+  areas' own warps) get their own per-lobby memory (`globalThis.__nucLegMem`): a leg that got there is kept by target
+  block and start, up to 3 per target and start; a leg to the same block from within 6 blocks of a kept start runs
+  from memory with nothing planned, a different one from last time when there's a choice. A kept leg that fails or
+  runs out short of the block is forgotten. Cleared on a new lobby.
+- Divan's keeper legs use a kept leg when there is one, even with Blatant on, instead of handing to blatantTo.
+- Dry: walker_dry's leg memory scenarios; travel_dry's native and bare trips now log `kept this route`.
+
+## 2026-11-21: Polinex's metal detector macro turned back on when it switches itself off
+
+- Polinex's Metal Detector Macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
+  turning it back on carries on fine. Divan now turns it back on (a new takeover) up to 3 times a run, unless it ran
+  under 3s or a failsafe line ("DISABLING CURRENT MACRO", Cerberus, "INCORRECT ETHERWARP") came in the last 5s; then it
+  ends the run as before.
+- The governor waits 2s after a takeover ends without handing back before ending Nuc Run, so that restart can take
+  over; a takeover started while Nuc Run was already off hands back with nothing to resume, so the governor starts the
+  Nuc Run macro again itself.
+- Dry: `NATIVE=selfoff|selfoffsafe` in `locate_dry.js`.
+
+## 2026-11-21: Blatant Etherwarp holds sneak; Divan's keeper legs go blatant
+
+- Blatant still tapped sneak on every warp (user 11-21). Sneak is now pressed every tick while warping, before and after
+  the piece runs (our warps in a row, the warp after a landing, planning the next leg between warps, and the whole of a
+  blatantTo trip, including the handover), and let go once: on the first walk, a creep, or the trip's end. Dry: `sneak
+  releases: 1` for an 8-warp trip (was 4-5).
+- The walker's planner warps (`walker.ether`, every module's own warp legs) cast blatant with sneak held the same way.
+- Divan keeper legs with Blatant on: polinex's `etherwarp.blatantTo` (600ms budget, sneak held), no instant
+  transmission, warped from 4 blocks instead of 8; the etherwarp planner leg if it gives up. Dry: `BLATANT=1` in
+  `locate_dry.js`.
+
+## 2026-11-21: Blatant Etherwarp on polinex's blatant follower, memorized per lobby; Key and Apparatus Amount up to 64
+
+- Blatant Etherwarp tapped sneak every cast, turned before each warp and planned slowly (user 11-21). Now:
+  - once the goal's landing is loaded (from the start, or as soon as our warps bring it in) and no zone is near, the
+    trip goes to `etherwarp.blatantTo` (polinex's blatant follower: its own planner, budget 600ms, and the Etherwarp
+    Engine's **Rotate** or **1 Tick** mode; 1 Tick warps without turning). If it gives up, our own blatant routes finish
+    the trip.
+  - our own warps are cast with `etherwarpTo(..., { blatant: true })`, with sneak held through warps in a row and let go
+    on the first walk.
+  - a blatantTo trip is recorded (landings from the position jumps, walks every 4 blocks) and kept for the lobby like
+    our own routes, so the next trip from there replays its memorized warps with nothing to plan; with a kept route
+    near, it's replayed instead of handing over. The pool keeps up to 3 per start and goal and picks a different one
+    each time, as before.
+- **Key Amount** and **Apparatus Amount** go up to 64 like Egg Amount.
+- Bal: a missing "You equipped Loadout N!" no longer sends a real swap through the return loadout when no loadout line
+  has reached us since the script loaded and the swap took 0.2s or more (only polinex's instant skip is re-swapped).
+  Dry case: `LOADOUT_LATE=999999`.
+
+## 2026-11-21: Bal waits for Hypixel's loadout line before swapping again
+
+- The fight loadout went on, then the return (mining) loadout, then the fight loadout again (user 11-21). The check for
+  Polinex skipping a swap it thinks is already on looked for Hypixel's "You equipped Loadout N!" the instant the swap
+  reported done; when that line came a moment later, the swap counted as skipped and went through the return loadout.
+- It now waits up to 1.5s for the line (`fightConfirm` step, still tracking Bal) and only goes through the return
+  loadout if none comes. Dry cases: `LOADOUT_LATE=600|2500` in `bal_dry.js`.
+
+## 2026-11-21: Goblin Egg Amount up to 64
+
+- **Egg Amount** (Goblin Grabber) now goes up to 64, a full stack, instead of 10: eggs are cheap, so the grabber can
+  take or insta-buy a stack at a time when you carry none (user 11-21). Default still 1; Key and Apparatus Amount stay
+  at 10.
+
+## 2026-11-20: Blatant Etherwarp travel mode
+
+- **Blatant Etherwarp** (Nuc Run's Settings tab, off by default; user 11-20): every leg a warp can reach is
+  etherwarped. Warps carry no price over their own time, the planner is asked for a warps-only route first (warps and
+  walks if there's none), a walk is only taken over a warp when it's 10 blocks or less, warp chains are never swapped
+  for instant transmission and IT is not used, and warp shortcuts on a walk are asked every 0.25s with no 3s wait
+  after a cast. Short of mana it walks like the normal mode and warps again once the mana is back.
+- Shared `travel.js` reads it through `globalThis.__nucBlatant`, which only the governor sets; the standalone modules
+  stay in the normal mode.
+- Not yet: snapping the aim for each warp. The cast is Polinex's own `etherwarp.etherwarpTo`, which turns at the
+  Pathfinding Engine's speed; which setting or option makes it instant needs checking in `polinex.d.ts`.
+- Dry cases: `BLATANT=1` in `travel_dry.js` (base: 8 warps in 2.9s against walking 23.5s; mana: still walks).
+
 ## 2026-11-18: instant transmission first, etherwarp for the shortcuts, walks into place
 
 - profit, from the 11-21 review against SkyHanni's Crystal Nucleus tracker (its item counts over the same 733 runs

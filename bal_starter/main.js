@@ -208,6 +208,7 @@ const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight 
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
 const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
+
 const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
@@ -225,6 +226,8 @@ const mod = module.create({
 if (!mod.internal) for (const [setting, on] of shownWith) setting.dependsOn(on);
 
 let run = null;
+// polinex's Instant Rotations off once the run reaches Bal, back on when it ends; blatant mode only (instantrot.js)
+const instantRot = require("./instantrot").createInstantRot({ log: (m) => log("ROT", m), who: "Bal", key: "balInstantRotations" });
 let firstBal = null;
 let lastBal = null;
 let cage = null;
@@ -391,8 +394,12 @@ function particleSummary(since) {
   return Object.entries(by).map(([k, n]) => `${k} x${n}`).join(", ") || "none";
 }
 
+// swaps finished and hypixel loadout lines seen since the script loaded: with swaps done and never a line, the line
+// isn't reaching us (the 3-swap fight, return, fight of 11-21), so a missing one proves nothing
+const loadoutLines = { swaps: 0, seen: 0 };
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
+  if (LOADOUT_CONFIRM.test(strip(text))) loadoutLines.seen++;
   if (chat.length > 40) chat.shift();
 });
 
@@ -568,6 +575,16 @@ function cloakOff() {
   run.cloak.seq = null;
 }
 
+// the fight loadout is on: find the bow and the cloak in its hotbar, then where the swap was owed from
+function fightOn() {
+  run.bowSlot = undefined;
+  run.cloak = cloakSetup();
+  run.ldOwed = false;
+  const next = run.ldNext;
+  run.ldNext = null;
+  return next || null;
+}
+
 function loadoutStep(target, next, onDone) {
   if (!run.ld) {
     loadout.reset();
@@ -583,6 +600,10 @@ function loadoutStep(target, next, onDone) {
   enter(to || next);
 }
 const LOADOUT_CONFIRM = /you equipped loadout \d+|loadout \d+ is already equipped/i;
+// hypixel's "You equipped Loadout N!" can land after polinex's swap reports done: wait this long for it before
+// calling the swap skipped and going through the return loadout (user 11-21: bal, mining, bal again for no reason)
+const LOADOUT_CONFIRM_WAIT_MS = 1500;
+const LOADOUT_SKIP_MS = 200;
 
 const loadoutSwap = () => !!swapSetting.value;
 const loadoutNo = (setting) => Math.max(1, Math.min(12, Math.round(setting.value)));
@@ -618,7 +639,7 @@ function owedLoadout(next, why) {
 
 // knocked or slipped off the ledge mid-fight (into the lava, 2026-10-21: it kept aiming and shooting from there).
 // the steps that need the ledge check it every tick: in lava, below it or wandered off means travel back first
-const LEDGE_STEPS = ["settle", "fightLoadout", "wait", "grow", "fight", "claim"];
+const LEDGE_STEPS = ["settle", "fightLoadout", "fightConfirm", "wait", "grow", "fight", "claim"];
 const LEDGE_DROP = 1.5;
 const LEDGE_WANDER = 3;
 const LEDGE_FALLS = 4;
@@ -643,7 +664,7 @@ function checkLedge() {
   }
   log("WARN", `${why} at ${fmt(player.pos())} during ${run.step}: going back to the ledge first (${run.ledgeFalls}/${LEDGE_FALLS})`);
   // back to the same step once there: the fight starts over from wait (he's re-checked), a claim carries on
-  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" ? "fightLoadout" : run.step === "settle" ? run.settleNext : "wait");
+  toTravel(run.step === "claim" ? "claim" : run.step === "fightLoadout" || run.step === "fightConfirm" ? "fightLoadout" : run.step === "settle" ? run.settleNext : "wait");
   return true;
 }
 
@@ -1130,6 +1151,7 @@ function finish(ok, reason) {
   if (run.ld) loadout.reset();
   if (run.ld && inventory.isOpen()) inventory.close();
   cloakOff();
+  instantRot.restore("Bal run ended");
   if (run.trip) run.trip.stop();
   if (run.holding) hold(false);
   releaseControls();
@@ -1217,6 +1239,8 @@ function enter(step) {
   run.stepAt = Date.now();
   run.stepTicks = 0;
   log("STEP", step);
+  // off once we've reached him (any step past travel), on again in finish(); travel there keeps them (user 11-22)
+  if (step !== "travel") instantRot.off("reached Bal");
 }
 
 const elapsed = () => Date.now() - run.stepAt;
@@ -1970,20 +1994,35 @@ const STEPS = {
       });
     }
     loadoutStep(fight, "wait", () => {
-      // polinex skips a loadout it thinks is on: 18:18 and 18:21 "equipped loadout 12" in 0.06s with no chat line,
-      // then the claim's swap got "Loadout 11 is already equipped!". unconfirmed: through the return loadout first
-      if (!run.unstuck && back !== fight && !chatSince(run.ldAt, LOADOUT_CONFIRM)) {
-        log("LOADOUT", `no "You equipped Loadout ${fight}!" from hypixel: polinex took it as already on, going through loadout ${back} to really put it on`);
-        run.unstick = true;
-        return "fightLoadout";
+      loadoutLines.swaps++;
+      if (run.unstuck || back === fight || chatSince(run.ldAt, LOADOUT_CONFIRM)) return fightOn();
+      // polinex's skip finishes at once (18:18: 0.06s); a swap that took its time with no line, when no line has ever
+      // reached us, is a real swap whose line we just don't get
+      const took = Date.now() - run.ldAt;
+      if (!loadoutLines.seen && took >= LOADOUT_SKIP_MS) {
+        log("LOADOUT", `no hypixel loadout line seen after any of ${loadoutLines.swaps} swap(s) since the script loaded and this one took ${(took / 1000).toFixed(2)}s: keeping loadout ${fight}`);
+        return fightOn();
       }
-      run.bowSlot = undefined;
-      run.cloak = cloakSetup();
-      run.ldOwed = false;
-      const next = run.ldNext;
-      run.ldNext = null;
-      return next || null;
+      run.ldConfirmFrom = Date.now();
+      return "fightConfirm";
     });
+  },
+
+  // polinex skips a loadout it thinks is on: 18:18 and 18:21 "equipped loadout 12" in 0.06s with no chat line, then
+  // the claim's swap got "Loadout 11 is already equipped!". hypixel's line can also come a moment after the swap
+  // reports done, so it gets LOADOUT_CONFIRM_WAIT_MS; still nothing: through the return loadout to really put it on
+  fightConfirm() {
+    if (run.stepTicks % 5 === 1) trackBal();
+    const fight = loadoutNo(fightLoadout), back = loadoutNo(returnLoadout);
+    const line = chatSince(run.ldAt, LOADOUT_CONFIRM);
+    if (line) {
+      log("LOADOUT", `hypixel confirmed loadout ${fight} ${((line.at - run.ldConfirmFrom) / 1000).toFixed(2)}s after the swap reported done`);
+      return enter(fightOn() || "wait");
+    }
+    if (Date.now() - run.ldConfirmFrom < LOADOUT_CONFIRM_WAIT_MS) return;
+    log("LOADOUT", `no "You equipped Loadout ${fight}!" from hypixel ${LOADOUT_CONFIRM_WAIT_MS / 1000}s after the swap: polinex took it as already on, going through loadout ${back} to really put it on`);
+    run.unstick = true;
+    enter("fightLoadout");
   },
 
   returnLoadout() {

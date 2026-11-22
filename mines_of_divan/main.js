@@ -43,7 +43,7 @@ const tracer = createTracer();
 const runner = createRunner(tracer, () => { checkLobby(); return center; }, () => runModule.toggle(false),
   { fromStorage: () => !!fromStorage.value, storages: () => toolStorages.value, etherwarpHunt: () => !!etherwarpHunt.value,
   loadoutSwap: () => !!loadoutSwap.value, huntLoadout: () => loadoutNo(huntLoadout), returnLoadout: () => loadoutNo(returnLoadout),
-  nativeDetector: () => !!nativeDetector.value, handoff: script.handoff });
+  nativeDetector: () => !!nativeDetector.value, handoff: script.handoff, detectorAgain: script.detectorAgain, detectorGate: script.detectorGate });
 
 const runModule = module.create({
   name: "Mines of Divan Run",

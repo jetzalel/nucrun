@@ -48,10 +48,26 @@ the first lobby re-learns them like the first run did.
    one is full), then every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper, ruby
    and treasurite left out) and a Custom Items section for typed names or skyblock ids. Backpacks go up to `/bp 18`,
    the most Polinex's deposit takes. Whatever doesn't fit anywhere in its list stays in the inventory and is said in chat. (Not "stash": that's SkyBlock's own item stash.)
+   **Blatant Etherwarp** also keeps Polinex's **Instant Rotations** on while the macro runs (switched on if it's off,
+   back off after the run if it was off before), except where Bal (at the ledge) and Jungle (in the temple's
+   no-ability zone) hold it off (`instantrot.js` `keepOn`, `ROT` lines).
+   **Stop On Divan's Alloy** (on by default): an `ALLOY! ... <you> just found a Divan's Alloy!` line or a
+   `DIVAN_ALLOY` item gain stops the macro, says so in chat and sends a Polinex notification plus a desktop one
+   (`ALLOY` lines, and an `ALLOY` line in the Debug Log). Someone else's ALLOY! line is ignored; one stop per 30 s.
    **Refill Arrows** (on by default, `governor/arrows.js`): any `QUIVER! ...` low or out line, or "Your quiver is now
    completely empty!", refills Flint Arrows with `helper.jax({ call: true })`, over `/call jax` so the Hollows are never
    left. Explosive lines refill flint too. One refill at a time; lines within 5 s of one ending are ignored, and a failed
    refill (said in chat) waits 30 s. It runs whenever Nuc Run Watchers is on, not only during Bal.
+   **Debug Log** (on by default, `governor/debuglog.js`): a full record of each run in `latest.log` as `[DBG] #<run>
+   <time> <KIND> ...` lines, numbered per run and kept going 10 s after it ends. A header (`START`, `WHERE`, `SETTINGS`
+   with every macro setting, `HOTBAR`, `TASK`), then `CHAT<` every chat line in, `CHAT>` every command and message
+   sent, `GUI` screens opened and closed, `BAR` the action bar (repeats within 2 s dropped), `RUN` every module run
+   event, `TELEPORT` a move of 5+ blocks in a tick, `HELD`, `MACRO`, `ACTIVE`, `AREA`, `LOBBY`, `TASK` and `HP`
+   changes, `ITEM`, `PURSE`, `DEATH`, `WORLD`, `DISCONNECT`, a `SNAP` line each second (position, look, ground, hp,
+   mana, held item, screen, macro state, tps, fps), and `END` with how many lines of each kind. `/nucmark <note>`
+   writes a `MARK` line to find a moment later. Polinex gives scripts no file writes, so `node dev/debuglog.js [run]`
+   (from the scripts folder) cuts one run, with every module and Polinex line inside it, into
+   `logs/nuc_debug_<run>.log`. Detailed Trace stays separate (per-tick module lines).
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

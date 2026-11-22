@@ -13,6 +13,11 @@ const GUI_CLOSE_MS = 2000;
 const MAX_COST_FACTOR = 1.5;
 const SACKS_EMPTY = /you have no .+ in your sacks/i;
 const CANT_AFFORD = /cannot afford/i;
+// polinex's buyer backs out on a lag spike (11-22 06:04: "Bazaar confirmation does not match 10 x Precursor
+// Apparatus" at 1-2 fps, the run then skipped precursor and ended); tried again this many times, a short pause apart
+const BUY_RETRIES = 2;
+const BUY_RETRY_MS = [1500, 2500];
+const CONFIRM_SCREEN = /confirm/i;
 
 // a buy outlives the run that started it: a helper can pause the macro, which drops the run mid-buy, and the next
 // start waits for this one instead of buying again
@@ -53,14 +58,16 @@ function createItemGrab(opts) {
 
   function end(ok, why) {
     if (inventory.isOpen()) inventory.close();
-    g.result = { ok, source: g.source, why: why || "" };
+    g.result = { ok, source: g.source, why: why || "", buyFailed: !ok && !!g.buyFailed };
     opts.log("GRAB", `${item.label}: ${ok ? "ready" : "not ready"}${g.source ? ` (${g.source})` : ""}${why ? `, ${why}` : ""}; carrying ${countOf(item)}`);
   }
 
   function startBuy(amount = opts.amount) {
     const price = skyblock.price(item.id);
     const maxCost = price > 0 ? Math.ceil(price * amount * MAX_COST_FACTOR) : undefined;
-    opts.log("GRAB", `${item.label}: ${amount < opts.amount ? "can't afford the stock" : "none in sacks"}, insta-buying ${amount}${maxCost ? ` (max ${maxCost} coins)` : ""}`);
+    g.buyTries = (g.buyTries || 0) + 1;
+    opts.log("GRAB", `${item.label}: ${amount < opts.amount ? "can't afford the stock" : g.buyTries > 1 ? `try ${g.buyTries}` : "none in sacks"}, insta-buying ${amount}${maxCost ? ` (max ${maxCost} coins)` : ""}`);
+    g.confirmSeen = null;
     const p = { handle: null, done: null, at: Date.now(), amount };
     p.handle = helper.bazaarBuy({ item: item.name, amount, maxCost, onDone: (h) => { p.done = h; } });
     pendingBuy = p;
@@ -90,9 +97,17 @@ function createItemGrab(opts) {
         if (sacksEmptyAt < g.stageAt && g.gfsSends < GFS_SENDS) return goTo("gfs", 300, 500);
         startBuy();
         return goTo("buying");
+      case "rebuy":
+        startBuy(g.rebuyAmount);
+        return goTo("buying");
       case "buying": {
         const p = pendingBuy;
         if (!p) return goTo("check");
+        // what the confirm screen showed, for when the buyer backs out of it
+        if (!g.confirmSeen && inventory.isOpen() && CONFIRM_SCREEN.test(inventory.name() || "")) {
+          const items = (inventory.openItems() || []).filter((it) => it && it.name && !/^\s*$/.test(it.name) && !/glass pane/i.test(it.name));
+          g.confirmSeen = `"${inventory.name()}": ${items.map((it) => `${util.stripColor(it.name)}${it.count > 1 ? ` x${it.count}` : ""}${it.lore && it.lore.length ? ` [${it.lore.map((l) => util.stripColor(l)).filter(Boolean).slice(0, 4).join(" | ")}]` : ""}`).join("; ") || "nothing"}`;
+        }
         if (!p.done && now - p.at < BUY_TIMEOUT_MS) return;
         pendingBuy = null;
         if (!p.done && p.handle && p.handle.running()) p.handle.stop();
@@ -109,7 +124,16 @@ function createItemGrab(opts) {
             startBuy(1);
             return goTo("buying");
           }
-          return end(false, `bazaar buy failed (${why})${CANT_AFFORD.test(why) ? ": not enough coins in your purse" : ""}`);
+          if (g.confirmSeen) opts.log("GRAB", `${item.label}: the confirm screen showed ${g.confirmSeen}`);
+          if (!CANT_AFFORD.test(why) && (g.buyTries || 0) <= BUY_RETRIES) {
+            opts.log("GRAB", `${item.label}: bazaar buy failed (${why}), buying again (${g.buyTries}/${BUY_RETRIES})`);
+            g.rebuyAmount = p.amount;
+            return goTo("rebuy", BUY_RETRY_MS[0], BUY_RETRY_MS[1]);
+          }
+          // short of coins keeps the old way (the module checks whether it was handed in already); any other failure
+          // stops the module before it travels with nothing to hand in, and the governor retries it from the nucleus
+          g.buyFailed = !CANT_AFFORD.test(why);
+          return end(false, `bazaar buy failed (${why})${CANT_AFFORD.test(why) ? ": not enough coins in your purse" : g.buyTries > 1 ? ` after ${g.buyTries} tries` : ""}`);
         }
         opts.log("GRAB", `${item.label}: bought ${h.bought()} for ${Math.round(h.spent())} coins`);
         g.source = "bazaar";

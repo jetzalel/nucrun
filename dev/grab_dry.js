@@ -41,18 +41,26 @@ global.player = {
     else if (m && which !== "silentsacks") sacksReply = now + 250;
   },
 };
+let buys = 0;
 global.helper = {
   bazaarBuy: (cfg) => {
     logs.push(`BUY ${cfg.item} x${cfg.amount} max ${cfg.maxCost} (${now - gfsAt}ms after the gfs)`);
     // poor: the purse covers one, not more; broke: not even one
     const cant = (which === "poor" && cfg.amount > 1) || which === "broke";
-    const h = { running: () => !buyDone, successful: () => !cant, error: () => (cant ? "[Bazaar] You cannot afford this!" : null), bought: () => (cant ? 0 : cfg.amount), spent: () => (cant ? 0 : 1000 * cfg.amount), stop: () => {} };
+    // mismatch: polinex's buyer backs out of the confirm screen the first time; mismatchall: every time
+    buys++;
+    const backs = (which === "mismatch" && buys === 1) || which === "mismatchall";
+    const bad = cant || backs;
+    const why = cant ? "[Bazaar] You cannot afford this!" : backs ? "Bazaar confirmation does not match 2 x Goblin Egg" : null;
+    const h = { running: () => !buyDone, successful: () => !bad, error: () => why, bought: () => (bad ? 0 : cfg.amount), spent: () => (bad ? 0 : 1000 * cfg.amount), stop: () => {} };
     buyDone = { at: now + 2000, h, cfg };
     return h;
   },
 };
 global.inventory = {
-  isOpen: () => open && which === "screen",
+  isOpen: () => (open && which === "screen") || (/^mismatch/.test(which) && !!buyDone),
+  name: () => (/^mismatch/.test(which) && buyDone ? "Confirm Instant Buy" : ""),
+  openItems: () => (/^mismatch/.test(which) && buyDone ? [{ slot: 13, name: "Goblin Egg", id: "GOBLIN_EGG", count: 1, lore: ["Amount: 1x", "Price: 1,000 coins"] }] : []),
   moveToHotbar: (from, slot, onDone) => {
     logs.push(`MOVE inventory ${from} -> hotbar ${slot} (open: ${open})`);
     if (moveDone || open || !inv[from] || which === "movefail") return onDone(false);

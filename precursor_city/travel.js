@@ -247,6 +247,13 @@ const MIX_HOP_FLAT = 80;
 // can or for a few blocks; no instant transmission, no warp-chain limits, shortcuts asked as often as they come up.
 // the governor sets globalThis.__nucBlatant to its setting's getter; standalone modules never set it (off)
 const BLATANT_WALK_MAX = 10;
+// a blatant warp skips the turn and the sneak tap but still costs a cast: priced this much over its flight, so a walk
+// that's about as quick stays a walk (a user 11-22: "etherwarps in places where walking would be faster")
+const BLATANT_WARP_PENALTY_S = 0.4;
+// warps-only plans that found nothing, by lobby, start and goal (4-block cells): asked as warps and walks straight away
+// next time (11-22 m82S bal pit: 15 warps-only no_paths in a row, 36 in one session for a user)
+const ETHER_ONLY_NONE = globalThis.__nucEtherOnlyNone || (globalThis.__nucEtherOnlyNone = new Map());
+const ETHER_ONLY_NONE_MAX = 400;
 const BLATANT_SHORTCUT_EVERY_MS = 250;
 // Blatant hands the trip to polinex's own blatant follower (etherwarp.blatantTo: its planner, holding sneak, the
 // Etherwarp Engine's Rotate or 1 Tick mode) whenever no zone is near, and plans its own warps only if that gives up
@@ -355,6 +362,11 @@ const CAST_SAMPLE_MS = 1500;
 const MANA_WAIT_MAX_MS = 6000;
 // a trip stopped by its module this close to the goal (jungle: the guardian came into sight) is kept like an arrival
 const KEEP_STOPPED = 30;
+// kept walk nodes this far apart, or a climb steeper than 1 up in 2 over more than KEEP_WALK_RISE, weren't walked:
+// the walk planner's nodes run ~10 apart on open ground
+const KEEP_WALK_GAP = 24;
+const KEEP_WALK_RISE = 4;
+const unwalked = (a, b) => d3(a, b) > KEEP_WALK_GAP || (b.y - a.y > KEEP_WALK_RISE && b.y - a.y > flat(a, b) * 0.5);
 // waiting on mana at a warp: a walk is looked for meanwhile and taken when it gains faster than warping as the mana
 // comes (user 11-02). a walk taken for mana is cut short for warps again once there's mana for MANA_RESUME_WARPS and
 // more than MANA_RESUME_LEFT of it left. one walk query per MANA_WALK_MOVE moved (divan's caves rarely have one)
@@ -1139,7 +1151,7 @@ module.exports = function createTravel(opts) {
 
   // cheap only on a live reading with mana in hand; no reading keeps the walk-first price
   const manaInHand = () => !!mana && !manaTight();
-  const warpPenalty = () => (blatant() ? 0 : manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
+  const warpPenalty = () => (blatant() ? BLATANT_WARP_PENALTY_S : manaInHand() ? WARP_PENALTY_FULL_S : WARP_PENALTY_S);
   // an IT route that ends up a climb is priced like one, so a warp route wins it (IT_UP_MAX)
   const itClimb = (route) => (route.kind === "it" && route.nodes.length > 1 && route.nodes[route.nodes.length - 1].y - (route.from || route.nodes[0]).y > IT_UP_MAX ? IT_CLIMB_S : 0);
   const routeCost = (route) => manaPrice(route) + route.warps * warpPenalty() + itClimb(route);
@@ -1161,7 +1173,7 @@ module.exports = function createTravel(opts) {
     const walk = walkAsk ? yield* walkAsk() : null;
     const ys = walk ? walk.nodes.map((n) => n.y) : [];
     const ledgy = walk && walk.length > WALK_OUTRIGHT_MAX && Math.max(...ys) - Math.min(...ys) > WALK_FLAT_SPAN;
-    const quickWalk = walk && !walk.dips && !ledgy && (blatant() ? walk.length <= BLATANT_WALK_MAX : walk.est <= ETHER_S + warpPenalty());
+    const quickWalk = walk && !walk.dips && !ledgy && (walk.est <= ETHER_S + warpPenalty() || (blatant() && walk.length <= BLATANT_WALK_MAX));
     if (quickWalk && (!itAsk || walk.length <= POSITION_WALK)) return walk;
     const warp = warpAsk && !quickWalk ? yield* warpAsk() : null;
     const best = pickWalkOrWarp(walk, warp);
@@ -1175,7 +1187,7 @@ module.exports = function createTravel(opts) {
   function pickWalkOrWarp(walk, warp) {
     if (!warp || !walk) return warp || walk;
     // short of mana it walks like the normal mode (user 11-20: walk until the mana is back, then warp again)
-    if (blatant() && walk.length > BLATANT_WALK_MAX && !manaTight()) {
+    if (blatant() && walk.length > BLATANT_WALK_MAX && !manaTight() && !walk.dips && routeCost(warp) < routeCost(walk)) {
       log("PLAN", `${warp.label}: blatant etherwarp, warping (${warp.warps} warp${warp.warps === 1 ? "" : "s"} ~${manaPrice(warp).toFixed(1)}s) over walking ${walk.length.toFixed(0)} blocks ~${routeCost(walk).toFixed(1)}s`);
       return warp;
     }
@@ -1349,8 +1361,10 @@ module.exports = function createTravel(opts) {
   // a kept IT leg falls back to a warp onto the same landing when transmission won't take it this time
   // a kept IT node replays as IT with its warp to fall back on; one that climbs past IT_UP_MAX replays as the warp
   const keptJumps = (nodes) => nodes.map((n, i) => {
-    if (n.type !== "IT" || n.fallback) return n;
     const prev = nodes[i - 1];
+    // kept before the recording took jumps as warps: a walk piece no walk covers is warped (11-22 a user's den trip)
+    if (n.type === "WALK" && prev && unwalked(prev, n)) return { ...n, type: "ETHERWARP", block: n.block || floorUnder(n) || supportOf(n) };
+    if (n.type !== "IT" || n.fallback) return n;
     // routemem's cuts can turn a hop into IT; by the den it stays warps only
     if (denNear(supportOf(n))) return { ...n, type: "ETHERWARP", block: n.block || supportOf(n) };
     // 11-18 jungle: one kept IT leg failed onto its banned landing on 4 trips running, the replay never asked
@@ -1501,7 +1515,7 @@ module.exports = function createTravel(opts) {
       t.leavingDen = false;
       log("ZONE", `out of the Goblin Queen's den at ${fmt(p)}: keeping out of it again`);
     }
-    t.zones = zones.forTrip(opts.walk, { allowQueenDen: opts.allowQueenDen || t.leavingDen, templeFallback: opts.noWarpZone, log });
+    t.zones = zones.forTrip(opts.walk, { allowQueenDen: opts.allowQueenDen || t.leavingDen, denTrip: !!opts.allowQueenDen, templeFallback: opts.noWarpZone, log });
     t.dens = dens;
     const key = describeZones();
     if (key === t.zonesKey) return false;
@@ -2006,7 +2020,8 @@ module.exports = function createTravel(opts) {
       t.walkDeadSaid = true;
       return null;
     }
-    const etherOnly = kind === "ether" && blatant();
+    const onlyKey = `${serverId()}|${Math.round(p.x / 4)},${Math.round(p.y / 4)},${Math.round(p.z / 4)}|${Math.round(goal.x / 4)},${Math.round(goal.y / 4)},${Math.round(goal.z / 4)}`;
+    const etherOnly = kind === "ether" && blatant() && !ETHER_ONLY_NONE.has(onlyKey);
     const start = kind === "ether"
       ? () => etherwarp.findPathAsync(fromArg, goal, etherOnly ? { etherOnly: true, budgetMs: PLANNER_BUDGET_MS } : { budgetMs: PLANNER_BUDGET_MS })
       : kind === "it"
@@ -2015,7 +2030,11 @@ module.exports = function createTravel(opts) {
     if (!known) pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || (kind === "walk" ? WALK_QUERY_MS : ETHER_QUERY_MS), long: !!info.long, priority: purpose === "main" ? 0 : 1, start, onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
     while (!box.done) yield;
     if (etherOnly && !known && !(box.nodes && box.nodes.length)) {
-      log("PLAN", `blatant etherwarp: no warps-only route to ${info.label} ${fmt(target)} (${box.status}), asking for warps and walks`);
+      log("PLAN", `blatant etherwarp: no warps-only route to ${info.label} ${fmt(target)} (${box.status}), asking for warps and walks${box.status === "no_path" || box.status === "timeout" ? ", not asked warps-only from here again this lobby" : ""}`);
+      if (box.status === "no_path" || box.status === "timeout") {
+        ETHER_ONLY_NONE.set(onlyKey, Date.now());
+        if (ETHER_ONLY_NONE.size > ETHER_ONLY_NONE_MAX) ETHER_ONLY_NONE.delete(ETHER_ONLY_NONE.keys().next().value);
+      }
       Object.assign(box, { done: false, nodes: null, error: null });
       pathq.submit({ owner, kind: purpose, log, maxMs: info.maxMs || ETHER_QUERY_MS, priority: purpose === "main" ? 0 : 1, start: () => etherwarp.findPathAsync(fromArg, goal, { budgetMs: PLANNER_BUDGET_MS }), onDone: (status, q, ms) => Object.assign(box, { done: true, status, ms, nodes: status === "found" && q ? Array.from(q.result() || []) : null, error: q && status !== "found" ? q.error() : null }) });
       while (!box.done) yield;
@@ -3254,9 +3273,12 @@ module.exports = function createTravel(opts) {
     const under = belowWalk(sg.nodes, p);
     if (under > FALL_DY) {
       const mem = t.route.mem;
-      if (mem && (mem.falls = (mem.falls || 0) + 1) >= FALLS_TO_FORGET) {
+      // a kept walk that climbs off its fall: the next replay climbs the same way and falls again (11-22 a user's den
+      // trip, walked into the hole under the roof twice), so it goes on the first fall
+      const ns = sg.nodes, climbs = ns.length > 1 && (ns[ns.length - 1].y - ns[0].y > KEEP_WALK_RISE || ns.some((n, i) => i && unwalked(ns[i - 1], n)));
+      if (mem && ((mem.falls = (mem.falls || 0) + 1) >= FALLS_TO_FORGET || climbs)) {
         routemem.forget(mem);
-        log("PLAN", `kept route forgotten: dropped us off its walk ${mem.falls} times`);
+        log("PLAN", `kept route forgotten: dropped us off its walk ${mem.falls} time(s)${climbs && mem.falls < FALLS_TO_FORGET ? ", a walk that climbs" : ""}`);
       }
       // the walk node we fell from: the next round warps back up onto it first, rather than plan on from the bottom
       t.fellFrom = sg.nodes.reduce((b, n) => (flat(n, p) < flat(b, p) ? n : b));
@@ -3473,9 +3495,9 @@ module.exports = function createTravel(opts) {
     }
     if (noWarpAt >= sg.startedAt) {
       etherwarp.stop();
-      zones.learnRefusal(p, sg.support);
+      const noCast = zones.learnRefusal(p, sg.support);
       refreshZones(true);
-      log("WARN", `server says "You cannot use this item here!" at ${fmt(p)}: no casting near here, nor landing near ${fmt(sg.support)}, for this lobby`);
+      log("WARN", `server says "You cannot use this item here!" at ${fmt(p)}: ${noCast ? "no casting near here (refused here before), nor" : "no"} landing near ${fmt(sg.support)}, for this lobby`);
       return fail("teleport refused");
     }
     let landed = false;
@@ -4193,7 +4215,11 @@ module.exports = function createTravel(opts) {
     if (walkOnly()) return false;
     const l = opts.landing(), p = player.pos();
     if (unloaded(l) || (!blatant() && d3(l, p) > PLANNER_RANGE)) return false;
-    return !t.zones.some((zn) => zones.distance(zn, p) < NATIVE_CLEAR || zones.distance(zn, opts.walk) < NATIVE_CLEAR);
+    // polinex's follower only gets dropped once within the margin, and one blatant warp reaches past 40: around the
+    // den and the temple it's kept a warp's reach off (small learned spots keep the old margin)
+    const reach = Math.max(NATIVE_CLEAR, (typeof etherwarp.range === "function" && etherwarp.range()) || 61);
+    const clear = (zn) => (blatant() && !zn.snag && !zn.noVia && zn.kind !== "cyl" ? reach : blatant() && /queen/i.test(zn.name) ? reach : NATIVE_CLEAR);
+    return !t.zones.some((zn) => zones.distance(zn, p) < clear(zn) || zones.distance(zn, opts.walk) < clear(zn));
   }
 
   const hasBlatantTo = () => typeof etherwarp.blatantTo === "function";
@@ -4222,20 +4248,45 @@ module.exports = function createTravel(opts) {
   // kept for the lobby like our own routes: a jump of more than BLATANT_JUMP in a tick is a warp landing, walking is
   // recorded every BLATANT_WALK_STEP blocks (user 11-22: memorize routes in every case, blatant or not)
   const BLATANT_JUMP = 3, BLATANT_WALK_STEP = 4;
+  // a fall is fast too: one that drops more than a tick's jump straight down is no warp landing (11-22 a user's
+  // precursor: 8 warps kept for 4 casts, the replay walked off a treetop 5 of 8 trips)
+  const BLATANT_FALL_FLAT = 1.5;
+  // dropped this far in one go on polinex's trip: the edge it went off counts like one of our walks falling there
+  const BLATANT_FALL_LEARN = 8;
   function noteBlatantMove() {
     const p = player.pos(), last = t.blatantLast || p;
     t.blatantLast = p;
     const node = (type) => ({ x: p.x, y: p.y, z: p.z, block: { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type });
-    if (d3(p, last) > BLATANT_JUMP) {
-      t.executed.push(node("ETHERWARP"));
-      t.warps++;
-    } else if (player.onGround() && d3(p, t.executed[t.executed.length - 1]) >= BLATANT_WALK_STEP) t.executed.push(node("WALK"));
+    const falling = flat(p, last) <= BLATANT_FALL_FLAT && p.y < last.y;
+    if (d3(p, last) > BLATANT_JUMP && !falling) {
+      // a warp down onto lower ground is no fall: the drop counts from its landing (11-22 20:44 a user: "fell 11")
+      t.blatantGround = null;
+      // a landing as kept: the floor it stood on, nothing when it isn't floor (mid-air reads came back as air landings)
+      const n = keptItNode(p, node("ETHERWARP"));
+      if (n) {
+        t.executed.push({ ...n, type: "ETHERWARP" });
+        t.warps++;
+      }
+      return;
+    }
+    if (player.onGround()) {
+      const g = t.blatantGround;
+      if (g && g.y - p.y >= BLATANT_FALL_LEARN) {
+        const k = zones.learnSnag(g, "fell off at");
+        log("TRAVEL", `fell ${(g.y - p.y).toFixed(0)} on ${t.nativeBlatant ? "etherwarp.blatantTo" : "polinex"}'s trip from ${fmt(g)}${k.on ? ": kept out of from now on" : " (1x this lobby)"}`);
+        if (k.on) refreshZones(true);
+      }
+      t.blatantGround = { x: p.x, y: p.y, z: p.z };
+      if (d3(p, t.executed[t.executed.length - 1]) >= BLATANT_WALK_STEP) t.executed.push(node("WALK"));
+    }
   }
+
 
   function toNative(asBlatant) {
     release(asBlatant);
     t.mode = "native";
     t.blatantLast = null;
+    t.blatantGround = null;
     t.nativeAt = Date.now();
     t.nativeFromD = opts.distance();
     t.nativeBlatant = !!asBlatant;
@@ -4252,11 +4303,11 @@ module.exports = function createTravel(opts) {
       return "moving";
     }
     if (noWarpAt > t.nativeAt) {
-      zones.learnRefusal(player.pos(), l);
+      const noCast = zones.learnRefusal(player.pos(), l);
       refreshZones(true);
       release();
       t.mode = "plan";
-      log("WARN", `server says "You cannot use this item here!" at ${fmt(player.pos())} during etherwarp.pathfindTo`);
+      log("WARN", `server says "You cannot use this item here!" at ${fmt(player.pos())} during etherwarp.pathfindTo${noCast ? ": no casting near here (refused here before)" : ""}`);
       return "moving";
     }
     const how = t.nativeBlatant ? "etherwarp.blatantTo" : "etherwarp.pathfindTo";
@@ -4328,7 +4379,23 @@ module.exports = function createTravel(opts) {
       release();
       t.mode = "plan";
     }
-    if (t.mode === "run" && t.route.segs.slice(t.seg).some((x) => x.kind === "warp" || (x.kind === "it" && !itAt(player.pos())))) fail("walk only now");
+    if (t.mode !== "run") return;
+    const p = player.pos(), cur = t.route.segs[t.seg];
+    // polinex's IT plan can end in a long walk (11-22 m82S: 7 teleports, then 70 blocks walked into the bomb zone):
+    // with its teleports all behind us that walk carries on, only later pieces count
+    const walkingOut = cur && cur.kind === "it" && cur.startedAt && !itTeleportsAhead(cur, p);
+    if (walkingOut) log("TRAVEL", `the instant transmission's teleports are done, its walk carries on into ${zn ? zn.name : "the walk-only zone"}`);
+    if (t.route.segs.slice(t.seg + (walkingOut ? 1 : 0)).some((x) => x.kind === "warp" || (x.kind === "it" && !itAt(p)))) {
+      t.walkOnlyDrop = true;
+      fail("walk only now");
+    }
+  }
+
+  function itTeleportsAhead(sg, p) {
+    const ns = sg.nodes || [];
+    if (!ns.length) return true;
+    const i0 = ns.reduce((b, n, i) => (d3(n, p) < d3(ns[b], p) ? i : b), 0);
+    return ns.slice(i0 + 1).some((n) => n.type === "IT");
   }
 
   // the zones changed (scanner found the queen, a refusal, the sidebar): the route left is checked again
@@ -4422,6 +4489,18 @@ module.exports = function createTravel(opts) {
     log("PLAN", `${what}: ${kept ? `kept for later trips (${mine.toFixed(1)}s against ${keptCost === null ? "none kept" : `the kept way's ${keptCost.toFixed(1)}s`})` : `not kept: ${routemem.skipped()}`}`);
   }
 
+  // walk nodes no walk joins (a climb, or far apart): the move between them was a jump the recording missed
+  function jumpGaps(nodes) {
+    let n = 0;
+    for (let i = 1; i < nodes.length; i++) {
+      const a = nodes[i - 1], b = nodes[i];
+      if (b.type !== "WALK" || !unwalked(a, b)) continue;
+      nodes[i] = { ...b, block: b.block || floorUnder(b) || { x: Math.floor(b.x), y: Math.floor(b.y - 0.2), z: Math.floor(b.z) }, type: "ETHERWARP" };
+      n++;
+    }
+    return n;
+  }
+
   function keepRoute(ms, note) {
     if (t.kept) return;
     t.kept = true;
@@ -4436,12 +4515,21 @@ module.exports = function createTravel(opts) {
       return log("PLAN", `route not kept: part of it went by ${used}`);
     }
     // a warp that lands on the goal ends the trip before its piece does: unrecorded, the replay walks the gap (goblin roof)
+    // replayed, it breaks where this one did and is kept again, every trip (11-22 m82S jungle, 03:32-03:49)
+    if (t.walkOnlyDrop) return log("PLAN", "route not kept: a route this trip was dropped on entering the walk-only zone, later trips plan afresh");
     const sg = t.route && t.route.segs[t.seg], p = player.pos();
     if (sg && sg.kind === "warp" && sg.startedAt && sg.support && d3(p, { x: sg.support.x + 0.5, y: sg.support.y + 1, z: sg.support.z + 0.5 }) <= NEAR_LANDING) {
       t.executed.push(sg.node);
       t.warps++;
     }
-    t.executed.push({ ...p, type: "WALK" });
+    // a jump that ended the trip on the goal (an IT, polinex's warp) goes in as a warp, not a walk up to it (11-22 a
+    // user's den trip: a walk 43 out and 18 up kept, replayed into the hole under it twice)
+    const tail = t.executed[t.executed.length - 1];
+    const tailJump = tail && unwalked(tail, p);
+    t.executed.push(tailJump ? { ...p, block: floorUnder(p) || { x: Math.floor(p.x), y: Math.floor(p.y - 0.2), z: Math.floor(p.z) }, type: "ETHERWARP" } : { ...p, type: "WALK" });
+    if (tailJump) t.warps++;
+    const gaps = jumpGaps(t.executed);
+    if (gaps || tailJump) log("PLAN", `kept with ${gaps + (tailJump ? 1 : 0)} walk gap(s) no walk covers as warps`);
     const snag = t.zones.length ? zones.vet(t.executed.slice(1), t.zones.filter((zn) => zn.snag && !zn.stall), t.executed[0]) : null;
     if (snag) return log("PLAN", `route not kept: ${snag.why}`);
     routemem.setWarpCost(warpPenalty());
@@ -4496,6 +4584,7 @@ module.exports = function createTravel(opts) {
           const landed = sg.itFrom && d3(q, sg.itFrom) > 2 && keptItNode(q, { x: q.x, y: q.y, z: q.z, block: { x: Math.floor(q.x), y: Math.floor(q.y - 0.2), z: Math.floor(q.z) }, type: "IT" });
           if (landed) t.executed.push(landed);
         }
+        if (t.mode === "native") noteBlatantMove();
         if (t.creep) endCreep();
         release();
         dropUses = false;

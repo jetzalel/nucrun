@@ -12,6 +12,10 @@ const AVOID_RADIUS = 30;
 const TEMPLE_PASS_INSET = 20;
 // and this far up or down from the queen point (user 11-03: warps 25-45 under the den kept every route out)
 const AVOID_DY = 30;
+// the den's floor stays no-landing on trips off its roof and past it (goblin's own trip in has the stench, user): a
+// user's 11-22 m82S landings in it were 16.7-18.6 out at y 115-124 (queen 118), the roof claim spots at y 134-135
+const DEN_FLOOR_RADIUS = 25;
+const DEN_FLOOR_DY = 12;
 // spots where the sidebar said we walked into the den while the scanner had no queen point yet
 const LEARNED_RADIUS = 15;
 const TEMPLE = /jungle temple/i;
@@ -33,10 +37,12 @@ const SNAG_NUCLEUS_RANGE = 40;
 
 // shared by every module's copy in the bundle (one script context); cleared on a lobby change
 const G = globalThis.__nucZones || (globalThis.__nucZones = { den: [], refused: [], dead: [], snags: [], boundsSeen: {} });
+G.refusedFirst = G.refusedFirst || [];
 G.snags = G.snags || [];
 
 function clearLobby() {
   G.refused.length = 0;
+  G.refusedFirst.length = 0;
   G.den.length = 0;
   G.dead.length = 0;
   G.snags.length = 0;
@@ -134,6 +140,11 @@ function forTrip(goal, opts) {
     for (const st of queenPoints()) den.push({ kind: "cyl", name: "the Goblin Queen's crystal", noWalk: true, noLand: true, x: st.x, z: st.z, r: AVOID_RADIUS, ...(Number.isFinite(st.y) ? { y: st.y, dy: AVOID_DY } : {}) });
     for (const zn of den) if (!contains(zn, goal)) out.push(zn);
   }
+  for (const st of o.denTrip ? [] : queenPoints()) {
+    if (!Number.isFinite(st.y)) continue;
+    const floor = { kind: "cyl", name: "the Goblin Queen's den floor", noLand: true, x: st.x, z: st.z, r: DEN_FLOOR_RADIUS, y: st.y, dy: DEN_FLOOR_DY };
+    if (!contains(floor, goal)) out.push(floor);
+  }
   // a trip past the temple keeps to its box shrunk by TEMPLE_PASS_INSET: the scanner's box is far bigger than the
   // temple (11-20 m40AR: divan's way in from the west lands 7-16 inside its edge, every route refused, the run ended).
   // a teleport the server refuses there is learned like any other
@@ -153,6 +164,22 @@ function forTrip(goal, opts) {
 
 const blocking = (zs, p, flag) => zs.find((zn) => zn[flag] && contains(zn, p)) || null;
 
+// a warp past one cast's reach goes in hops along about its line (11-22 m82S: 123 out onto (416, 115, 441), the 4th
+// hop landed in jungle's bomb zone at (442, 117, 450) and the route was dropped there every trip)
+const ONE_CAST_REACH = 61;
+const HOP_LINE_STEP = 2;
+function hopsThrough(zs, a, b) {
+  const reach = (typeof etherwarp !== "undefined" && typeof etherwarp.range === "function" && etherwarp.range()) || ONE_CAST_REACH;
+  const d = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z);
+  if (d <= reach) return null;
+  for (let s = HOP_LINE_STEP; s < d - HOP_LINE_STEP; s += HOP_LINE_STEP) {
+    const k = s / d;
+    const zn = blocking(zs, { x: a.x + (b.x - a.x) * k, y: a.y + (b.y - a.y) * k, z: a.z + (b.z - a.z) * k }, "noCast");
+    if (zn) return zn;
+  }
+  return null;
+}
+
 // first problem with a planned route from `from`, or null when it can be run as is. walking out of a noWalk zone
 // we're already in is fine; a warp may not be cast from or land in one of its zones
 // partWay: a leg part way, which also keeps out of dead ends
@@ -168,6 +195,8 @@ function vet(nodes, zs, from, partWay) {
       // a warp may land on a snag (the way back up after a fall lands on the edge it fell from), only not walk on through it
       const l = blocking(zs, n, "noLand") || blocking(zs.filter((zn) => !zn.snag), n, "noWalk");
       if (l) return { i, zone: l, why: `${what} ${i} would land inside ${l.name}` };
+      const hop = n.type === "ETHERWARP" ? hopsThrough(zs, prev, n) : null;
+      if (hop) return { i, zone: hop, why: `warp ${i} is past one cast and its line crosses ${hop.name}, a hop of it would land inside` };
       inside.clear();
       for (const zn of zs) if (zn.snag && contains(zn, n)) inside.add(zn);
     } else {
@@ -185,9 +214,13 @@ function vet(nodes, zs, from, partWay) {
   return null;
 }
 
-// the server refused a teleport here: no casting near this spot, nor landing on that target, for the lobby
+// a refusal keeps its landing out for the lobby, casting near `at` only from a second one there (true then). 11-22
+// a user, m82S: one refusal at (377, 125, 555) left no cast within 8 and every walk out ran 500+ round: 40s stood
 function learnRefusal(at, landing) {
-  G.refused.push({ at: at ? { x: at.x, z: at.z } : null, landing: landing ? { x: landing.x, z: landing.z } : null });
+  const again = !!at && G.refusedFirst.some((f) => flat(f, at) <= REFUSED_CAST_RADIUS);
+  if (at) G.refusedFirst.push({ x: at.x, z: at.z });
+  G.refused.push({ at: at && again ? { x: at.x, z: at.z } : null, landing: landing ? { x: landing.x, z: landing.z } : null });
+  return again;
 }
 
 // the sidebar only matters while the scanner has no queen point: with one, the crystal radius alone keeps us out.

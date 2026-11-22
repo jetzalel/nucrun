@@ -764,17 +764,80 @@ function watchHole() {
   log("OUTSIDE", `no hole under his spawn: asked for the 3x3 at ${x} ${z} y ${top}..${low} (${dig.length} block(s)) to be dug`);
 }
 
+// every user waiting out a dud spawn stood on the one same block (the hole's nearest column, the nearest spot seen
+// outside Khazad-dûm, 11-22 user): a random free block within SPREAD_R, never nearer his spawn, off its middle
+const SPREAD_R = 3;
+const SPREAD_JITTER = 0.25;
+const SPREAD_SEE = OUTSIDE_RANGE + 10;
+const holeColumn = (b) => {
+  for (let k = b.y + 1; k < cage.y; k++) if (!openAt(b.x, k, b.z)) return false;
+  return true;
+};
+function spreadSpot(spot, avoid) {
+  if (!spot.landing || !balSpawn) return spot;
+  const others = Array.from(entity.players(SPREAD_SEE)).filter((pl) => Math.abs(pl.y - spot.y) < CROWD_DY);
+  const L = spot.landing, cands = [];
+  for (let dx = -SPREAD_R; dx <= SPREAD_R; dx++)
+    for (let dz = -SPREAD_R; dz <= SPREAD_R; dz++)
+      for (const dy of [0, 1, -1]) {
+        const b = { x: L.x + dx, y: L.y + dy, z: L.z + dz };
+        if (!standable(b) || !openAt(b.x, b.y + 1, b.z) || THIN_FLOOR.test(String(world.blockAt(b.x, b.y, b.z)))) continue;
+        if (spot.hole && !holeColumn(b)) continue;
+        const c = { x: b.x + 0.5, z: b.z + 0.5 };
+        const d = Math.hypot(c.x - balSpawn.x, c.z - balSpawn.z);
+        // nearer his spawn than the spot seen outside can be inside Khazad-dûm again
+        if (!spot.hole && d < spot.d - 0.5) break;
+        if (avoid && Math.hypot(c.x - avoid.x, c.z - avoid.z) < CROWD_TAKEN) break;
+        if (!others.some((pl) => Math.hypot(pl.x - c.x, pl.z - c.z) < CROWD_TAKEN)) cands.push({ b, d });
+        break;
+      }
+  if (!cands.length) return spot;
+  const pick = cands[Math.floor(Math.random() * cands.length)];
+  return { ...spot, x: pick.b.x + 0.5 + rand(-SPREAD_JITTER, SPREAD_JITTER), y: pick.b.y + 1, z: pick.b.z + 0.5 + rand(-SPREAD_JITTER, SPREAD_JITTER), landing: pick.b, d: pick.d, ref: spot.ref || spot, spread: true, moved: pick.b.x !== L.x || pick.b.y !== L.y || pick.b.z !== L.z };
+}
+
+// a player on top of us while we wait: a random beat, then another free block near it
+function outsideCrowd() {
+  if (run.stepTicks % 5 !== 0) return false;
+  const now = Date.now(), me = player.pos();
+  const on = Array.from(entity.players(CROWD_DY + 2)).find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TOO_CLOSE && Math.abs(pl.y - me.y) < CROWD_DY);
+  if (!on) {
+    if (run.outCrowdSince) log("CROWD", "nobody on top of us any more, waiting here");
+    run.outCrowdSince = 0;
+    return false;
+  }
+  if (now - (run.outCrowdMovedAt || 0) < CROWD_COOLDOWN_MS) return false;
+  if (!run.outCrowdSince) {
+    run.outCrowdSince = now;
+    run.outCrowdWait = rand(CROWD_WAIT_MS[0], CROWD_WAIT_MS[1]);
+    log("CROWD", `${on.name} is ${Math.hypot(on.x - me.x, on.z - me.z).toFixed(2)} from us at ${fmt(on)} while we wait out his spawn: moving off in ${(run.outCrowdWait / 1000).toFixed(1)}s unless they do`);
+  }
+  if (now - run.outCrowdSince < run.outCrowdWait) return false;
+  run.outCrowdSince = 0;
+  run.outCrowdMovedAt = now;
+  const next = spreadSpot(run.outside, me);
+  if (!next.moved) {
+    log("CROWD", `${on.name} on top of us and no free block within ${SPREAD_R}, staying`);
+    return false;
+  }
+  log("CROWD", `moving off ${on.name} while waiting out his spawn: ${fmt(me)} -> ${fmt(next)}`);
+  if (run.trip) run.trip.stop();
+  Object.assign(run, { outside: next, outsideThereAt: 0, trip: null });
+  return true;
+}
+
 // the dug hole under his spawn isn't used (user 11-12): 43s in it with his cube dormant and no spawn, then he came up
 // within a second of leaving it
 function waitSpot() {
   return outsideSpot && !outsideSpot.dropped ? outsideSpot : null;
 }
 
-function goOutside(cube, spot) {
+function goOutside(cube, picked) {
+  const spot = spreadSpot(picked);
   hold(false);
   releaseControls();
   Object.assign(run, { aim: null, lookAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
-  log("OUTSIDE", `Bal dormant (hp ${cube.health}): waiting out his spawn ${spot.hole ? "in the hole under his spawn" : "outside Khazad-dûm"} at ${fmt(spot)}, ${spot.d.toFixed(0)} from his spawn`);
+  log("OUTSIDE", `Bal dormant (hp ${cube.health}): waiting out his spawn ${spot.hole ? "in the hole under his spawn" : "outside Khazad-dûm"} at ${fmt(spot)}${spot.moved ? ` (spread from ${fmt(picked)})` : ""}, ${spot.d.toFixed(0)} from his spawn`);
   enter("outside");
 }
 
@@ -786,17 +849,18 @@ function goPit(why) {
   const out = hole && !badHoles.has(holeKey(hole)) ? hole : waitSpot();
   const spot = out
     ? { ...out, pit: true, out: true, ref: out }
-    : { x: balSpawn.x, y: balSpawn.y, z: balSpawn.z, landing: { x: Math.floor(balSpawn.x), y: Math.floor(balSpawn.y) - 1, z: Math.floor(balSpawn.z) }, pit: true, d: 0 };
-  Object.assign(run, { aim: null, lookAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0, outOfKhazadAt: 0, pitAt: Date.now() });
+    : { x: balSpawn.x, y: balSpawn.y, z: balSpawn.z, landing: { x: Math.floor(balSpawn.x), y: Math.floor(balSpawn.y) - 1, z: Math.floor(balSpawn.z) }, pit: true, d: 0, noSpread: true };
+  const spread = spot.noSpread ? spot : spreadSpot(spot);
+  Object.assign(run, { aim: null, lookAt: 0, outside: spread, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0, outOfKhazadAt: 0, pitAt: Date.now() });
   const where = !out ? "no way out of Khazad-dûm known, standing on his spawn" : out.hole ? "going down the hole under his spawn, out of Khazad-dûm" : "leaving Khazad-dûm";
-  log("OUTSIDE", `${why}: a dud spawn, ${where} at ${fmt(spot)}, ${spot.d.toFixed(0)} from his spawn`);
+  log("OUTSIDE", `${why}: a dud spawn, ${where} at ${fmt(spread)}${spread.moved ? ` (spread from ${fmt(spot)})` : ""}, ${spread.d.toFixed(0)} from his spawn`);
   enter("outside");
 }
 
 function backIn(why, forget) {
   if (run.trip) run.trip.stop();
   run.trip = null;
-  if (forget && run.outside.hole) badHoles.add(holeKey(run.outside));
+  if (forget && run.outside.hole) badHoles.add(holeKey(run.outside.ref || run.outside));
   else if (forget) (run.outside.ref || run.outside).dropped = true;
   // a way out that turned out to be inside Khazad-dûm: try the next one straight away
   if (forget && run.outside.out) run.pitAt = 0;
@@ -1927,6 +1991,7 @@ const STEPS = {
       }
     }
     if (run.outsideThereAt) defendOutside();
+    if (run.outsideThereAt && outsideCrowd()) return;
     if (run.stepTicks % 5 !== 1) return;
     const { cube } = trackBal();
     if (cube) run.outsideSeenAt = Date.now();

@@ -198,6 +198,8 @@ function run(scenario) {
   } : undefined;
   gov = createGovernor({
     log,
+    // session: the limit is up once the first loop has ended
+    sessionOver: scenario === "session" ? () => "session limit reached (2h): 2h 00m, 1 loop" : undefined,
     loadout,
     helperItem,
     say: (m) => out.push(`CHAT ${m}`),
@@ -319,6 +321,7 @@ function mount(lobbyTest) {
     packet: any, player: new Proxy({}, { get: (t, k) => (k === "name" ? () => "Yar" : any) }), world: any, entity: any, nav: any, etherwarp: any, rotation: any, esp: any, scan: any, mining: any, routes: any, client: any, inventory: any,
     BooleanSetting: (n, d, v) => setting(n, v), ButtonSetting: (n, d, fn) => Object.assign(setting(n, null), { click: fn }), MultiBoolSetting: (n, d, opts) => setting(n, []),
     SliderSetting: (n, d, a, b, v) => setting(n, v),
+    DecimalSliderSetting: (n, d, a, b, v) => setting(n, v),
     StringSetting: (n, d, v) => setting(n, v),
     render: { getTextHeight: () => 9, getTextWidth: (t) => String(t).length * 5, trimToWidth: (t) => t, drawRect() {}, drawRectRounded() {}, drawHollowRectRounded() {}, drawCircle() {}, drawCircleOutline() {}, drawText() {}, drawTextRight() {}, drawTextCentered() {} },
     gui: { hud: (cfg) => { created.push(`hud ${cfg.id}`); huds.push(cfg); return any; }, panel: () => { let isOpen = false; return { open: () => { panelOpens++; isOpen = true; }, isOpen: () => isOpen, close: () => { isOpen = false; }, width: () => 1920, height: () => 1080 }; } },

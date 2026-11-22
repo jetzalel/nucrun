@@ -80,7 +80,7 @@ if (process.env.TOPAZ === "done") global.skyblock.tablist = () => ["Crystals:", 
 const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 4, 5].map((i) => ({ id: 900 + i, type: "minecraft:creeper", x: P.x + 1, y: P.y, z: P.z, health: 20, maxHealth: 20, name: "" })) : []);
 // HITS=blocked (11-04 probe): damage events land on his cube for the first 1s of firing, then none, and he's out of
 // sight (entity.canSee false): the run aims at a visible point, then moves along the ledge. HITS=always: they keep coming
-global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT", CLIENTBOUND_ADD_ENTITY: "CLIENTBOUND_ADD_ENTITY" });
+global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT", CLIENTBOUND_ADD_ENTITY: "CLIENTBOUND_ADD_ENTITY", CLIENTBOUND_TELEPORT_ENTITY: "CLIENTBOUND_TELEPORT_ENTITY", CLIENTBOUND_ENTITY_POSITION_SYNC: "CLIENTBOUND_ENTITY_POSITION_SYNC" });
 let arrowTicks = 0;
 let firstFireAt = 0;
 // blocked: out of sight only from the first stand; the stand moved to sees him (and the hits land again)
@@ -187,7 +187,7 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (t > 4 && bal.health < 625 && shots === 0) { bal.health = 625; bal.maxHealth = 625; }
     if (t > 6 && !bal.killed) { bal.x = 705; }
     // SNAP=fight: he roams 10 out while we fight, so our kill's teleport onto the spawn block is a real jump
-    if (process.env.SNAP === "fight" && t > 4 && !bal.killed) bal.x = 712;
+    if ((process.env.SNAP === "fight" || process.env.SNAP === "packet") && t > 4 && !bal.killed) bal.x = 712;
     // ROAM=1: once fighting he wanders off the cage's -x side; ROAM=diag: out by the -x/+z corner, past -x by only 1
     if (process.env.ROAM && t > 7 && !bal.killed) Object.assign(bal, process.env.ROAM === "diag" ? { x: 690, z: 475 } : { x: 680, z: 470 });
   }
@@ -210,7 +210,9 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
   if (shots >= Number(process.env.KILLSHOTS || 20) && !bal.killed) {
     bal.killed = true;
     // SNAP=fight: our kill teleports him back onto his spawn block before the shrink
-    if (process.env.SNAP === "fight") Object.assign(bal, { x: 702, z: 482 });
+    if (process.env.SNAP === "fight" || process.env.SNAP === "packet") Object.assign(bal, { x: 702, z: 482 });
+    // SNAP=packet: the server's teleport packet for his cube comes with it (11-22)
+    if (process.env.SNAP === "packet") emit("packetReceive", { name: "CLIENTBOUND_TELEPORT_ENTITY", data: () => ({ id: bal.id, x: 702.5, y: 51, z: 482.5, yaw: 0, pitch: 0, onGround: true }) });
     if (process.env.FLAT === "taunt") emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); else if (process.env.FLAT) {} else if (process.env.KILLLINE) { emit("chatReceive", "The boss looks weak and tired and retreats into the lava..."); bal.shrinkAt = now + 3000; } else shrink();
   }
   if (bal.shrinkAt && now >= bal.shrinkAt) { bal.shrinkAt = 0; shrink(); }

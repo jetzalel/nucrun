@@ -11,9 +11,12 @@ const routemem = require("./routemem");
 const terrain = require("./terrain");
 
 // the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
-// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+// kept) the scoreboard's date line "11/22/26 m74CV", or failing both the structure scanner's points. one reader for every
+// shared file, the scoreboard and scanner read at most every 0.5s
 const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
   let at = 0, id = null;
+  const scan = { pts: {}, id: null };
+  const SCAN_SAME = 8;
   return () => {
     try {
       const l = skyblock.lobby && skyblock.lobby();
@@ -28,8 +31,45 @@ const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => 
         if (m) return (id = m[1]);
       }
     } catch (e) { /* no scoreboard */ }
-    return id;
+    // no server id anywhere (11-22: polinex's streamer mode, hide server, blanks both): the structures' places, random
+    // per lobby. the id is the first structure seen there; two names moving (or one, with nothing else matching) is a
+    // new lobby. bal's point drifts, so it's left out
+    return (id = scanId());
   };
+  function scanId() {
+    let list;
+    try {
+      list = skyblock.chStructures ? skyblock.chStructures() : null;
+    } catch (e) {
+      return scan.id;
+    }
+    const seen = {};
+    for (const s of list || []) {
+      if (!s || !s.name || /\bbal\b/i.test(s.name) || typeof s.x !== "number") continue;
+      (seen[s.name] = seen[s.name] || []).push({ x: s.x, z: s.z });
+    }
+    const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= SCAN_SAME;
+    let moved = 0, matched = 0;
+    for (const name of Object.keys(seen)) {
+      const was = scan.pts[name];
+      if (!was) continue;
+      if (seen[name].some((p) => was.some((q) => near(p, q)))) matched++;
+      else moved++;
+    }
+    if (scan.id && (moved >= 2 || (moved >= 1 && !matched))) {
+      scan.pts = {};
+      scan.id = null;
+    }
+    for (const name of Object.keys(seen)) {
+      const was = scan.pts[name] || (scan.pts[name] = []);
+      for (const p of seen[name]) if (!was.some((q) => near(p, q))) was.push(p);
+    }
+    if (!scan.id) {
+      const first = Object.keys(seen).sort()[0];
+      if (first) scan.id = `scan:${first}@${Math.round(seen[first][0].x)},${Math.round(seen[first][0].z)}`;
+    }
+    return scan.id;
+  }
 })());
 
 // the nucleus to bal trip alone takes ~45s, so only give up once it stops getting closer
@@ -2048,7 +2088,8 @@ module.exports = function createTravel(opts) {
       const only = info.final && (walkOnlyAt(p) || !warpTarget(p));
       const way = only && !walkOnlyAt(p) && opts.approach && opts.approach();
       const atWay = way && d3({ x: way.x + 0.5, y: way.y + 1, z: way.z + 0.5 }, p) <= EDGE_REACHED ? way : null;
-      if (atWay && !approachBad(atWay)) {
+      // a way in the module has proven quick (jungle's kept ways in) is the maze's way in however long the walk reads
+      if (atWay && !way.proven && !approachBad(atWay)) {
         APPROACH_BAD.push({ x: atWay.x, y: atWay.y, z: atWay.z });
         log("PLAN", `the way in at ${fmt(atWay)} walks the long way round to the goal (${route.length.toFixed(0)} for ${straight.toFixed(0)} straight): not aimed for again this lobby`);
       }

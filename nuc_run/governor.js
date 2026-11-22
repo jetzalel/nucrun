@@ -731,6 +731,9 @@ module.exports = function createGovernor(env) {
     g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
+    // session limit: stop here, as the loop ends, before the next one starts
+    const over = env.sessionOver ? env.sessionOver() : null;
+    if (over) return stop(true, over);
     g.runStartedAt = Date.now();
     g.runTasks = undefined;
     g.taskS = {};

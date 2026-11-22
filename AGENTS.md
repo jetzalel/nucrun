@@ -30,7 +30,7 @@ placer), wrapped in a function so `governor/main.js` hands each module its own `
 keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
 `governor/*` as is. Polinex uploads take at most 40 files per script folder and the build fails past that: a file
 that's the same in several modules goes in `SHARED` (build and `governor/main.js` both) instead of being copied per
-prefix. Small files named in the build's `PACKED` list (`trace`, `instantrot`) are written into one `packed.js`:
+prefix. Small files named in the build's `PACKED` list (`trace`, `instantrot`, `waysin`) are written into one `packed.js`:
 per-module ones keyed `<prefix>_<file>`, shared ones (also in `SHARED`) once as `shared_<file>`; the mount shim reads
 `packed.js` before falling back to `require`. Add a name there when the count gets near 40 again. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
 The standalone module folders keep working on their own.
@@ -184,7 +184,8 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
   sessions in 11-21/11-22, which silently turned off route memory; never read `skyblock.lobby()` directly. The cause:
   Polinex's **Streamer Mode** with **Hide Server** on (it also writes the nick over the scoreboard's server id); the
-  governor says so in chat 10 s into a run with no id.
+  governor says so in chat 10 s into a run with no id. With no server id at all the reader names the lobby from the
+  structure scanner (`scan:<first structure>@x,z`; two names moving is a new lobby, Bal's point left out).
 - **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
   time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
   lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.
@@ -286,7 +287,9 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `world.raytraceFrom` called a line through a gold block clear. Sample the line with `world.isSolid` instead.
 - `nav.walkTo` on a long route it can't find freezes the game ~1.5 s per try; `etherwarp.scan` froze it ~7 s.
   Never run either on the client thread for long routes.
-- `chatReceive` runs on the network thread: only record there, act from the tick.
+- `chatReceive` runs on the network thread: only record there, act from the tick. `packetReceive` too: Bal queues
+  `DAMAGE_EVENT` and `TELEPORT_ENTITY`/`ENTITY_POSITION_SYNC` for his cube there (naming `packet.X` opts a script into the
+  auto-detected ones); `SET_ENTITY_DATA` (sizes, hp) never reaches scripts, and hooks only reach `net.minecraft.client`.
 - `player.leftClick()`/`rightClick()` and `player.setHeldItemSlot()` return false when nothing was sent, which happens
   right after a hotbar swap or another click. Check the return value and retry next tick; never count it as a try.
 - `player.sendCommand()` is not client rate limited; the server can still drop a command. Confirm it by the

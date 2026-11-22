@@ -16,6 +16,7 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (identical copy in every module) |
 | `locate.js` | Shared structure scanner anchor + locate (identical copy in every module that uses it) |
 | `temple.js` | Are we inside the temple: the trips there use the planner until then and only walk inside |
+| `waysin.js` | The temple's quickest way in, kept per guardian origin and in the store: where the trip last stood outside the no-cast zone and how long the walk in took; the next trip aims for the quickest (`WAYIN` lines) |
 | `instantrot.js` | Shared (identical in Bal): Polinex's **Instant Rotations** held off in blatant mode. Jungle holds it off once a run or skip is inside the temple's no-ability zone (`temple.inside()`) and lets go when neither is running (`ROT` lines) |
 | `grab.js` | **Jungle Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
 | `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |

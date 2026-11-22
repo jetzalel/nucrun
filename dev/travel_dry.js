@@ -425,7 +425,8 @@ function trip(label) {
     arrived: () => Math.hypot(P.x - goal.x, P.z - goal.z) <= (mode === "shortnav" ? 1.2 : 3),
     noEtherwarp: mode === "entry" ? () => walkOnlyNow : mode === "corner" || mode === "cornerold" ? () => true : undefined,
     noWarpZone: ["zone", "approach", "lateapproach", "badapproach", "bounds", "maze", "prefix", "itzone"].includes(mode) ? FITTED : undefined,
-    approach: mode === "approach" || mode === "badapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62 }) : mode === "lateapproach" ? () => (now - tripAt > 3000 ? { x: Math.floor(goal.x), y: FLOOR - 1, z: 62 } : null) : undefined,
+    // PROVEN=1: the module has walked in from this way quickly before (jungle's kept ways in): never banned
+    approach: mode === "approach" || mode === "badapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62, proven: !!process.env.PROVEN }) : mode === "lateapproach" ? () => (now - tripAt > 3000 ? { x: Math.floor(goal.x), y: FLOOR - 1, z: 62 } : null) : undefined,
     approachPoint: mode === "lateapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62 }) : undefined,
   });
   t.begin();

@@ -21,6 +21,9 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
+- **Death from packets**: the server's teleport / position sync packets for his cube are read; one landing him on his
+  spawn block from 3+ out is his death teleport (`PKT` and `BOSS ... (teleport packet)` lines), the tick reads stay as
+  the fallback.
 - **Instant Rotations** (Blatant Etherwarp mode only): if Polinex's **Instant Rotations** module is on, the run
   switches it off once it reaches Bal (any step past travel) and back on when the Bal run ends (only if it switched
   it off), through the shared `instantrot.js`. Outside blatant mode, and standalone, it's never touched. In blatant mode the

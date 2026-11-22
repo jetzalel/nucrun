@@ -9,6 +9,8 @@ const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
 const temple = require("./temple");
+const zones = require("./zones");
+const { createWaysIn } = require("./waysin");
 const createGrapple = require("./grapple");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
@@ -226,6 +228,17 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   }
 
   // the floor south of the temple warps aim for, null while it isn't loaded or nothing there is open
+  // the way in that worked best for this temple (waysin.js, user 11-22)
+  const waysIn = createWaysIn({ log: tracer.log, fmt, floorOk: (b) => !createTravel.unloaded(b) && createTravel.floorAt(b.x, b.y, b.z) });
+  const bestWay = (o) => waysIn.best(o);
+  const learnWay = (o, block, ms) => waysIn.learn(o, block, ms);
+  // inside the no-cast zone the trip walks: the zones the trip itself keeps to, read once a second
+  let castZones = null;
+  function inNoCast(o, p) {
+    if (!castZones || Date.now() - castZones.at > 1000) castZones = { at: Date.now(), zs: zones.forTrip({ x: o.x + 0.5, y: o.y, z: o.z + 0.5 }, { templeFallback: templeRange(o) }) };
+    return !!zones.blocking(castZones.zs, p, "noCast");
+  }
+
   function approachBlock(o) {
     if (run.approach && run.approach.o === o) return run.approach.b;
     const at = { x: o.x + APPROACH.x, y: o.y + APPROACH.y, z: o.z + APPROACH.z };
@@ -378,7 +391,18 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           walk: target,
           walkRange: 2,
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
-          approach: () => approachBlock(o),
+          // a way in that was quick before for this temple first (never banned as the long way round: it's proven)
+          approach: () => {
+            const w = bestWay(o);
+            if (w) {
+              if (!run.wayLogged) {
+                run.wayLogged = true;
+                tracer.log("GUARDIAN", `the way in: warps aim for ${fmt(w.block)}, walked in from there in ${(w.ms / 1000).toFixed(1)}s before`);
+              }
+              return { x: w.block.x, y: w.block.y, z: w.block.z, proven: true };
+            }
+            return approachBlock(o);
+          },
           approachPoint: () => ({ x: o.x + APPROACH.x, y: o.y + APPROACH.y - 1, z: o.z + APPROACH.z }),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
@@ -395,10 +419,20 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         run.trip.begin();
       }
       const res = run.trip.tick();
+      // where we walked in from: the last floor we stood on outside the no-cast zone, and when we stepped in
+      const here = player.pos();
+      if (!inNoCast(run.origin, here)) {
+        if (player.onGround()) run.outside = { x: Math.floor(here.x), y: Math.floor(here.y - 0.01) , z: Math.floor(here.z) };
+        run.walkedInAt = 0;
+      } else if (!run.walkedInAt && run.outside) {
+        run.walkedInAt = Date.now();
+        run.wayIn = run.outside;
+      }
       if (res === "moving") return;
       run.trip.stop();
       run.trip = null;
       if (res !== "arrived") return finish(false, `couldn't get to the guardian's spot: ${res}`);
+      if (run.walkedInAt && run.wayIn) learnWay(run.origin, run.wayIn, Date.now() - run.walkedInAt);
       if (run.doorOpen) {
         tracer.log("KEY", "at the guardian's spot with the door already open: on to green");
         return enter("warpGreen");

@@ -51,6 +51,8 @@ the first lobby re-learns them like the first run did.
    **Blatant Etherwarp** also keeps Polinex's **Instant Rotations** on while the macro runs (switched on if it's off,
    back off after the run if it was off before), except where Bal (at the ledge) and Jungle (in the temple's
    no-ability zone) hold it off (`instantrot.js` `keepOn`, `ROT` lines).
+   **Session Limit** (off by default) with **Session Hours** (0.5-12): stops the macro as the loop running at the
+   limit ends (or 15 min past it), with a summary in chat, a `SESSION` line and a Polinex and desktop notification.
    **Stop On Divan's Alloy** (on by default): an `ALLOY! ... <you> just found a Divan's Alloy!` line or a
    `DIVAN_ALLOY` item gain stops the macro, says so in chat and sends a Polinex notification plus a desktop one
    (`ALLOY` lines, and an `ALLOY` line in the Debug Log). Someone else's ALLOY! line is ignored; one stop per 30 s.

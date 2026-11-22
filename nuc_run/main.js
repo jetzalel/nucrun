@@ -19,6 +19,8 @@ function toggleNucRun() {
 }
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
+const sessionLimit = BooleanSetting("Session Limit", "Stop the macro after a set time of running: it finishes the loop it's on (all five placed), then stops with a summary in chat and a desktop notification", false);
+const sessionHours = DecimalSliderSetting("Session Hours", "How long a session runs before Session Limit stops it, in hours", 0.5, 12, 2, 0.25);
 const debugLog = BooleanSetting("Debug Log", "Write a full debug record of each run to latest.log as [DBG] lines: chat in and out, screens, held item, teleports, macro state, a snapshot each second. Cut one run out with node dev/debuglog.js. /nucmark <note> marks a moment", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
@@ -229,8 +231,9 @@ const modules = {
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
+sessionHours.visibleWhen(sessionLimit);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
   if (m.dep) m.setting.visibleWhen(m.dep);
@@ -249,7 +252,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
@@ -493,6 +496,8 @@ const helperItem = {
 
 governor = createGovernor({
   log,
+  // Session Limit: checked as each loop ends (all five placed); the reason it returns stops the macro there
+  sessionOver: () => (sessionDue() ? endSession("reached") : null),
   say: (m) => script.chat(`§6Nuc Run: §f${m}`),
   pos: () => player.pos(),
   onGround: () => player.onGround(),
@@ -535,6 +540,7 @@ mac.onEnable(() => {
     return;
   }
   macroStartedAt = Date.now();
+  startSession();
   governor.start();
 });
 mac.onDisable(() => {
@@ -673,6 +679,44 @@ function onAlloy(why) {
 }
 
 let noLobbyWarned = false;
+
+// Session Limit (user 11-22): a session is one macro start; at the first loop end past the hours it stops with a summary
+// (also in chat and on the desktop). a loop still going SESSION_GRACE_MS past the limit is stopped where it is
+const SESSION_GRACE_MS = 15 * 60000;
+let session = null;
+function startSession() {
+  const life = profit.lifetime();
+  session = { at: Date.now(), runs0: life.runs, earned0: life.earned, loops0: loopsNow(), reported: false };
+}
+function loopsNow() {
+  const st = governor && governor.status();
+  return st ? st.session.runs : 0;
+}
+const sessionMs = () => sessionHours.value * 3600000;
+const sessionDue = () => !!session && sessionLimit.value && Date.now() - session.at >= sessionMs();
+function endSession(how) {
+  if (!session || session.reported) return null;
+  session.reported = true;
+  const life = profit.lifetime();
+  const hrs = (Date.now() - session.at) / 3600000;
+  const loops = Math.max(0, loopsNow() - session.loops0);
+  const earned = life.earned - session.earned0;
+  const runs = life.runs - session.runs0;
+  const h = Math.floor(hrs), m = Math.round((hrs - h) * 60);
+  const parts = [`${h}h ${String(m).padStart(2, "0")}m`, `${loops} loop${loops === 1 ? "" : "s"}${hrs > 0 ? ` (${(loops / hrs).toFixed(1)}/h)` : ""}`];
+  if (runs > 0) parts.push(`${signed(earned)} coins (${signed(hrs > 0 ? earned / hrs : 0)}/h, ${signed(earned / runs)}/run)`);
+  const summary = parts.join(", ");
+  const why = `session limit ${how} (${sessionHours.value}h): ${summary}`;
+  log("SESSION", why);
+  script.chat(`§6§lNuc Run: §esession over§f after ${summary}`);
+  try {
+    notification.success("Nuc Run session over", summary);
+  } catch (e) { /* no in-game notifications */ }
+  try {
+    notification.desktop(`Nuc Run session over: ${summary}`);
+  } catch (e) { /* no desktop notifications */ }
+  return why;
+}
 let tickNo = 0;
 let wasPaused = false;
 const HELPER_PAUSE_TICKS = 5;
@@ -690,6 +734,10 @@ on("tick", () => {
     profit.onChat(raw, line);
   }
   while (alloySeen.length) onAlloy(alloySeen.shift());
+  if (governor.running() && sessionDue() && Date.now() - session.at >= sessionMs() + SESSION_GRACE_MS) {
+    const why = endSession("passed, the loop ran 15 min over");
+    if (why) governor.stop(why);
+  }
   // no server id 10s into a run: route memory, leg memory and the lobby check are off. 11-22: polinex's streamer mode
   // (hide server) blanked both polinex's serverId and the scoreboard's date line all session; say so once
   if (!noLobbyWarned && governor.running() && macroStartedAt && Date.now() - macroStartedAt > 10000 && globalThis.__nucServerId && !globalThis.__nucServerId()) {

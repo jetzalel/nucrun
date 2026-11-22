@@ -73,8 +73,16 @@ check("and still does after a reload", !!back && back.route.explored === true);
 
 // the lobby is the server id: none yet means nothing is kept, another server's route is forgotten with both named
 fakePolinex.lobby(null);
+const allStructs = structs;
+structs = [];
 s = reload();
-check("with no server id yet nothing is kept", s.divan.record(DIVAN, divanRoute, 14000) === null && s.divan.skipped() === "no lobby id yet");
+check("with no server id and nothing from the scanner yet nothing is kept", s.divan.record(DIVAN, divanRoute, 14000) === null && s.divan.skipped() === "no lobby id yet");
+// streamer mode (11-22): no server id, but the scanner's structures name the lobby, so the route is kept
+structs = allStructs;
+now += 1000;
+s = reload();
+check("with no server id the scanner's structures name the lobby and the route is kept", s.divan.record(DIVAN, divanRoute, 14000) !== null && !!s.divan.find(DIVAN, START, yes, null, 0));
+s = reload();
 fakePolinex.lobby("mini1A");
 s.divan.record(DIVAN, divanRoute, 14000);
 // a cut-off read of the same id mid-world (11-11: "m74CV" read as "m74C") changes nothing

@@ -341,6 +341,17 @@ on("packetReceive", (ev) => {
     if (/arrow/.test(String(a.type || "")) && Math.hypot(a.x - player.x(), a.y - player.y() - 1.6, a.z - player.z()) <= ARROW_NEAR) arrowSeenAt = Date.now();
     return;
   }
+  // his death teleport straight from the packet (user 11-22): the server moving his cube onto the spawn block, not a
+  // jump between two tick reads. both names: hypixel can send a big move as either (ENTITY_POSITION_SYNC is opt-in,
+  // this reference is what opts us in)
+  if (ev.name === packet.CLIENTBOUND_TELEPORT_ENTITY || ev.name === packet.CLIENTBOUND_ENTITY_POSITION_SYNC) {
+    if (balCubeId < 0) return;
+    const t = ev.data() || {};
+    if (t.id !== balCubeId || typeof t.x !== "number") return;
+    balMoves.push({ at: Date.now(), x: t.x, y: t.y, z: t.z, kind: ev.name === packet.CLIENTBOUND_TELEPORT_ENTITY ? "teleport" : "sync" });
+    if (balMoves.length > 50) balMoves.shift();
+    return;
+  }
   if (ev.name !== packet.CLIENTBOUND_DAMAGE_EVENT) return;
   const d = ev.data() || {};
   anyHitSeenAt = Date.now();
@@ -351,6 +362,8 @@ on("packetReceive", (ev) => {
 });
 
 const hitsSince = (at) => balHits.filter((h) => h.at >= at);
+// his cube's teleport / position sync packets, queued from the network thread, read in snapped()
+const balMoves = [];
 
 // probe: damage on his cube over the last PROBE_LOG_MS, and his tag's lines when they change
 function probe(cube, tag) {
@@ -1426,6 +1439,19 @@ function snapped(cube) {
   // the lock moved to another cube: no jump of his (11-04 01:30: 676 hp roaming, then a new flat-200 cube on the
   // spawn read as his death; he was up and taunting, we waited 15s and left him)
   if (prev.id !== undefined && prev.id !== cube.id) return false;
+  // a teleport packet for his cube since the last read, landing on the spawn block from SNAP_DIST or more away
+  const pkt = balMoves.filter((m) => m.at > prev.at && m.at <= now).pop();
+  balMoves.length = 0;
+  if (pkt) {
+    const onSpawn = Math.hypot(pkt.x - balSpawn.x, pkt.z - balSpawn.z) <= SNAP_SPAWN_RADIUS;
+    const from = Math.hypot(pkt.x - prev.x, pkt.z - prev.z);
+    log("PKT", `${pkt.kind} packet for cube ${cube.id}: (${pkt.x.toFixed(1)}, ${pkt.y.toFixed(1)}, ${pkt.z.toFixed(1)}), ${from.toFixed(1)} from the last read${onSpawn ? ", onto his spawn block" : ""}`);
+    if (onSpawn && from >= SNAP_DIST && !(run.roseAt && now - run.roseAt < SNAP_GROW_MS && !(cube.health < run.hp))) {
+      run.snapAt = now;
+      log("BOSS", `snapped onto his spawn block (${pkt.kind} packet) from ${from.toFixed(1)} away (hp ${cube.health}): killed`);
+      return true;
+    }
+  }
   const jump = Math.hypot(cube.x - prev.x, cube.z - prev.z);
   const secs = Math.max(0.05, (now - prev.at) / 1000);
   if (jump < SNAP_DIST || jump / secs < SNAP_SPEED) return false;

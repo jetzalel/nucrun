@@ -1,5 +1,29 @@
 # Changelog
 
+## 2026-11-22: lobby id from the structure scanner, Jungle learns its way in, Bal's death from packets, Session Limit
+
+- **Lobby id without the server id** (user 11-22): with Polinex's Streamer Mode hiding the server, the shared reader
+  (`globalThis.__nucServerId`, in `routemem.js`, `walker.js`, `travel.js`) falls back to the structure scanner: the
+  lobby is named after the first structure seen there (`scan:Jungle Temple@322,423`), and two names moving (or one,
+  with nothing else matching) is a new lobby. Bal's drifting point is left out. Route memory, leg memory and the
+  governor's lobby check work again with Hide Server on.
+- **Jungle learns its way in** (`jungle_temple/waysin.js`, packed): each trip to the guardian keeps where it last
+  stood outside the no-cast zone before walking in and how long the walk took, per guardian origin (so per lobby) and
+  in the store (`jungleWaysIn`). The next trip aims its warps at the quickest one (`GUARDIAN the way in: warps aim
+  for ..., walked in from there in Ns before`, `WAYIN` lines); a proven way in is never banned as the long way round
+  (`approach()` returning `proven: true`, shared travel).
+- **Bal's death from packets**: the server's `TELEPORT_ENTITY` / `ENTITY_POSITION_SYNC` packets for his cube are read
+  (no mixin needed: Polinex's packet API delivers them; his size comes in `SET_ENTITY_DATA`, which scripts never get,
+  and mixins only reach `net.minecraft.client` classes). A packet landing him on his spawn block from 3+ blocks away is
+  his death teleport (`BOSS snapped onto his spawn block (teleport packet)`), whatever the tick reads show; every
+  packet for his cube is logged (`PKT`). The tick check stays as the fallback.
+- **Session Limit** (governor Settings, off by default) with **Session Hours** (0.5-12, default 2): once the time is
+  up the macro stops as the current loop ends (all five placed, loot picked up), or where it is 15 min past the limit,
+  with a summary (time, loops and loops/h, coins and coins/h and per run) in chat, the log (`SESSION`) and a Polinex
+  and desktop notification.
+- Dry: `serverid_dry.js` scanner cases, `routemem_reload_dry.js` scanner case, `waysin_dry.js`, travel_dry
+  `badapproach` with `PROVEN=1`, bal_dry `SNAP=packet`, governor_dry `session`.
+
 ## 2026-11-22: with Polinex Detector on, Divan never falls back to our own hunt
 
 - 16:19 (user): the Metal Detector Macro switched itself off ("no position change for 300 ms, giving up"), Divan

@@ -25,7 +25,7 @@ if (govShared !== JSON.stringify(SHARED).replace(/,/g, ", ")) throw new Error(`g
 
 // small files packed into packed.js: per-module ones as "<prefix>_<name>", shared ones (also in SHARED) once as
 // "shared_<name>", which is what the mount shim asks PACKED for before require
-const PACKED = ["trace", "instantrot"];
+const PACKED = ["trace", "instantrot", "waysin"];
 
 function factory(source) {
   return "function (script, require, module, exports) {\n" + source.replace(/\s+$/, "") + "\nreturn module.exports;\n}";

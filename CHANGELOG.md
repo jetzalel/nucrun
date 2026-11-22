@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-22: Sell Sacks
+
+- New governor setting **Sell Sacks** (off by default, shown with Auto Sell, user 11-22): Polinex's Auto Sell module
+  has its own `Sell Sacks` setting; while Nuc Run's sell runs it's switched to ours (`module.get("Auto Sell")
+  .getSetting("Sell Sacks")`), then put back to yours when the helper ends, the sell is cancelled or the macro stops.
+  A sell cut off by a crash leaves `gov.autoSellSacksWas`, and the next load puts yours back.
+- Dry: governor_dry `mount` with a seeded `autoSellSacksWas`.
+
 ## 2026-11-22: No Instant Rotations
 
 - New governor setting **No Instant Rotations** (off by default, shown with Blatant Etherwarp, user 11-22): in blatant

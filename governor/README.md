@@ -54,6 +54,8 @@ the first lobby re-learns them like the first run did.
    no-ability zone) hold it off (`instantrot.js` `keepOn`, `ROT` lines).
    A crystal skipped for a reason that isn't hopeless gets one more try after the others (`LATE`), and a stop that
    isn't yours sends a Polinex and a desktop notification.
+   **Sell Sacks** (off by default, under Auto Sell): Polinex's Auto Sell sells your sacks too while Nuc Run sells (its
+   own `Sell Sacks` switched to this, back to yours after).
    **Session Limit** (off by default) with **Session Hours** (0.5-12): stops the macro as the loop running at the
    limit ends (or 15 min past it), with a summary in chat, a `SESSION` line and a Polinex and desktop notification.
    **Stop On Divan's Alloy** (on by default): an `ALLOY! ... <you> just found a Divan's Alloy!` line or a

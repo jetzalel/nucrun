@@ -335,8 +335,10 @@ function mount(lobbyTest) {
   const moduleGlobal = {
     create: (cfg) => { created.push(`module ${cfg.name}${cfg.subcategory === "Nuc Run" ? "" : " (not under Nuc Run)"}${cfg.settings && cfg.settings.length && cfg.name !== "Nuc Run Watchers" ? " (settings left on module)" : ""}`); let on = false; return { cfg, enabled: () => on, toggle(v) { if (v === on) return; on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: () => 1 }; },
     export: (h) => { exported = h.cfg.name; },
-    get: () => null,
+    // polinex's Auto Sell with its Sell Sacks setting (off: yours)
+    get: (n) => (n === "Auto Sell" ? { name: () => "Auto Sell", getSetting: (k) => (/^sell sacks$/i.test(k) ? { name: () => "Sell Sacks", getValue: () => autoSellSacks, setValue: (v) => { autoSellSacks = !!v; } } : null) } : null),
   };
+  let autoSellSacks = false;
   const cache = {};
   const sourceDirs = { jungle: "jungle_temple", precursor: "precursor_city", goblin: "goblin_holdout", divan: "mines_of_divan", bal: "bal_starter", placer: "crystal_placer" };
   function load(file) {
@@ -427,6 +429,8 @@ function mount(lobbyTest) {
   fire("itemGain", "DIVAN_ALLOY", 1, "sack");
   tick();
   console.log(`alloy chats after the item lands too: ${alloyChats()}`);
+  // Sell Sacks: a sell cut off by a crash left Auto Sell's Sell Sacks switched (SEED gov.autoSellSacksWas): back at load
+  console.log(`auto sell sell sacks after load: ${autoSellSacks ? "on" : "off"}, kept key: ${store["gov.autoSellSacksWas"] ?? "none"}`);
 }
 
 const scenario = process.argv[2] || "flow";

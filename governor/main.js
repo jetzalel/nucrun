@@ -27,6 +27,7 @@ const traceMusic = BooleanSetting("Trace Music", "Also log the area music's soun
 // one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
 const betweenEvery = SliderSetting("Sell / Store Every N Runs", "After every Nth run's loot pickup: Store Items first, then Auto Sell, each only when switched on below", 1, 20, 1, 1);
 const autoSell = BooleanSetting("Auto Sell", "Run Polinex's Auto Sell helper on those runs (set up what it sells in Polinex's helper settings)", false);
+const sellSacks = BooleanSetting("Sell Sacks", "Auto Sell sells your sacks too: Polinex's Auto Sell \"Sell Sacks\" is switched to this while Nuc Run sells, and back to your own setting after", false);
 const storeItems = BooleanSetting("Store Items", "Put junk and save items into their ender chest pages and backpacks on those runs, before the sell. Pick them in Edit Storage Items", false);
 // travel mode: every module's travel reads it through globalThis.__nucBlatant (shared travel.js)
 const blatantEther = BooleanSetting("Blatant Etherwarp", "Travel mode: etherwarp every leg a warp can reach and walk only where none can (or a few blocks). No instant transmission, no limits on warps in a row. Short of mana it walks until there's enough again", false);
@@ -232,10 +233,11 @@ const modules = {
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, sellSacks, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 sessionHours.visibleWhen(sessionLimit);
 noInstantRot.visibleWhen(blatantEther);
+sellSacks.visibleWhen(autoSell);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
   if (m.dep) m.setting.visibleWhen(m.dep);
@@ -254,7 +256,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, sellSacks, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
@@ -322,17 +324,63 @@ keybind.create("Toggle Nuc Run", 0, () => {
 
 // raised by the governor after every nth run's loot pickup, dropped once the helper takes over (it'd fire again otherwise)
 let sellWanted = false;
+// Sell Sacks (user 11-22): polinex's Auto Sell module has its own "Sell Sacks"; while our sell runs it's set to ours,
+// then put back to what it was (store key, so a crash mid-sell puts it back at the next load)
+const SACKS_KEY = "autoSellSacksWas";
+let sacksWas = null;
+function sacksSetting() {
+  try {
+    const m = module.get("Auto Sell");
+    return m ? m.getSetting("Sell Sacks") : null;
+  } catch (e) {
+    return null;
+  }
+}
+function sacksForSell(selling) {
+  const st = sacksSetting();
+  if (!st) {
+    if (selling && sellSacks.value) log("SELL", "no \"Sell Sacks\" setting on Polinex's Auto Sell, sacks follow its own settings");
+    return;
+  }
+  try {
+    if (selling) {
+      if (sacksWas === null) {
+        sacksWas = !!st.getValue();
+        govStore.set(SACKS_KEY, sacksWas ? "1" : "0");
+      }
+      if (!!st.getValue() !== !!sellSacks.value) {
+        st.setValue(!!sellSacks.value);
+        log("SELL", `Auto Sell's Sell Sacks ${sellSacks.value ? "on" : "off"} for this sell (yours: ${sacksWas ? "on" : "off"})`);
+      }
+    } else if (sacksWas !== null) {
+      if (!!st.getValue() !== sacksWas) st.setValue(sacksWas);
+      sacksWas = null;
+      govStore.remove(SACKS_KEY);
+    }
+  } catch (e) {
+    log("WARN", `couldn't set Auto Sell's Sell Sacks: ${e}`);
+  }
+}
+
 // set when the helper that took over is the sell the governor asked for; any other helper pauses the run
 let sellHelper = false;
 const helperRunning = () => /helper/i.test(mac.currentState() || "");
 mac.addHelper("autoSell", () => sellWanted, true);
 mac.onHelperEnd(() => {
   sellWanted = false;
+  sacksForSell(false);
   sellHelper = false;
   mac.setState("NUC_RUN");
 });
 
 const govStore = storeFor("gov");
+// a sell cut off by a crash or reload left it switched: back to yours
+try {
+  const was = govStore.get(SACKS_KEY);
+  const st = was !== null && was !== undefined ? sacksSetting() : null;
+  if (st) st.setValue(was === "1");
+  if (was !== null && was !== undefined) govStore.remove(SACKS_KEY);
+} catch (e) { /* no store yet */ }
 let depositState = null;
 function depositSaved() {
   if (depositState) return depositState;
@@ -513,8 +561,14 @@ governor = createGovernor({
   betweenEvery: () => betweenEvery.value,
   sell: {
     on: () => autoSell.value,
-    request: () => { sellWanted = true; },
-    cancel: () => { sellWanted = false; },
+    request: () => {
+      sellWanted = true;
+      sacksForSell(true);
+    },
+    cancel: () => {
+      sellWanted = false;
+      sacksForSell(false);
+    },
     busy: () => helperRunning(),
   },
   deposit: {
@@ -558,6 +612,7 @@ mac.onEnable(() => {
 mac.onDisable(() => {
   sellWanted = false;
   sellHelper = false;
+  sacksForSell(false);
   if (handingOff() && governor.running()) {
     log("HANDOFF", "Nuc Run set aside while Polinex's detector macro digs the Scavenged items");
     return;

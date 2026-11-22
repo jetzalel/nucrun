@@ -5,6 +5,10 @@ const grappleSampler = require("./grapple").createSampler((m) => script.log(`[JT
 const createSkip = require("./skip");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
+const temple = require("./temple");
+// polinex's Instant Rotations off once the run is in the temple's no-ability zone, back on when the jungle module is
+// done (the run and the skip it hands over to); blatant mode only (instantrot.js, user 11-22)
+const instantRot = require("./instantrot").createInstantRot({ log: (m) => script.log(`[JTS] ROT ${m}`), who: "Jungle", key: "jungleInstantRotations" });
 
 const OFFSETS = [
   [3, 8, 63],
@@ -51,6 +55,7 @@ const runModule = module.create({
   onDisable: () => {
     if (runner.running()) runner.abort("toggled off");
     if (skip.running()) skip.abort("toggled off");
+    instantRot.restore("jungle module off");
   },
 });
 // on nuc run's macro page a dependsOn overrode the section check, so there the governor applies shownWith itself
@@ -147,6 +152,9 @@ on("tick", () => {
   tracer.onTick();
   runner.tick();
   skip.tick();
+  const busy = runner.running() || skip.running();
+  if (busy && temple.inside()) instantRot.off("entered the temple");
+  else if (!busy) instantRot.restore("jungle module done");
   if (tickCount++ % 20 !== 0) return;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return;
   checkLobby();

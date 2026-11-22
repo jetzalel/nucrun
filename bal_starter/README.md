@@ -21,8 +21,9 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
-- **Instant Rotations**: if Polinex's **Instant Rotations** module is on, the run switches it off once it reaches
-  Bal (any step past travel) and back on when the Bal run ends (only if it switched it off). A run that never finished (reload, crash) leaves store key
+- **Instant Rotations** (Blatant Etherwarp mode only): if Polinex's **Instant Rotations** module is on, the run
+  switches it off once it reaches Bal (any step past travel) and back on when the Bal run ends (only if it switched
+  it off), through the shared `instantrot.js`. Outside blatant mode, and standalone, it's never touched. A run that never finished (reload, crash) leaves store key
   `balInstantRotations`, and the next load switches the module back on. `ROT` lines.
 
 ## Geometry (verified in game 2026-10-17)

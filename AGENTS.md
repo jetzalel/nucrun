@@ -30,9 +30,9 @@ placer), wrapped in a function so `governor/main.js` hands each module its own `
 keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
 `governor/*` as is. Polinex uploads take at most 40 files per script folder and the build fails past that: a file
 that's the same in several modules goes in `SHARED` (build and `governor/main.js` both) instead of being copied per
-prefix. Small per-module files named in the build's `PACKED` list (`trace`) are written into one `packed.js`
-keyed `<prefix>_<file>`, which the mount shim reads before falling back to `require`; add a name there when the count
-gets near 40 again. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
+prefix. Small files named in the build's `PACKED` list (`trace`, `instantrot`) are written into one `packed.js`:
+per-module ones keyed `<prefix>_<file>`, shared ones (also in `SHARED`) once as `shared_<file>`; the mount shim reads
+`packed.js` before falling back to `require`. Add a name there when the count gets near 40 again. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
 The standalone module folders keep working on their own.
 
 - The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events, plus `signal` events for
@@ -252,7 +252,7 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `module.get(name)` only finds **toggle modules**, and the API has no module list. To find a module's exact name,
   read `polinex/config.json` in the game folder (`modules.boolean[].name` are the toggle modules, each with its
   `settings`). Some things that look like settings are modules of their own: **Instant Rotations** is a toggle module
-  (Bal switches it with `setEnabled`), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
+  (shared `instantrot.js` switches it with `setEnabled`, blatant mode only; Bal at the ledge, Jungle in the temple), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
   doesn't return.
 - Scripts can't write files: `script.log` (into `latest.log`) and the script store are the only outputs. The governor's
   **Debug Log** (`governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts

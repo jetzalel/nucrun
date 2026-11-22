@@ -48,6 +48,9 @@ the first lobby re-learns them like the first run did.
    one is full), then every item marked Junk, Save or Ignore: a prefilled Nucleus Loot section (flawless jasper, ruby
    and treasurite left out) and a Custom Items section for typed names or skyblock ids. Backpacks go up to `/bp 18`,
    the most Polinex's deposit takes. Whatever doesn't fit anywhere in its list stays in the inventory and is said in chat. (Not "stash": that's SkyBlock's own item stash.)
+   **Stop On Divan's Alloy** (on by default): an `ALLOY! ... <you> just found a Divan's Alloy!` line or a
+   `DIVAN_ALLOY` item gain stops the macro, says so in chat and sends a Polinex notification plus a desktop one
+   (`ALLOY` lines, and an `ALLOY` line in the Debug Log). Someone else's ALLOY! line is ignored; one stop per 30 s.
    **Refill Arrows** (on by default, `governor/arrows.js`): any `QUIVER! ...` low or out line, or "Your quiver is now
    completely empty!", refills Flint Arrows with `helper.jax({ call: true })`, over `/call jax` so the Hollows are never
    left. Explosive lines refill flint too. One refill at a time; lines within 5 s of one ending are ignored, and a failed

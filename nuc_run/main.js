@@ -29,6 +29,7 @@ const storeItems = BooleanSetting("Store Items", "Put junk and save items into t
 // travel mode: every module's travel reads it through globalThis.__nucBlatant (shared travel.js)
 const blatantEther = BooleanSetting("Blatant Etherwarp", "Travel mode: etherwarp every leg a warp can reach and walk only where none can (or a few blocks). No instant transmission, no limits on warps in a row. Short of mana it walks until there's enough again", false);
 globalThis.__nucBlatant = () => !!blatantEther.value;
+const stopOnAlloy = BooleanSetting("Stop On Divan's Alloy", "When you get a Divan's Alloy (the ALLOY! line with your name, or the item landing in your inventory): stop the macro and notify you, in game and on the desktop", true);
 const refillArrows = BooleanSetting("Refill Arrows", "On any quiver low or empty message, refill Flint Arrows with /call jax (needs Jax as an Abiphone contact)", true);
 const storageEdit = ButtonSetting("Storage Items", "Opens the storage menu: your junk and save storages, then each item marked junk, save or ignore. Also /nucstorage", () => openStorageSoon());
 
@@ -105,7 +106,7 @@ function storeFor(ns) {
   };
 }
 
-const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab"];
+const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "runstat", "storage", "loadout", "crystal", "walker", "grab", "instantrot"];
 const PACKED = require("./packed");
 const handles = {};
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
@@ -195,7 +196,7 @@ const modules = {
 
 const balTimer = createBalTimer(log, { store: storeFor("baltimer") });
 
-for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
@@ -215,7 +216,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, stopOnAlloy, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   profit: { sacks: false, inventory: false },
 });
 const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
@@ -268,7 +269,10 @@ on("guiClose", () => dbg.guiClose());
 on("actionBar", (text) => dbg.actionBar(text));
 on("worldLoad", () => dbg.event("WORLD", "world loaded"));
 on("serverDisconnect", (reason) => dbg.event("DISCONNECT", reason || "(no reason)"));
-on("itemGain", (id, amount, source) => dbg.event("ITEM", `${id} x${amount} (${source})`));
+on("itemGain", (id, amount, source) => {
+  dbg.event("ITEM", `${id} x${amount} (${source})`);
+  if (String(id || "").toUpperCase() === "DIVAN_ALLOY") alloySeen.push(`picked up ${amount > 1 ? `${amount} ` : ""}Divan's Alloy (${source || "?"})`);
+});
 on("purseChange", (coins, purse, reason) => dbg.event("PURSE", `${coins > 0 ? "+" : ""}${coins} -> ${purse} (${reason})`));
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
@@ -578,6 +582,29 @@ function tpsProbe() {
   log("TPS", `${avg.toFixed(1)} avg, ${Math.min(...s).toFixed(1)} min over ${s.length}s; ${balTimer.describe()} (${balTimer.state()}${balTimer.contested() ? ", contested" : ""}); ${governor.hud()}`);
 }
 
+// a divan's alloy for us stops the macro and tells you (user 11-22, Stop On Divan's Alloy). the ALLOY! broadcast names
+// whoever found it, so only ours counts; the item landing in the inventory counts too. hooks only queue, the tick acts
+const ALLOY_LINE = /^ALLOY! (?:\[[^\]]+\] )?(\S+) just found a Divan's Alloy!/;
+const ALLOY_REPEAT_MS = 30000;
+const alloySeen = [];
+let alloyAt = 0;
+function onAlloy(why) {
+  if (Date.now() - alloyAt < ALLOY_REPEAT_MS) return;
+  alloyAt = Date.now();
+  dbg.event("ALLOY", why);
+  if (!stopOnAlloy.value) return void log("ALLOY", `${why}; Stop On Divan's Alloy is off, carrying on`);
+  const was = governor.running();
+  log("ALLOY", `${why}: ${was ? "stopping the macro" : "the macro wasn't running"}`);
+  script.chat("§6§lNuc Run: §d§lDIVAN'S ALLOY!§r §f" + (was ? "macro stopped" : "(macro wasn't running)"));
+  try {
+    notification.success("Divan's Alloy!", was ? "Nuc Run stopped" : "you got a Divan's Alloy");
+  } catch (e) { /* no in-game notifications */ }
+  try {
+    notification.desktop(`Divan's Alloy dropped! ${was ? "Nuc Run stopped." : ""}`);
+  } catch (e) { /* no desktop notifications */ }
+  if (was) governor.stop("Divan's Alloy dropped");
+}
+
 let tickNo = 0;
 let wasPaused = false;
 const HELPER_PAUSE_TICKS = 5;
@@ -588,10 +615,13 @@ on("tick", () => {
   while (chat.length) {
     const raw = chat.shift();
     const line = strip(raw);
+    const alloy = ALLOY_LINE.exec(line.trim());
+    if (alloy && alloy[1] === player.name()) onAlloy(`found a Divan's Alloy ("${line.trim()}")`);
     balTimer.onChat(line);
     governor.onChat(line);
     profit.onChat(raw, line);
   }
+  while (alloySeen.length) onAlloy(alloySeen.shift());
   while (runEvents.length) {
     const e = runEvents.shift();
     dbg.runEvent(e.key, e.ev);

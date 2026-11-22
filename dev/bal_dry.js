@@ -11,6 +11,8 @@ const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
 // VEILSIGN=chat: an earlier run already saw the veil announce itself in chat (so a silent use is a failed one)
 const store = process.env.VEILSIGN ? { veilSign: process.env.VEILSIGN } : {};
 if (process.env.INSTANTROT === "left") store.balInstantRotations = "1";
+// the switch only runs in blatant mode (the governor sets this; "noblatant" leaves it off)
+if (process.env.INSTANTROT && process.env.INSTANTROT !== "noblatant") globalThis.__nucBlatant = () => true;
 // polinex's Instant Rotations toggle module (module.get finds toggle modules only); "left" = a run left it off
 const instantRotMod = { on: process.env.INSTANTROT !== "left", name: () => "Instant Rotations", isEnabled() { return this.on; }, setEnabled(v) { this.on = !!v; logs.push(`INSTANTROT now ${v ? "on" : "off"}`); }, toggle() { this.setEnabled(!this.on); }, settings: () => [], getSetting: () => null };
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: (k) => store[k] ?? null, set: (k, v) => { store[k] = v; }, remove: (k) => { delete store[k]; } };

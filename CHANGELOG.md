@@ -7,7 +7,21 @@
 
 
 
-## 2026-11-22: Lobby id from the scoreboard: route memory works again
+## 2026-11-22: Instant Rotations in blatant mode only, also for the Jungle Temple; Stop On Divan's Alloy
+
+- Instant Rotations is now switched only in **Blatant Etherwarp** mode (user 11-22), by a shared
+  `instantrot.js` (Bal and Jungle, identical; packed into `packed.js` as `shared_instantrot`). One state for the
+  whole script: each module holds it off, it goes back on once none does, and only if we switched it off. Standalone
+  modules never touch it.
+- Jungle holds it off once its run or skip is inside the temple's no-ability zone (`temple.inside()`: the entry line
+  or a refused warp) and lets go when the jungle module is done or switched off. Bal still at the ledge, until its
+  run ends. Store keys `balInstantRotations` / `jungleInstantRotations` put it back on at the next load.
+- Build: a shared file also listed in `PACKED` goes into `packed.js` once as `shared_<name>` (the mount shim already
+  asked `PACKED` first), so the bundle stays at 39 files.
+- **Stop On Divan's Alloy** (governor Settings, on by default): our `ALLOY!` line or a `DIVAN_ALLOY` item gain stops
+  the macro, says so in chat and sends a Polinex and a desktop notification. Someone else's line is ignored.
+- Dry: `instantrot_dry.js`; bal_dry `INSTANTROT=noblatant`; governor mount checks the alloy stop.
+
 
 - Polinex's `skyblock.lobby().serverId` read null for whole sessions (11-21 and 11-22 logs: 521 and 337 `route not
   kept: no lobby id yet`, not one route kept), so route memory, the walker's leg memory and the governor's lobby

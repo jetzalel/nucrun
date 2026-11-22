@@ -242,10 +242,8 @@ const dbg = createDebugLog({
     },
     location: () => skyblock.location(),
     area: () => skyblock.area(),
-    lobby: () => {
-      const l = skyblock.lobby();
-      return l ? l.serverId : "";
-    },
+    lobby: () => (globalThis.__nucServerId ? globalThis.__nucServerId() : "") || "",
+    scoreboard: () => (skyblock.scoreboard() || []).slice(0, 3).join(" | "),
     tps: () => client.tps(),
     fps: () => client.fps(),
     mcVersion: () => client.mcVersion(),
@@ -542,8 +540,8 @@ const LOBBY_READS = 3;
 let lobbyServer = null;
 let lobbyCand = null, lobbyCandN = 0;
 function lobbyChanged() {
-  const l = skyblock.lobby();
-  const id = l && l.serverId;
+  // the shared travel's reader: polinex's serverId, or the scoreboard's date line when that reads null (11-22)
+  const id = globalThis.__nucServerId ? globalThis.__nucServerId() : null;
   if (!id || id === lobbyServer) {
     lobbyCand = null;
     return null;

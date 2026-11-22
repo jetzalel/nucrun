@@ -7,6 +7,17 @@
 
 
 
+## 2026-11-22: Lobby id from the scoreboard: route memory works again
+
+- Polinex's `skyblock.lobby().serverId` read null for whole sessions (11-21 and 11-22 logs: 521 and 337 `route not
+  kept: no lobby id yet`, not one route kept), so route memory, the walker's leg memory and the governor's lobby
+  check never had a lobby. One reader shared by `routemem.js`, `walker.js` and `travel.js`
+  (`globalThis.__nucServerId`) takes the serverId when there is one, else the server id from the scoreboard's date
+  line (`11/22/26 m74CV`, other characters stripped), read at most every 0.5 s. The governor's lobby check uses it too.
+- Debug Log: `BOARD` line (top scoreboard lines) in the header; `TASK` lines only when the task changes, not each
+  second Bal's countdown ticks.
+- Dry: `serverid_dry.js`.
+
 ## 2026-11-22: Debug Log: a full record of each run in latest.log
 
 - New **Debug Log** setting on the Nuc Run Settings tab (on by default, user 11-22), `governor/debuglog.js`: every run

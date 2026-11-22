@@ -69,7 +69,9 @@ function createDebugLog(env) {
     run = { n, startedAt: now(), endedAt: 0, counts: {}, ticks: 0 };
     last = {};
     line("START", `run ${n} at ${new Date(now()).toISOString()}, mc ${safe(read.mcVersion, "?")}, script ${safe(read.scriptName, "?")}`);
-    line("WHERE", `${safe(read.location, "?")} / ${clean(safe(read.area, "")) || "?"}, lobby ${safe(read.lobby, "?")}, ${snapshot()}`);
+    line("WHERE", `${safe(read.location, "?")} / ${clean(safe(read.area, "")) || "?"}, lobby ${safe(read.lobby, "") || "none"}, ${snapshot()}`);
+    const board = clean(safe(read.scoreboard, ""));
+    if (board) line("BOARD", board);
     const settings = safe(read.settings, []) || [];
     if (settings.length) line("SETTINGS", settings.map(([k, v]) => `${k}=${typeof v === "object" ? JSON.stringify(v) : v}`).join(", "));
     const hotbar = safe(read.hotbar, []) || [];
@@ -126,7 +128,12 @@ function createDebugLog(env) {
     changed("active", clean(safe(read.activeMacro, "")), "ACTIVE");
     changed("where", `${safe(read.location, "?")} / ${clean(safe(read.area, ""))}`, "AREA");
     changed("lobby", safe(read.lobby, ""), "LOBBY");
-    changed("task", clean(safe(read.task, "")), "TASK");
+    // the task line carries bal's countdown, which changes every second: a TASK line only when the rest changes
+    const task = clean(safe(read.task, ""));
+    if (task.replace(/Bal [^·]*/g, "Bal").replace(/\(\+?\d+s\)/g, "") !== last.taskKey) {
+      if (last.taskKey !== undefined) line("TASK", task);
+      last.taskKey = task.replace(/Bal [^·]*/g, "Bal").replace(/\(\+?\d+s\)/g, "");
+    }
     const hp = safe(read.health, null);
     if (typeof hp === "number" && typeof last.hp === "number" && Math.abs(hp - last.hp) >= Math.max(2, last.hp * 0.1)) line("HP", `${r1(last.hp)} -> ${r1(hp)}`);
     if (typeof hp === "number") last.hp = hp;

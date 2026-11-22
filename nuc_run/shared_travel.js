@@ -10,6 +10,28 @@ const pathq = require("./pathq");
 const routemem = require("./routemem");
 const terrain = require("./terrain");
 
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
+
 // the nucleus to bal trip alone takes ~45s, so only give up once it stops getting closer
 const STALL_MS = 20000;
 const PROGRESS = 5;
@@ -1852,7 +1874,7 @@ module.exports = function createTravel(opts) {
     // explored holds the warp price it was looked past under (true: before 11-11), so a new price looks again once
     const exploreBps = manaInHand() ? EXPLORE_BPS_FULL : EXPLORE_BPS;
     const prices = Array.isArray(hit.route.explored) ? hit.route.explored : typeof hit.route.explored === "number" ? [hit.route.explored] : [];
-    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const lobby = serverId();
     const exploreKey = `${lobby}|${Math.round(opts.walk.x)},${Math.round(opts.walk.y)},${Math.round(opts.walk.z)}`;
     const explores = EXPLORED.get(exploreKey) || 0;
     if (!from && opts.slowExplore !== false && !prices.includes(warpPenalty()) && explores < EXPLORE_PER_LOBBY && hit.route.ms / 1000 > straight / exploreBps) {

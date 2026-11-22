@@ -220,13 +220,29 @@ const LEG_POOL = 3;
 const LEG_MAX = 120;
 const LEGMEM = globalThis.__nucLegMem || (globalThis.__nucLegMem = { lobby: null, legs: [], last: {} });
 
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
 function legLobby() {
-  try {
-    const l = skyblock.lobby && skyblock.lobby();
-    return l && l.serverId ? l.serverId : null;
-  } catch (e) {
-    return null;
-  }
+  return serverId();
 }
 
 function legs() {

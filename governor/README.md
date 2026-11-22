@@ -52,6 +52,16 @@ the first lobby re-learns them like the first run did.
    completely empty!", refills Flint Arrows with `helper.jax({ call: true })`, over `/call jax` so the Hollows are never
    left. Explosive lines refill flint too. One refill at a time; lines within 5 s of one ending are ignored, and a failed
    refill (said in chat) waits 30 s. It runs whenever Nuc Run Watchers is on, not only during Bal.
+   **Debug Log** (on by default, `governor/debuglog.js`): a full record of each run in `latest.log` as `[DBG] #<run>
+   <time> <KIND> ...` lines, numbered per run and kept going 10 s after it ends. A header (`START`, `WHERE`, `SETTINGS`
+   with every macro setting, `HOTBAR`, `TASK`), then `CHAT<` every chat line in, `CHAT>` every command and message
+   sent, `GUI` screens opened and closed, `BAR` the action bar (repeats within 2 s dropped), `RUN` every module run
+   event, `TELEPORT` a move of 5+ blocks in a tick, `HELD`, `MACRO`, `ACTIVE`, `AREA`, `LOBBY`, `TASK` and `HP`
+   changes, `ITEM`, `PURSE`, `DEATH`, `WORLD`, `DISCONNECT`, a `SNAP` line each second (position, look, ground, hp,
+   mana, held item, screen, macro state, tps, fps), and `END` with how many lines of each kind. `/nucmark <note>`
+   writes a `MARK` line to find a moment later. Polinex gives scripts no file writes, so `node dev/debuglog.js [run]`
+   (from the scripts folder) cuts one run, with every module and Polinex line inside it, into
+   `logs/nuc_debug_<run>.log`. Detailed Trace stays separate (per-tick module lines).
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 

@@ -10,6 +10,9 @@ global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
 const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
 // VEILSIGN=chat: an earlier run already saw the veil announce itself in chat (so a silent use is a failed one)
 const store = process.env.VEILSIGN ? { veilSign: process.env.VEILSIGN } : {};
+if (process.env.INSTANTROT === "left") store.balInstantRotations = "1";
+// polinex's Instant Rotations toggle module (module.get finds toggle modules only); "left" = a run left it off
+const instantRotMod = { on: process.env.INSTANTROT !== "left", name: () => "Instant Rotations", isEnabled() { return this.on; }, setEnabled(v) { this.on = !!v; logs.push(`INSTANTROT now ${v ? "on" : "off"}`); }, toggle() { this.setEnabled(!this.on); }, settings: () => [], getSetting: () => null };
 global.script = { log: (m) => logs.push(m), chat: (m) => logs.push("CHAT> " + m.replace(/§./g, "")), get: (k) => store[k] ?? null, set: (k, v) => { store[k] = v; }, remove: (k) => { delete store[k]; } };
 global.util = { stripColor: (s) => String(s).replace(/§./g, "") };
 global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ name: "Bal", x: 699, y: 51, z: 469, bounds: null }] };
@@ -32,7 +35,7 @@ if (process.env.HOLE) {
   Object.assign(global.world, { blockAt: (x, y, z) => (shaft(x, y, z) ? "minecraft:air" : blockAt(x, y, z)), isSolid: (p) => !shaft(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) && isSolid(p) });
   global.skyblock.scoreboard = () => [process.env.HOLE === "khazad" || P.y >= 46 ? " ⏣ Khazad-dûm" : " ⏣ Magma Fields"];
 }
-const P = process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
+const P = process.env.INSTANTROT === "far" ? { x: 680.5, y: 64, z: 471.5 } : process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 // MOB=1 (with HOLE): out of Khazad-dûm a zombie turns up 4 off and hits for 4 a second until 15 ticks of shots kill it
 // (11-17: stood still outside while a mob took us to 9.8); MOB=behind: it's out of sight
@@ -122,11 +125,11 @@ global.helper = { loadout(n) {
 } };
 global.inventory = { isOpen: () => menuOpen, name: () => "Loadouts", close() { menuOpen = false; } };
 let mods = [];
-function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {} }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
+function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {}, get: (n) => (process.env.INSTANTROT && n === "Instant Rotations" ? instantRotMod : null) }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 const cache = {};
 if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, tick: () => (P.y < 60 ? "the etherwarp planner couldn't get there" : (Object.assign(P, opts.walk), "arrived")), stop() {} }) };
 // ROAM set: travel lands straight on the stand spot it was given (only the roof shuffle is under test)
-if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER) cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
+if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER || process.env.INSTANTROT === "far") cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 // LOADOUT_SEEN=1: a loadout line from hypixel already came in before this run
@@ -219,4 +222,4 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /a dud spawn|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));
+console.log(logs.filter((l) => /a dud spawn|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

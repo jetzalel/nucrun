@@ -7,6 +7,7 @@ const { createDeposit, stateRows, itemCategories } = require("./deposit");
 const createDepositEditor = require("./deposit_editor");
 const { createArrowRefill } = require("./arrows");
 const createProfit = require("./profit");
+const { createDebugLog } = require("./debuglog");
 
 const CATEGORY = "QOL";
 const SUBCATEGORY = "Nuc Run";
@@ -18,6 +19,7 @@ function toggleNucRun() {
 }
 
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
+const debugLog = BooleanSetting("Debug Log", "Write a full debug record of each run to latest.log as [DBG] lines: chat in and out, screens, held item, teleports, macro state, a snapshot each second. Cut one run out with node dev/debuglog.js. /nucmark <note> marks a moment", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
 // one timer for both: after every nth run's loot pickup the items get stored, then sold, each only if switched on
@@ -47,8 +49,9 @@ function log(kind, msg) {
 // death and pause hooks go in before the modules' own, so the governor knows a run is being dropped before it ends
 let governor = null;
 let deathAt = 0;
-on("death", () => {
+on("death", (message) => {
   deathAt = Date.now();
+  dbg.event("DEATH", message || "died");
   if (governor) governor.interrupt("died");
 });
 
@@ -66,6 +69,8 @@ let macroStartedAt = 0;
 // divan's Polinex Detector hands the hunt to polinex's metal detector macro with macro.takeover: that stops Nuc Run
 // and starts it again once divan hands back. true while the takeover starts, then its handle until it has ended
 let handoff = null;
+let handoffEndedAt = 0;
+const HANDOFF_GRACE_MS = 2000;
 function handingOff() {
   return handoff === true || (!!handoff && handoff.running());
 }
@@ -93,7 +98,10 @@ function storeFor(ns) {
     detailedTrace: () => detailedTrace.value,
     traceMusic: () => traceMusic.value,
     macroStartedAt: () => macroStartedAt,
-    handoff: (h) => { handoff = h || null; },
+    handoff: (h) => {
+      handoff = h || null;
+      handoffEndedAt = 0;
+    },
   };
 }
 
@@ -187,7 +195,7 @@ const modules = {
 
 const balTimer = createBalTimer(log, { store: storeFor("baltimer") });
 
-for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, betweenEvery, storageEdit, autoSell, storeItems, refillArrows, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 for (const m of movedSettings) {
   m.setting.tab(`Areas/${m.section}`);
@@ -207,10 +215,61 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, betweenEvery, autoSell, storeItems, storageEdit, refillArrows, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   profit: { sacks: false, inventory: false },
 });
 const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
+
+// full debug record per run ([DBG] lines); every read is guarded in debuglog.js, hooks only queue
+const dbg = createDebugLog({
+  write: (line) => script.log(line),
+  enabled: () => !!debugLog.value,
+  store: storeFor("debug"),
+  read: {
+    pos: () => player.pos(),
+    yaw: () => player.yaw(),
+    pitch: () => player.pitch(),
+    onGround: () => player.onGround(),
+    health: () => player.health(),
+    mana: () => skyblock.mana(),
+    heldSlot: () => player.heldItemSlot(),
+    heldItem: () => player.heldItemName(),
+    gui: () => (player.isGuiOpen() ? player.getInventoryName() || "open" : ""),
+    macroState: () => mac.currentState(),
+    activeMacro: () => {
+      const a = macro.active();
+      return a ? a.name() : "";
+    },
+    location: () => skyblock.location(),
+    area: () => skyblock.area(),
+    lobby: () => (globalThis.__nucServerId ? globalThis.__nucServerId() : "") || "",
+    scoreboard: () => (skyblock.scoreboard() || []).slice(0, 3).join(" | "),
+    tps: () => client.tps(),
+    fps: () => client.fps(),
+    mcVersion: () => client.mcVersion(),
+    scriptName: () => script.name(),
+    task: () => (governor ? governor.hud() : ""),
+    settings: () => Array.from(mac.settings() || []).map((id) => [id, mac.setting(id)]),
+    hotbar: () => [0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => player.itemInfo(i)),
+  },
+});
+on("chatSend", (text, event) => {
+  const m = /^\/?nucmark\b\s*(.*)$/i.exec(String(text || "").trim());
+  if (m) {
+    event.cancel();
+    dbg.mark(m[1]);
+    script.chat(dbg.running() ? `§6Nuc Run: §fmarked in debug run #${dbg.run()}` : "§6Nuc Run: §fno run is being logged right now");
+    return;
+  }
+  dbg.chatOut(text);
+});
+on("guiOpen", (name, title) => dbg.guiOpen(name, title));
+on("guiClose", () => dbg.guiClose());
+on("actionBar", (text) => dbg.actionBar(text));
+on("worldLoad", () => dbg.event("WORLD", "world loaded"));
+on("serverDisconnect", (reason) => dbg.event("DISCONNECT", reason || "(no reason)"));
+on("itemGain", (id, amount, source) => dbg.event("ITEM", `${id} x${amount} (${source})`));
+on("purseChange", (coins, purse, reason) => dbg.event("PURSE", `${coins > 0 ? "+" : ""}${coins} -> ${purse} (${reason})`));
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
 keybind.create("Toggle Nuc Run", 0, () => {
@@ -422,6 +481,8 @@ mac.onEnable(() => {
   // started again by the detector macro's takeover handing back: the run carries on where it was
   if (handoff && governor.running()) {
     log("HANDOFF", "Nuc Run back from the detector macro");
+    // started by us (below) after a takeover that had nothing to resume: nothing left to wait for
+    if (handoff === true) handoff = null;
     return;
   }
   macroStartedAt = Date.now();
@@ -469,6 +530,7 @@ const arrows = createArrowRefill({
 const chat = [];
 on("chatReceive", (text) => {
   chat.push(text);
+  dbg.chatIn(text);
   arrows.onChat(strip(text));
 });
 
@@ -478,8 +540,8 @@ const LOBBY_READS = 3;
 let lobbyServer = null;
 let lobbyCand = null, lobbyCandN = 0;
 function lobbyChanged() {
-  const l = skyblock.lobby();
-  const id = l && l.serverId;
+  // the shared travel's reader: polinex's serverId, or the scoreboard's date line when that reads null (11-22)
+  const id = globalThis.__nucServerId ? globalThis.__nucServerId() : null;
   if (!id || id === lobbyServer) {
     lobbyCand = null;
     return null;
@@ -532,6 +594,7 @@ on("tick", () => {
   }
   while (runEvents.length) {
     const e = runEvents.shift();
+    dbg.runEvent(e.key, e.ev);
     governor.onRunEvent(e.key, e.ev);
   }
   if (++tickNo % 20 === 0 && /CRYSTAL_(HOLLOWS|NUCLEUS)/.test(skyblock.location())) {
@@ -543,11 +606,26 @@ on("tick", () => {
     }
   }
   const ref = macro.get("Nuc Run");
-  // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too
+  // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too,
+  // after HANDOFF_GRACE_MS in which divan may turn the detector macro back on (a new handle replaces this one). a
+  // takeover started while Nuc Run was already off ("done", nothing to resume) has Nuc Run started again here
   if (handoff && handoff !== true && !handoff.running()) {
     const result = handoff.result();
-    handoff = null;
-    if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+    if (!handoffEndedAt) handoffEndedAt = Date.now();
+    const nucOn = !!(ref && ref.isRunning());
+    if (result === "done" && governor.running() && !nucOn && ref) {
+      handoff = true;
+      handoffEndedAt = 0;
+      log("HANDOFF", "the detector macro handed back with nothing to resume: starting Nuc Run again");
+      ref.start();
+    } else if (result === "resumed" || nucOn || !governor.running()) {
+      handoff = null;
+      handoffEndedAt = 0;
+    } else if (Date.now() - handoffEndedAt > HANDOFF_GRACE_MS) {
+      handoff = null;
+      handoffEndedAt = 0;
+      governor.stop(`the detector macro ended (${result || "?"}) without handing back`);
+    }
   }
   const helper = helperRunning();
   if (sellWanted && helper) {
@@ -567,6 +645,7 @@ on("tick", () => {
     governor.resume();
   }
   if (!paused) governor.tick();
+  dbg.tick(governor.running());
 });
 
 const COLORS = {

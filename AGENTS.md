@@ -171,6 +171,9 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   Anything else on a climb is dropped (a hop onto a ledge above the walk walks into the cliff).
 - Jungle's trip passes `grapple` (`jungle_temple/grapple.js`): hops run on every walk stretch of the trip and the
   guardian walk, wherever a hop saves 1 s or more. A refused hook stops hops within 5 of that spot for the lobby.
+- **Lobby id**: every shared file reads it through `globalThis.__nucServerId` (defined the same in `routemem.js`,
+  `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
+  sessions in 11-21/11-22, which silently turned off route memory; never read `skyblock.lobby()` directly.
 - **Kept routes** (`routemem.js`): a trip that arrives keeps the nodes it ran, with the scanner points at the
   time. A later trip to the same goal joins it at its nearest node, if the scanner points haven't moved (same
   lobby) and every loaded warp landing is still floor. A replay that fails is forgotten. Cleared on `worldLoad`.
@@ -246,6 +249,15 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `helper.loadout(n)` uses GearSwapper and shares the script's menu-operation slot with bazaar, deposit and jax.
   Another macro owning the gear menus fails the swap. A module toggle-off stops its handle.
 - `module.create({ restoreEnabled: false })` starts disabled after load/reload; only a real toggle enables it.
+- `module.get(name)` only finds **toggle modules**, and the API has no module list. To find a module's exact name,
+  read `polinex/config.json` in the game folder (`modules.boolean[].name` are the toggle modules, each with its
+  `settings`). Some things that look like settings are modules of their own: **Instant Rotations** is a toggle module
+  (Bal switches it with `setEnabled`), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
+  doesn't return.
+- Scripts can't write files: `script.log` (into `latest.log`) and the script store are the only outputs. The governor's
+  **Debug Log** (`governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts
+  one run out of `latest.log`. A new event or reading worth having in it goes through `dbg.event(kind, msg)` (any
+  thread) or a `read` getter in `governor/main.js`.
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
 - Before any planner phase, release everything (`nav.stop`, `rotation.generalStopRotation`,
   `rotation.pathFindStopRotation`, `player.resetWASD`). A leftover rotation fought the planner and no warp was cast.

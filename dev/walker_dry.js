@@ -67,7 +67,7 @@ const walker = req("./walker");
 let bad = 0;
 function scenario(name, rules, fn) {
   Object.assign(P, { x: 0, y: 60, z: 0 });
-  F = rules; follow = null; queries = 0; maxInflight = 0; followCalls = 0; walkToCalls = 0; warpCalls = 0; legacyPathfind = 0; rotation.looked = null;
+  F = rules; follow = null; if (globalThis.__nucLegMem && !rules.keepLegs) { globalThis.__nucLegMem.legs = []; globalThis.__nucLegMem.last = {}; } queries = 0; maxInflight = 0; followCalls = 0; walkToCalls = 0; warpCalls = 0; legacyPathfind = 0; rotation.looked = null;
   walker.stop(); walker.ether.stop(); logs.length = 0;
   const why = fn();
   if (why) { bad++; console.log(`BAD ${name}: ${why}`); console.log(logs.map((l) => `    ${l}`).join("\n")); } else console.log(`OK ${name}`);
@@ -114,6 +114,30 @@ scenario("a planner warp walks its walk piece, warps, and arrives", {}, () => {
   if (!ok) return "never arrived";
   if (warpCalls < 1 || followCalls < 1) return `warps ${warpCalls}, follows ${followCalls}`;
   return legacyPathfind === 0 ? null : "used polinex's pathfindTo";
+});
+scenario("a warp leg that got there is kept for the lobby and run from memory next time, nothing planned (user 11-22)", { hops: [{ x: 20, y: 59, z: 0 }] }, () => {
+  let ok = false;
+  for (let i = 0; i < 200 && !ok; i++) { ok = walker.ether.pathfindTo(40, 59, 0); tick(); }
+  if (!ok) return "first leg never arrived";
+  if (!logs.some((l) => /kept this warp leg to/.test(l))) return "first leg not kept";
+  walker.ether.stop();
+  Object.assign(P, { x: 1, y: 60, z: 0 });
+  const before = queries;
+  ok = false;
+  for (let i = 0; i < 200 && !ok; i++) { ok = walker.ether.pathfindTo(40, 59, 0); tick(); }
+  if (!ok) return "second leg never arrived";
+  if (!logs.some((l) => /warp leg to .* from memory: 2 warp/.test(l))) return "second leg not from memory";
+  return queries === before ? null : `${queries - before} planner queries on the second leg`;
+});
+scenario("a kept leg is per start: from 20 away it plans afresh", { hops: [{ x: 20, y: 59, z: 0 }] }, () => {
+  let ok = false;
+  for (let i = 0; i < 200 && !ok; i++) { ok = walker.ether.pathfindTo(40, 59, 0); tick(); }
+  walker.ether.stop();
+  Object.assign(P, { x: -20, y: 60, z: 0 });
+  const before = queries;
+  ok = false;
+  for (let i = 0; i < 200 && !ok; i++) { ok = walker.ether.pathfindTo(40, 59, 0); tick(); }
+  return ok && queries > before && !logs.some((l) => /from memory/.test(l)) ? null : `arrived ${ok}, queries ${queries - before}`;
 });
 scenario("no etherwarp route: pathfindFailed, not failed", { noWarp: true }, () => {
   for (let i = 0; i < 20; i++) { walker.ether.pathfindTo(40, 59, 0); tick(); }

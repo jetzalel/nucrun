@@ -143,7 +143,9 @@ if (process.env.NATIVE) {
     get: (n) => (names.find((x) => x.toLowerCase() === n.toLowerCase()) ? { name: () => n } : null),
     takeover(name, cfg) {
       logs.push(`FAKE takeover ${name}`);
-      native = { name, cfg, at: now, added: 0, result: "", running: process.env.NATIVE !== "startfail" };
+      // a takeover again (selfoff) carries on from the items the last one dug
+      const before = native ? native.added : 0;
+      native = { name, cfg, at: now - 2000 * before, added: before, result: "", running: process.env.NATIVE !== "startfail", starts: (native ? native.starts : 0) + 1 };
       if (!native.running) { native.result = "start failed"; logs.push("FAKE takeover start failed"); }
       return { running: () => native.running, result: () => native.result, previous: () => "", stop() { native.running = false; native.result = "done"; } };
     },
@@ -164,6 +166,11 @@ function nativeTick() {
     inv[20 + native.added] = { name: `Scavenged ${tools[native.added]}`, id: "", count: 1, lore: [] };
     native.added++;
     if (process.env.NATIVE === "stopped") { native.running = false; native.result = "interrupted"; logs.push("FAKE detector macro stopped by hand"); }
+    // selfoff: it switches itself off after the second item on its first start (no drill in the hotbar, 11-21)
+    if ((process.env.NATIVE === "selfoff" || process.env.NATIVE === "selfoffsafe") && native.added === 2 && native.starts === 1) {
+      if (process.env.NATIVE === "selfoffsafe") emit("chatReceive", "[Cerberus] » INCORRECT ETHERWARP");
+      native.running = false; native.result = "interrupted"; logs.push("FAKE detector macro switched itself off");
+    }
   }
 }
 global.inventory = {

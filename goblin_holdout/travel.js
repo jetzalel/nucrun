@@ -8,6 +8,28 @@ const pathq = require("./pathq");
 const routemem = require("./routemem");
 const terrain = require("./terrain");
 
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV". one reader for every shared file, the scoreboard read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) return l.serverId;
+    } catch (e) { /* no lobby api */ }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    return id;
+  };
+})());
+
 // the nucleus to bal trip alone takes ~45s, so only give up once it stops getting closer
 const STALL_MS = 20000;
 const PROGRESS = 5;
@@ -1850,7 +1872,7 @@ module.exports = function createTravel(opts) {
     // explored holds the warp price it was looked past under (true: before 11-11), so a new price looks again once
     const exploreBps = manaInHand() ? EXPLORE_BPS_FULL : EXPLORE_BPS;
     const prices = Array.isArray(hit.route.explored) ? hit.route.explored : typeof hit.route.explored === "number" ? [hit.route.explored] : [];
-    const lobby = skyblock.lobby && skyblock.lobby() ? skyblock.lobby().serverId : null;
+    const lobby = serverId();
     const exploreKey = `${lobby}|${Math.round(opts.walk.x)},${Math.round(opts.walk.y)},${Math.round(opts.walk.z)}`;
     const explores = EXPLORED.get(exploreKey) || 0;
     if (!from && opts.slowExplore !== false && !prices.includes(warpPenalty()) && explores < EXPLORE_PER_LOBBY && hit.route.ms / 1000 > straight / exploreBps) {
@@ -3056,12 +3078,13 @@ module.exports = function createTravel(opts) {
     if (!sg.startedAt) {
       sg.startedAt = Date.now();
       sg.started = nav.walkTo(sg.target, { arrivalRange: 2 });
-      t.usedBare = true;
+      t.blatantLast = null;
       sg.moved = { p, at: Date.now() };
       log("ROUTE", `nav.walkTo ${fmt(sg.target)} (nothing loaded ahead to plan onto) started=${sg.started}`);
       if (!sg.started) return fail("nav.walkTo wouldn't start");
       return "moving";
     }
+    noteBlatantMove();
     const settled = Date.now() - sg.startedAt > SEG_SETTLE_MS;
     if (settled && nav.failed()) return fail("nav failed toward the bare point");
     if (settled && nav.finished()) return advance();
@@ -3254,8 +3277,9 @@ module.exports = function createTravel(opts) {
     return !!(sg && sg.kind !== "walk" && sg.startedAt);
   };
 
-  // the blatant follower's trip as executed nodes: a jump of more than BLATANT_JUMP in a tick is a warp landing,
-  // walking is recorded every BLATANT_WALK_STEP blocks
+  // a trip polinex moves us on (blatantTo, pathfindTo, nav.walkTo with nothing loaded ahead) as executed nodes, so it's
+  // kept for the lobby like our own routes: a jump of more than BLATANT_JUMP in a tick is a warp landing, walking is
+  // recorded every BLATANT_WALK_STEP blocks (user 11-22: memorize routes in every case, blatant or not)
   const BLATANT_JUMP = 3, BLATANT_WALK_STEP = 4;
   function noteBlatantMove() {
     const p = player.pos(), last = t.blatantLast || p;
@@ -3270,8 +3294,7 @@ module.exports = function createTravel(opts) {
   function toNative(asBlatant) {
     release(asBlatant);
     t.mode = "native";
-    if (!asBlatant) t.usedNative = true;
-    else t.blatantLast = null;
+    t.blatantLast = null;
     t.nativeAt = Date.now();
     t.nativeBlatant = !!asBlatant;
     if (asBlatant) log("TRAVEL", `blatant etherwarp: handing the trip to etherwarp.blatantTo ${opts.distance().toFixed(1)} out`);
@@ -3298,10 +3321,8 @@ module.exports = function createTravel(opts) {
     if (t.nativeBlatant ? etherwarp.blatantTo(l.x, l.y, l.z, { budgetMs: BLATANT_BUDGET_MS }) : etherwarp.pathfindTo(l.x, l.y, l.z, { budgetMs: PLANNER_BUDGET_MS })) {
       release();
       log("TRAVEL", `${how} reports arrival at ${fmt(player.pos())}, ${opts.distance().toFixed(1)} out after ${((Date.now() - t.nativeAt) / 1000).toFixed(2)}s`);
-      if (t.nativeBlatant) {
-        noteBlatantMove();
-        keepRoute(Date.now() - t.startedAt);
-      }
+      noteBlatantMove();
+      keepRoute(Date.now() - t.startedAt);
       return "arrived";
     }
     const failed = etherwarp.failed(), pathfindFailed = etherwarp.pathfindFailed();
@@ -3472,7 +3493,7 @@ module.exports = function createTravel(opts) {
     // a route kept for this lobby is replayed instead (its warps memorized, nothing to plan); the follower's own trips
     // are recorded and kept like ours, so the next trip has one
     if (blatant() && !t.blatantOff && hasBlatantTo() && t.ticks % 2 === 0 && (t.mode === "plan" ? !t.planner && !routemem.near(opts.walk, player.pos(), GOAL_SLACK) : t.mode === "run" && t.route && t.route.kind !== "replay" && !castInFlight()) && nativeAllowed()) toNative(true);
-    if (t.mode === "native" && t.nativeBlatant) noteBlatantMove();
+    if (t.mode === "native") noteBlatantMove();
     holdSneak();
       if (t.ticks % 100 === 0) terrain.keep(log);
       stepPlanner();

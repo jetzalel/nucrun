@@ -5,6 +5,73 @@
 
 
 
+
+
+## 2026-11-22: Lobby id from the scoreboard: route memory works again
+
+- Polinex's `skyblock.lobby().serverId` read null for whole sessions (11-21 and 11-22 logs: 521 and 337 `route not
+  kept: no lobby id yet`, not one route kept), so route memory, the walker's leg memory and the governor's lobby
+  check never had a lobby. One reader shared by `routemem.js`, `walker.js` and `travel.js`
+  (`globalThis.__nucServerId`) takes the serverId when there is one, else the server id from the scoreboard's date
+  line (`11/22/26 m74CV`, other characters stripped), read at most every 0.5 s. The governor's lobby check uses it too.
+- Debug Log: `BOARD` line (top scoreboard lines) in the header; `TASK` lines only when the task changes, not each
+  second Bal's countdown ticks.
+- Dry: `serverid_dry.js`.
+
+## 2026-11-22: Debug Log: a full record of each run in latest.log
+
+- New **Debug Log** setting on the Nuc Run Settings tab (on by default, user 11-22), `governor/debuglog.js`: every run
+  gets numbered `[DBG] #<run>` lines in `latest.log`, from a header (settings, hotbar, where, task) through every chat
+  line in and out, screens, action bar, module run events, teleports, held item / macro state / area / lobby / task /
+  hp changes, items, purse, death, world loads and disconnects, plus a snapshot each second, to an `END` line with
+  counts, and 10 s after it. Hooks on the network thread only queue; lines are written from the tick, and every game
+  read is guarded so a failing one shows as `?`.
+- `/nucmark <note>` writes a `MARK` line into the current run.
+- The stats bar Hypixel also sends as chat (hp, defense, mana; no letters in it) is logged as `BAR` with the action
+  bar's repeat filter, and Polinex's untitled screen opens are dropped (both were most of run #1's lines in game).
+- `node dev/debuglog.js [run] [latest.log]` cuts one run (the last by default), with every module and Polinex line
+  inside it, into `logs/nuc_debug_<run>.log`. Polinex has no file writes for scripts, so this is how a run gets its
+  own file.
+- Dry: `debuglog_dry.js`; the governor's settings lists now include Debug Log.
+
+## 2026-11-22: Bal switches Polinex's Instant Rotations off for the fight
+
+- Bal turns Polinex's **Instant Rotations** off once its run reaches Bal (the first step past travel: settle, or
+  the wait when it starts on the ledge) and back on when the Bal run ends, only if it was on (user 11-22). The travel
+  there keeps them. Instant Rotations is a toggle module of its own (`polinex/config.json` lists it under the boolean
+  modules, no settings), not a setting of a rotation engine: the first try searched Rotation Engine, Combat and the
+  rest for an "instant" setting, and the 11-22 log showed none of those modules exist to `module.get`. Now it's
+  `module.get("Instant Rotations")` with `isEnabled()` / `setEnabled()`.
+- A run that ends without switching it back (reload, crash) leaves store key `balInstantRotations`; the next load
+  switches the module back on.
+- Dry: three bal_dry cases (`INSTANTROT=1`: off at the ledge, on after; `INSTANTROT=far`: still on through the
+  travel; `INSTANTROT=left`: put back on at load).
+
+## 2026-11-22: Route memory everywhere
+
+- Travel now keeps every trip that gets there, not only our own planned routes (user 11-22): trips polinex moves us on
+  (`etherwarp.pathfindTo` handovers, `etherwarp.blatantTo`, `nav.walkTo` with nothing loaded ahead) are recorded (warp
+  landings from position jumps, walks every 4 blocks) and kept for the lobby like the rest. An instant transmission
+  that gave up part way still isn't kept.
+- The walker's planner warp legs (every module's own legs: Divan's keepers and hunt warps, the grabbers' and the
+  areas' own warps) get their own per-lobby memory (`globalThis.__nucLegMem`): a leg that got there is kept by target
+  block and start, up to 3 per target and start; a leg to the same block from within 6 blocks of a kept start runs
+  from memory with nothing planned, a different one from last time when there's a choice. A kept leg that fails or
+  runs out short of the block is forgotten. Cleared on a new lobby.
+- Divan's keeper legs use a kept leg when there is one, even with Blatant on, instead of handing to blatantTo.
+- Dry: walker_dry's leg memory scenarios; travel_dry's native and bare trips now log `kept this route`.
+
+## 2026-11-21: Polinex's metal detector macro turned back on when it switches itself off
+
+- Polinex's Metal Detector Macro sometimes switches itself off part way (user 11-21: no drill in the hotbar), and
+  turning it back on carries on fine. Divan now turns it back on (a new takeover) up to 3 times a run, unless it ran
+  under 3s or a failsafe line ("DISABLING CURRENT MACRO", Cerberus, "INCORRECT ETHERWARP") came in the last 5s; then it
+  ends the run as before.
+- The governor waits 2s after a takeover ends without handing back before ending Nuc Run, so that restart can take
+  over; a takeover started while Nuc Run was already off hands back with nothing to resume, so the governor starts the
+  Nuc Run macro again itself.
+- Dry: `NATIVE=selfoff|selfoffsafe` in `locate_dry.js`.
+
 ## 2026-11-21: Blatant Etherwarp holds sneak; Divan's keeper legs go blatant
 
 - Blatant still tapped sneak on every warp (user 11-21). Sneak is now pressed every tick while warping, before and after

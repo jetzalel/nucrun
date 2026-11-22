@@ -380,6 +380,6 @@ the real module files, tick by tick, with PASS/FAIL per scenario (see `dev/READM
 test, and add a scenario when a bug is fixed. The harnesses only catch logic mistakes; modules are still tuned from
 in-game `latest.log` traces, and each module README lists what is verified in game and what still needs checking.
 - `globalThis.__nucBalAlone` (set in `governor/main.js`): true while every crystal other than Bal is done, found or
-  placed. Bal's Kill Yogs While Waiting reads it; with no governor running it's treated as true.
+  placed, or while the governor has chosen to stay at Bal (`status().balStaying`). Bal's Kill Yogs While Waiting reads it; with no governor running it's treated as true.
 - Blatant Etherwarp travel mode: `governor/main.js` sets `globalThis.__nucBlatant` to its setting's getter and shared
   `travel.js` reads it through `blatant()`. Keep every copy of travel.js identical.

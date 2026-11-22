@@ -25,9 +25,10 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   his spawn particles, and while he grows on his spawn) and nothing else is left to do, it aims at the nearest visible
   yog within 40 blocks (a magma cube with more hp than Bal can have) and holds right click with the bow. While he
   grows it stops 2s before his full size (`run.growFullAt` from the hp steps), so the bow is back on him for the
-  fight; a mid-size first reading with no grow step seen yet doesn't hunt. "Nothing else left" comes from the
-  governor (`globalThis.__nucBalAlone`: every crystal other than Bal done, found or placed); standalone it's always
-  true. Yog shots don't count toward Bal's fight (their own `run.yogHolding`). `YOG` lines.
+  fight; a mid-size first reading with no grow step seen yet doesn't hunt. "Nothing else to do" comes from the
+  governor (`globalThis.__nucBalAlone`): every crystal other than Bal done, found or placed, or the governor chose to
+  stay at his ledge over leaving for the rest (`status().balStaying`, its `BAL ... staying` line); standalone it's
+  always true. `YOG not hunting yogs: <why>` says why when it isn't hunting. Yog shots don't count toward Bal's fight (their own `run.yogHolding`). `YOG` lines.
 - **Death from packets**: the server's teleport / position sync packets for his cube are read; one landing him on his
   spawn block from 3+ out is his death teleport (`PKT` and `BOSS ... (teleport packet)` lines), the tick reads stay as
   the fallback.

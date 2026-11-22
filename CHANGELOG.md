@@ -1,5 +1,13 @@
 # Changelog
 
+## 2026-11-22: Kill Yogs While Waiting hunts whenever the governor waits at Bal
+
+- Your 21:34-21:38 runs all said `YOG not hunting yogs: other crystals are still to do`: the governor times Bal mid
+  route (`order bal > goblin > divan`), so other crystals are nearly always left when he's waited on. Now it also
+  hunts once the governor has chosen to stay at his ledge (`BAL fightable in ~24s, staying`), since nothing else gets
+  done until he's fought. If the governor leaves instead, the Bal run stops and so does the hunt.
+- Dry: governor_dry `balgrow` checks `status().balStaying` is set while staying and cleared after.
+
 ## 2026-11-22: Kill Yogs While Waiting says why it isn't hunting
 
 - Your 21:23 log showed no `YOG` lines at all: the setting was on, but the PC still had the first version (dormant

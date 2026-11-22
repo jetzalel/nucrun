@@ -775,10 +775,14 @@ let noLobbyWarned = false;
 const HOLD_STOP_MS = 15000;
 let holdStop = null;
 
-// Bal's Kill Yogs While Waiting asks this: every crystal but Topaz done, found or placed this loop (user 11-22)
+// Bal's Kill Yogs While Waiting asks this (user 11-22): nothing else gets done while we wait for him, either every
+// crystal but Topaz is done, found or placed, or the governor chose to stay at his ledge over leaving for the rest
+// (it times bal mid-route, so other crystals are nearly always left: 21:34 "staying: ~85s vs ~85s leaving")
 globalThis.__nucBalAlone = () => {
   const st = governor && governor.running() ? governor.status() : null;
-  return !!st && st.crystals.every((c) => c.key === "bal" || c.state === "done" || c.state === "found" || c.state === "placed");
+  if (!st) return false;
+  if (st.balStaying) return true;
+  return st.crystals.every((c) => c.key === "bal" || c.state === "done" || c.state === "found" || c.state === "placed");
 };
 
 // Session Limit (user 11-22): a session is one macro start; at the first loop end past the hours it stops with a summary

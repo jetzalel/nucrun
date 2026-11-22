@@ -242,12 +242,19 @@ function run(scenario) {
 
   let midShown = false;
   gov.start();
+  let g_lastStaying = false;
   for (let i = 0; i < 20 * 900 && gov.running(); i++) {
     now += 50;
     if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
     if (scenario !== "sellnone" && sellWanted && now - sellAt >= 1000) { sellWanted = false; selling = true; out.push("FAKE auto sell started"); }
     if (selling && now - sellAt >= 5000) { selling = false; out.push("FAKE auto sell ended"); }
     if (tabAt && now >= tabAt) { tab = scenario === "staletab" ? WIDGET.slice() : WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
+    // balgrow: the governor says when it's chosen to wait at bal (Kill Yogs While Waiting reads it, user 11-22)
+    if (scenario === "balgrow") {
+      const staying = !!(gov.status() && gov.status().balStaying);
+      if (staying !== !!g_lastStaying) out.push(`STAYING ${staying} (task ${gov.status() && gov.status().task})`);
+      g_lastStaying = staying;
+    }
     if (scenario === "deathloop") {
       const st = gov.status();
       if (st && st.task === "goblin" && !deathAt && deaths < 3 && modules.goblin.enabled()) {

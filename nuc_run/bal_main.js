@@ -1443,7 +1443,7 @@ function yogBlock(cube) {
   } catch (e) {
     alone = false;
   }
-  if (!alone) return "other crystals are still to do";
+  if (!alone) return "other crystals are still to do and the governor hasn't chosen to wait here";
   // dormant, or the shake / his spawn particles (spawning, no cube yet): keep shooting
   if (!cube || cube.health <= DORMANT_HP) return null;
   if (!(run.growFullAt > 0)) return "Bal is up, no grow step seen yet";

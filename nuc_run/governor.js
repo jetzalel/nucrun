@@ -922,6 +922,8 @@ module.exports = function createGovernor(env) {
       const avg = (xs) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
       return {
         task: g.task,
+        // on bal and its rethink chose to wait there (nothing else gets done until he's fought)
+        balStaying: g.task === "bal" && !!g.balStayLogged,
         step: g.lastStep || g.state,
         taskS: g.task && g.taskAt ? (now - g.taskAt) / 1000 : 0,
         crystals,

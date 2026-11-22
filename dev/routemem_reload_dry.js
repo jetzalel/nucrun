@@ -73,6 +73,8 @@ check("and still does after a reload", !!back && back.route.explored === true);
 
 // the lobby is the server id: none yet means nothing is kept, another server's route is forgotten with both named
 fakePolinex.lobby(null);
+// past the 2 min a dropped-out server id is kept for
+now += 130000;
 const allStructs = structs;
 structs = [];
 s = reload();

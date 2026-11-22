@@ -260,7 +260,9 @@ const mac = macro.create({
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
-const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"));
+const profit = createProfit(mac, log, () => !!governor && governor.running(), storeFor("profit"), {
+  onAlloy: (n) => alloySeen.push(`Divan's Alloy${n > 1 ? ` x${n}` : ""} in the loot bundle`),
+});
 
 // full debug record per run ([DBG] lines); every read is guarded in debuglog.js, hooks only queue
 const dbg = createDebugLog({
@@ -581,6 +583,9 @@ governor = createGovernor({
   helperItem,
   freeSlots: () => inventory.freeSlots(),
   onStop: (ok, reason) => {
+    // stopped by us, not you: anything that turns it straight back on (the detector macro's takeover handing back) is
+    // undone (onEnable). after HOLD_STOP_MS a start is yours again
+    if (reason && reason !== "macro stopped") holdStop = { reason, until: Date.now() + HOLD_STOP_MS };
     const ref = macro.get("Nuc Run");
     if (ref && ref.isRunning()) ref.stop();
     // stopped by something other than you (a run that can't place, a lobby change...): you may be afk, so say it on
@@ -599,6 +604,19 @@ governor = createGovernor({
 mac.onEnable(() => {
   if (!gate.enabled()) gate.toggle(true);
   mac.setState("NUC_RUN");
+  // started again right after the governor stopped it (11-22 bug report: the alloy stop came during divan's detector
+  // takeover, which on hand-back turned Nuc Run back on and it went to Bal): stopped again, once
+  if (holdStop && Date.now() < holdStop.until) {
+    const why = holdStop.reason;
+    holdStop = null;
+    log("STOP", `Nuc Run turned back on right after it stopped (${why}): stopping it again`);
+    script.chat(`§6Nuc Run: §estopped again (${why}); start it yourself to carry on`);
+    script.after(50, () => {
+      const ref = macro.get("Nuc Run");
+      if (ref && ref.isRunning()) ref.stop();
+    });
+    return;
+  }
   // started again by the detector macro's takeover handing back: the run carries on where it was
   if ((handoff || restarting) && governor.running()) {
     log("HANDOFF", restarting ? "Nuc Run started again after the detector macro gave up" : "Nuc Run back from the detector macro");
@@ -695,6 +713,13 @@ function lobbyChanged() {
     return null;
   }
   if (lobbyServer.startsWith(id)) return null;
+  // a server id and a scanner one (scan:...) are never the same kind of name, so a switch between them isn't a new
+  // lobby (11-22 bug report: polinex's serverId dropping out would have read as one); moved structures still are,
+  // through the structure check
+  if (id.startsWith("scan:") !== lobbyServer.startsWith("scan:")) {
+    lobbyCand = null;
+    return null;
+  }
   lobbyCandN = lobbyCand === id ? lobbyCandN + 1 : 1;
   lobbyCand = id;
   if (lobbyCandN < LOBBY_READS) return null;
@@ -746,6 +771,9 @@ function onAlloy(why) {
 }
 
 let noLobbyWarned = false;
+// a stop of ours not to be undone by an automatic restart right after it
+const HOLD_STOP_MS = 15000;
+let holdStop = null;
 
 // Session Limit (user 11-22): a session is one macro start; at the first loop end past the hours it stops with a summary
 // (also in chat and on the desktop). a loop still going SESSION_GRACE_MS past the limit is stopped where it is

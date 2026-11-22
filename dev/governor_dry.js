@@ -420,6 +420,17 @@ function mount(lobbyTest) {
   const fire = (name, ...args) => (hooks[name] || []).forEach((fn) => fn(...args));
   const tick = () => fire("tick");
   const alloyChats = () => chats.filter((c) => /DIVAN'S ALLOY/.test(c)).length;
+  if (process.env.ALLOY === "bundle") {
+    // 11-22 bug report: the alloy came in the loot bundle and the stop only fired 100s later on the ALLOY! line; then
+    // the detector macro's hand-back turned Nuc Run straight back on
+    for (const l of ["CRYSTAL NUCLEUS LOOT BUNDLE", "Divan's Alloy", "Jaderald x2", "▬".repeat(30)]) fire("chatReceive", l);
+    tick();
+    console.log(`bundle alloy chats: ${alloyChats()}: ${chats.filter((c) => /DIVAN'S ALLOY/.test(c)).join(" | ")}`);
+    for (const fn of enableFns) fn();
+    tick();
+    console.log(`turned back on right after: ${chats.filter((c) => /stopped again/.test(c)).join(" | ") || "carried on"}`);
+    return;
+  }
   fire("chatReceive", "ALLOY! [MVP+] Someone just found a Divan's Alloy!");
   tick();
   console.log(`alloy chats after someone else's: ${alloyChats()}`);

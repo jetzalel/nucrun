@@ -1,5 +1,18 @@
 # Changelog
 
+## 2026-11-22: two bug reports: the alloy stop undone, a lobby change that wasn't
+
+- Stop On Divan's Alloy (bug report, 01:02-01:03): the alloy came in the loot bundle at 01:02:11, but the stop only
+  fired at 01:03:51 on the `ALLOY!` line, a run and a half on, during divan's detector takeover; the takeover then
+  handed back, which turned Nuc Run straight back on, and it went to Bal. Now the profit tracker reports an alloy the
+  moment the bundle lists it (`createProfit(..., { onAlloy })`), and any stop of ours that isn't you (alloy, session
+  limit, a failure) undoes an automatic restart in the next 15s (`holdStop`, `STOP ... stopping it again`).
+- False lobby change (bug report, 13:22-16:04): Polinex's `serverId` dropped out for seconds at a time (`m1BJ ->
+  none -> m1BJ`, 22 times in an hour). With the scanner fallback each dropout read as `scan:...`, which the governor's
+  lobby check would count as a new lobby. The shared reader now keeps the last real server id through dropouts (2 min,
+  unless the scanner saw the structures move since), and the governor never compares a server id with a scanner id.
+- Dry: serverid_dry flicker cases, governor_dry mount `ALLOY=bundle`.
+
 ## 2026-11-22: Sell Sacks
 
 - New governor setting **Sell Sacks** (off by default, shown with Auto Sell, user 11-22): Polinex's Auto Sell module

@@ -13,13 +13,29 @@ const terrain = require("./terrain");
 // shared file, the scoreboard and scanner read at most every 0.5s
 const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
   let at = 0, id = null;
-  const scan = { pts: {}, id: null };
+  const scan = { pts: {}, id: null, newAt: 0 };
   const SCAN_SAME = 8;
+  // polinex's serverId drops out for seconds at a time (11-22 bug report: m1BJ -> none -> m1BJ, 22 times in an hour);
+  // the last real one is kept through that, unless the scanner saw the structures move since (a real new lobby)
+  const SERVER_HOLD_MS = 120000;
+  let lastServer = null;
   return () => {
     try {
       const l = skyblock.lobby && skyblock.lobby();
-      if (l && l.serverId) return l.serverId;
+      if (l && l.serverId) {
+        lastServer = { id: l.serverId, at: Date.now() };
+        return l.serverId;
+      }
     } catch (e) { /* no lobby api */ }
+    if (lastServer && Date.now() - lastServer.at < SERVER_HOLD_MS) {
+      if (Date.now() - at >= 500) {
+        at = Date.now();
+        scanId();
+      }
+      if (!(scan.newAt > lastServer.at)) return lastServer.id;
+      lastServer = null;
+      return (id = scan.id);
+    }
     if (Date.now() - at < 500) return id;
     at = Date.now();
     id = null;
@@ -57,6 +73,7 @@ const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => 
     if (scan.id && (moved >= 2 || (moved >= 1 && !matched))) {
       scan.pts = {};
       scan.id = null;
+      scan.newAt = Date.now();
     }
     for (const name of Object.keys(seen)) {
       const was = scan.pts[name] || (scan.pts[name] = []);

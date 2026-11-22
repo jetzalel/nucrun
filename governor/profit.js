@@ -30,7 +30,7 @@ const HISTORY_PRICE_WAIT_MS = 180000;
 const LATE_PRICE_MS = 120000;
 const LATE_PRICE_EVERY_MS = 1000;
 
-function createProfit(mac, log, active, store) {
+function createProfit(mac, log, active, store, opts = {}) {
   let bundle = null;
   let foundAt = 0;
   let trackerUsed = false;
@@ -191,6 +191,9 @@ function createProfit(mac, log, active, store) {
       }
       alloyWait = { amount: alloy, until: Date.now() + METER_WAIT_MS };
       save();
+      // the alloy is ours the moment the bundle lists it: Stop On Divan's Alloy hears it now, not when the item or the
+      // ALLOY! line turns up (11-22 bug report: 100s later, a run and a half on)
+      if (opts.onAlloy) opts.onAlloy(alloy);
       log("LOOT", `${METER_ITEM.name} in the bundle: waiting for the RNG meter line to tell a meter drop from a natural one`);
       return;
     }

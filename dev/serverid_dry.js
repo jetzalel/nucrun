@@ -19,8 +19,10 @@ lobby = { serverId: "mini9Z", worldId: 2 };
 ok(read() === "mini9Z", "polinex's serverId wins when it has one");
 lobby = null;
 board = ["no date here"];
-now += 600;
-ok(read() === null, "nothing to read: null");
+now += 1000;
+ok(read() === "mini9Z", "serverId dropping out a moment: the last one is kept");
+now += 130000;
+ok(read() === null, "nothing to read for over 2 min: null");
 
 // streamer mode: no serverId, the scoreboard shows the nick. the structure scanner's points stand in
 let structs = [{ name: "Mines of Divan", x: 639, y: 91, z: 484 }, { name: "Jungle Temple", x: 322, y: 117, z: 423 }, { name: "Bal", x: 500, y: 70, z: 800 }];
@@ -48,4 +50,22 @@ now += 600;
 ok(read() !== second, "one moved with nothing else matching: a new lobby");
 lobby = { serverId: "m12AB", worldId: 3 };
 ok(read() === "m12AB", "a real server id still wins over the scanner");
+
+// 11-22 bug report: polinex's serverId flickering m1BJ -> none -> m1BJ must not read as another lobby
+structs = [{ name: "Mines of Divan", x: 100, y: 91, z: 100 }, { name: "Jungle Temple", x: 300, y: 117, z: 300 }];
+lobby = { serverId: "m1BJ", worldId: 4 };
+ok(read() === "m1BJ", "flicker: the server id");
+lobby = null;
+const flick = [];
+for (let i = 0; i < 40; i++) { now += 1000; flick.push(read()); }
+ok(flick.every((x) => x === "m1BJ"), `flicker: 40s without it, still m1BJ (${[...new Set(flick)].join(", ")})`);
+lobby = { serverId: "m1BJ", worldId: 4 };
+ok(read() === "m1BJ", "flicker: back");
+lobby = null;
+now += 1000;
+read();
+structs = [{ name: "Mines of Divan", x: 700, y: 91, z: 700 }, { name: "Jungle Temple", x: 900, y: 117, z: 900 }];
+now += 1000;
+const moved = read();
+ok(moved === "scan:Jungle Temple@900,900", `while it's out, the structures moving is a new lobby: the scanner names it (${moved})`);
 console.log("serverid: done");

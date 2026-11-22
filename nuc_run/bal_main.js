@@ -1433,19 +1433,30 @@ const YOG_RANGE = 40;
 const YOG_REPICK_MS = 1500;
 const YOG_ON_TARGET_DEG = 4;
 const YOG_FULL_LEAD_MS = 2000;
-function yogAllowed(cube) {
-  if (!killYogs.value || (run.step !== "wait" && run.step !== "grow")) return false;
+// null when the hunt may run, else why not (logged once per change, so a quiet log says which)
+function yogBlock(cube) {
+  if (!killYogs.value) return "the setting is off";
+  if (run.step !== "wait" && run.step !== "grow") return `step ${run.step}`;
   let alone = true;
   try {
     if (typeof globalThis.__nucBalAlone === "function") alone = !!globalThis.__nucBalAlone();
   } catch (e) {
     alone = false;
   }
-  if (!alone) return false;
+  if (!alone) return "other crystals are still to do";
   // dormant, or the shake / his spawn particles (spawning, no cube yet): keep shooting
-  if (!cube || cube.health <= DORMANT_HP) return true;
+  if (!cube || cube.health <= DORMANT_HP) return null;
+  if (!(run.growFullAt > 0)) return "Bal is up, no grow step seen yet";
   // growing on his spawn: until 2s before his full size (user 11-22), so the bow is back on him in time
-  return run.step === "grow" && run.growFullAt > 0 && Date.now() < run.growFullAt - YOG_FULL_LEAD_MS;
+  const left = run.growFullAt - Date.now();
+  return left > YOG_FULL_LEAD_MS ? null : `Bal is ${YOG_FULL_LEAD_MS / 1000}s or less from his full size`;
+}
+function yogAllowed(cube) {
+  const why = yogBlock(cube);
+  // the setting being off isn't worth a line
+  if (why !== run.yogWhy && (why || run.yogWhy) && why !== "the setting is off") log("YOG", why ? `not hunting yogs: ${why}${cube ? ` (hp ${cube.health}${run.growFullAt ? `, full in ${Math.max(0, (run.growFullAt - Date.now()) / 1000).toFixed(1)}s` : ""})` : ""}` : "hunting yogs while Bal isn't up");
+  run.yogWhy = why;
+  return !why;
 }
 function isYog(e) {
   if (!MAGMA.test(e.type || "") || !(e.health > 0) || e.id === run.cubeId || e.id === balCubeId) return false;
@@ -1478,7 +1489,7 @@ function yogStop(why) {
 // true while it has a yog to shoot (the caller skips its own look)
 function yogTick(cube) {
   if (!yogAllowed(cube)) {
-    if (run.yog) yogStop(cube && cube.health > DORMANT_HP ? `Bal ${run.growFullAt ? `full in ${Math.max(0, (run.growFullAt - Date.now()) / 1000).toFixed(1)}s` : "up"}` : "there's more to do");
+    if (run.yog) yogStop(run.yogWhy || "not allowed");
     return false;
   }
   if (!run.yog) run.yog = { id: -1, pickedAt: 0, shotAt: 0 };
@@ -1499,6 +1510,12 @@ function yogTick(cube) {
       Object.assign(y, { id: pick.id, shotAt: 0 });
     }
     y.pickedAt = Date.now();
+    if (!pick && !y.noneLogged) {
+      y.noneLogged = true;
+      const cubes = Array.from(entity.near(YOG_RANGE)).filter((x) => MAGMA.test(x.type || "") && x.health > 0);
+      log("YOG", `no yog in sight within ${YOG_RANGE}: ${cubes.map((x) => `${x.id} hp ${x.health}${isYog(x) ? " (yog, not visible)" : ""}`).join(", ") || "no magma cubes near"}`);
+    }
+    if (pick) y.noneLogged = false;
     if (!pick) {
       Object.assign(y, { id: -1, shotAt: 0 });
       yogHold(false);

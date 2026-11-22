@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-22: Kill Yogs While Waiting says why it isn't hunting
+
+- Your 21:23 log showed no `YOG` lines at all: the setting was on, but the PC still had the first version (dormant
+  only), and Bal was already growing when the run got there; the two runs before were set aside with crystals left.
+  Now a `YOG not hunting yogs: <why>` line is written each time the reason changes (other crystals still to do, Bal up
+  with no grow seen yet, 2s or less from full), `YOG hunting yogs while Bal isn't up` when it starts, and `YOG no yog
+  in sight within 40: <magma cubes near>` when there's nothing to shoot. A grow seen during travel counts.
+- Dry: bal_dry `YOGS=1 ARRIVE=one` (arriving mid-grow), one reason line per change.
+
 ## 2026-11-22: Kill Yogs While Waiting also while Bal spawns
 
 - The yog hunt now keeps going through the shake line, his spawn particles and his grow on the spawn block, and stops

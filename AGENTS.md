@@ -251,6 +251,10 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   `settings`). Some things that look like settings are modules of their own: **Instant Rotations** is a toggle module
   (Bal switches it with `setEnabled`), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
   doesn't return.
+- Scripts can't write files: `script.log` (into `latest.log`) and the script store are the only outputs. The governor's
+  **Debug Log** (`governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts
+  one run out of `latest.log`. A new event or reading worth having in it goes through `dbg.event(kind, msg)` (any
+  thread) or a `read` getter in `governor/main.js`.
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
 - Before any planner phase, release everything (`nav.stop`, `rotation.generalStopRotation`,
   `rotation.pathFindStopRotation`, `player.resetWASD`). A leftover rotation fought the planner and no warp was cast.

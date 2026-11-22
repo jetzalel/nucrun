@@ -7,6 +7,22 @@
 
 
 
+## 2026-11-22: Debug Log: a full record of each run in latest.log
+
+- New **Debug Log** setting on the Nuc Run Settings tab (on by default, user 11-22), `governor/debuglog.js`: every run
+  gets numbered `[DBG] #<run>` lines in `latest.log`, from a header (settings, hotbar, where, task) through every chat
+  line in and out, screens, action bar, module run events, teleports, held item / macro state / area / lobby / task /
+  hp changes, items, purse, death, world loads and disconnects, plus a snapshot each second, to an `END` line with
+  counts, and 10 s after it. Hooks on the network thread only queue; lines are written from the tick, and every game
+  read is guarded so a failing one shows as `?`.
+- `/nucmark <note>` writes a `MARK` line into the current run.
+- The stats bar Hypixel also sends as chat (hp, defense, mana; no letters in it) is logged as `BAR` with the action
+  bar's repeat filter, and Polinex's untitled screen opens are dropped (both were most of run #1's lines in game).
+- `node dev/debuglog.js [run] [latest.log]` cuts one run (the last by default), with every module and Polinex line
+  inside it, into `logs/nuc_debug_<run>.log`. Polinex has no file writes for scripts, so this is how a run gets its
+  own file.
+- Dry: `debuglog_dry.js`; the governor's settings lists now include Debug Log.
+
 ## 2026-11-22: Bal switches Polinex's Instant Rotations off for the fight
 
 - Bal turns Polinex's **Instant Rotations** off once its run reaches Bal (the first step past travel: settle, or

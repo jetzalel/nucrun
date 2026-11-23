@@ -78,6 +78,15 @@ the first lobby re-learns them like the first run did.
 
 Modules still do all their own travel; the governor only picks the order and the warps.
 
+## Safety cap
+
+No module, and no other step (sell, store, placing), runs longer than 7 minutes (user 11-23: a run sat 28 min waiting on
+a Bal that never came, and someone was banned for a stuck macro like that). A crystal module that hits it is stopped,
+skipped for this loop with no late retry, and the next leg warps to the nucleus; if nothing else is left, it sends
+`/warp nucleus` and stops the macro (`can't place: skipped bal (ran over 7 min (safety cap))`). Anything else that hits
+it warps to the nucleus and stops the macro. It tells you in game and on the desktop. `CAP` lines. Only the Nuc Run
+macro has it: an area module started on its own isn't capped.
+
 ## HUD
 
 Polinex's **Macro HUD** has a Nuc Run section of six tiles: State (area and step, or what the governor is doing),

@@ -62,6 +62,8 @@ function run(scenario) {
       enabled: () => !!live,
       tick() {
         if (!live) return;
+        // stuckbal: Bal never comes, the run waits forever (11-23 video, 28 min); stuckgoblin: goblin never ends
+        if ((scenario === "stuckgoblin" && key === "goblin" && live.step === "work")) return;
         if (live.step === "fetch" && now - live.start >= 6000) {
           live.arriveAt += 6000;
           live.step = "travel";
@@ -107,6 +109,7 @@ function run(scenario) {
           return;
         }
         if (key === "bal" && live.step === "wait") {
+          if (scenario === "stuckbal") return;
           if (now < timer.fightableAt() - 20000 || (scenario === "baldormant" && !live.fought && now - live.workAt < 40000)) return;
           live.step = "fight";
           live.workAt = now;
@@ -207,6 +210,7 @@ function run(scenario) {
     loadout,
     helperItem,
     say: (m) => out.push(`CHAT ${m}`),
+    notify: (m) => out.push(`NOTIFY ${m}`),
     pos: () => pos,
     onGround: () => true,
     inHollows: () => !((scenario === "tabflicker" && now >= 1_020_000 && now < 1_021_000) || (scenario === "lefthollows" && now >= 1_020_000)),
@@ -236,9 +240,11 @@ function run(scenario) {
   if (scenario === "tabnotplaced") tab = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Placed", " Topaz: ✖ Not Found", " Mining Speed Boost: Available", " Jade Gemstone Collector: 12/300"];
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
+  // stuckbal: 4/5 found, only Bal left (the 11-23 video)
+  if (scenario === "stuckbal") tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["baldormant", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["stuckbal", "baldormant", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();

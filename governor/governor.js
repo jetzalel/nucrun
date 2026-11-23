@@ -27,6 +27,11 @@ const cycleSecs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 const tripTotals = () => (globalThis.__nucTrips ? JSON.parse(JSON.stringify(globalThis.__nucTrips)) : null);
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
+// safety cap (user 11-23, someone was banned after a run sat 28 min waiting on a Bal that never came): no module, and
+// no other step (sell, store, placing), runs longer than this. a crystal module is stopped and skipped for this loop
+// (no late retry), and we warp to the nucleus; anything else warps to the nucleus and stops the macro
+const MODULE_MAX_MS = 7 * 60 * 1000;
+const CAP_REASON = "ran over 7 min (safety cap)";
 // no reading of bal at all after this long at his ledge (his cube never loaded): assume he died as we got there
 const BAL_IDLE_MS = 15000;
 const BAL_RETHINK_STEPS = /^(travel|wait|grow|outside)$/;
@@ -40,7 +45,7 @@ const MAX_ATTEMPTS = 2;
 const MAX_DEATHS = 3;
 const LOOP_TAB_WAIT_MS = 15000;
 // failures a nucleus warp and a retry can't fix
-const HOPELESS = /hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner hasn't found|turn on polinex's structure scanner|not in the crystal hollows/i;
+const HOPELESS = /safety cap|hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner hasn't found|turn on polinex's structure scanner|not in the crystal hollows/i;
 const CLAIM_PROVEN = /crystal (claimed|reached)|crystal already claimed|jade crystal done/i;
 const CONFIRM_MS = 8000;
 const CRYSTAL_FOUND = /crystal found/i;
@@ -228,6 +233,11 @@ module.exports = function createGovernor(env) {
         delete g.skipped[late];
         g.attempts[late] = MAX_ATTEMPTS - 1;
         return nextStep();
+      }
+      // capped: never left standing where the module gave up (user 11-23)
+      if (skipped.length && g.capWarp && dist(env.pos(), NUCLEUS) > NUCLEUS_ARRIVAL) {
+        log("CAP", `/${WARP_COMMAND} before stopping`);
+        env.sendCommand(WARP_COMMAND);
       }
       if (skipped.length) return stop(false, `can't place: skipped ${skipped.map((k) => `${k} (${g.skipped[k]})`).join(", ")}`);
       g.task = "placer";
@@ -448,6 +458,38 @@ module.exports = function createGovernor(env) {
     }
     g.task = null;
     enter("plan");
+  }
+
+  // the safety cap: true when it acted (this tick is over)
+  function overCap() {
+    const now = Date.now();
+    const inTask = g.task && g.taskAt && (g.state === "running" || g.state === "confirm");
+    const ms = inTask ? now - g.taskAt : g.state === "plan" ? 0 : now - g.stateAt;
+    if (ms <= MODULE_MAX_MS) return false;
+    const what = inTask ? g.task : g.state;
+    const mins = (ms / 60000).toFixed(1);
+    log("CAP", `${what} has run ${mins} min (cap ${MODULE_MAX_MS / 60000} min): stopping it${g.lastStep ? ` (at ${g.lastStep})` : ""}`);
+    if (env.notify) env.notify(`Nuc Run: ${what} ran ${mins} min, stopped it (safety cap)`);
+    const mod = g.task && env.modules[g.task];
+    g.expectAbort = true;
+    if (mod && mod.enabled()) mod.stop(CAP_REASON);
+    if (g.state === "store") env.deposit.stop();
+    if (g.state === "sell") env.sell.cancel();
+    g.capWarp = true;
+    if (inTask && g.task !== "placer") {
+      const key = g.task;
+      g.skipped[key] = CAP_REASON;
+      g.lateTried[key] = true;
+      g.forceWarp = true;
+      log("SKIP", `${key} skipped: ${CAP_REASON}, warping to the nucleus`);
+      env.say(`§c${key} skipped: ${CAP_REASON}`);
+      g.task = null;
+      enter("plan");
+      return true;
+    }
+    if (dist(env.pos(), NUCLEUS) > NUCLEUS_ARRIVAL) env.sendCommand(WARP_COMMAND);
+    stop(false, `${what} ${CAP_REASON}`);
+    return true;
   }
 
   function taskDone(key) {
@@ -908,6 +950,7 @@ module.exports = function createGovernor(env) {
       g.outAt = 0;
       closeProfile();
       g.stateTicks++;
+      if (overCap()) return;
       STATES[g.state]();
     },
 

@@ -379,6 +379,8 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 the real module files, tick by tick, with PASS/FAIL per scenario (see `dev/README.md`). Run it before every in-game
 test, and add a scenario when a bug is fixed. The harnesses only catch logic mistakes; modules are still tuned from
 in-game `latest.log` traces, and each module README lists what is verified in game and what still needs checking.
+- Safety cap (`MODULE_MAX_MS`, 7 min, user 11-23 after a ban): the governor stops any module or step that runs longer
+  and warps to the nucleus. Never raise or remove it without the user asking.
 - `globalThis.__nucBalAlone` (set in `governor/main.js`): true while every crystal other than Bal is done, found or
   placed, or while the governor has chosen to stay at Bal (`status().balStaying`). Bal's Kill Yogs While Waiting reads it; with no governor running it's treated as true.
 - Blatant Etherwarp travel mode: `governor/main.js` sets `globalThis.__nucBlatant` to its setting's getter and shared

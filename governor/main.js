@@ -581,6 +581,15 @@ governor = createGovernor({
     tick: () => deposit.tick(),
     stop: () => deposit.stop(),
   },
+  // the safety cap tells you on the desktop and in game; the macro carries on (user 11-23)
+  notify: (text) => {
+    try {
+      notification.desktop(String(text).slice(0, 200));
+    } catch (e) { /* no desktop notifications */ }
+    try {
+      notification.error("Nuc Run", text);
+    } catch (e) { /* no in-game notifications */ }
+  },
   loadout: balLoadoutBack,
   helperItem,
   freeSlots: () => inventory.freeSlots(),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 2026-11-23: 7-minute safety cap
+
+- No module, and no other step (sell, store, placing), runs longer than 7 minutes (user 11-23: a video showed a run
+  sitting 28 min in `Bal - Wait` with Bal "due (+1692s)", and someone was banned for a stuck macro). A crystal module
+  that hits it is stopped and skipped for this loop (no late retry) and the next leg warps to the nucleus; with nothing
+  else left it sends `/warp nucleus` and stops the macro. Anything else warps and stops. Desktop + in-game notice,
+  `CAP` lines.
+- Dry: governor_dry `stuckbal` (only Bal left, he never comes) and `stuckgoblin` (the rest carry on).
+
 ## 2026-11-22: Bal Priority Window
 
 - New governor slider **Bal Priority Window** (0-60 s, default 10, user 11-22): between modules, Bal goes next once

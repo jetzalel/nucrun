@@ -21,7 +21,7 @@ global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ na
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
 global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-const SETTING_VALUES = { "Kill Yogs While Waiting": !!process.env.YOGS, "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
+const SETTING_VALUES = { "Look Around While Waiting": !!process.env.LOOK, "Kill Yogs While Waiting": !!process.env.YOGS, "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v, dependsOn() { return this; } });
 global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
 // cage anchor (700, 51, 466): the topaz crystal's 11x13x11 barrier box, x 695..705 y 51..63 z 461..471
@@ -242,4 +242,4 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /a dud spawn|YOG |HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));
+console.log(logs.filter((l) => /a dud spawn|YOG |WAIT glancing|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

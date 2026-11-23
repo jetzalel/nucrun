@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-23: Look Around While Waiting toggle
+
+- The random glances while waiting for Bal (at nearby players or around the cave every 4-12 s) are now a Bal setting,
+  **Look Around While Waiting**, off by default (user 11-23): off, the wait keeps looking at his spawn.
+- Dry: bal_dry `LOOK=1` and the default with no glances.
+
 ## 2026-11-23: 7-minute safety cap
 
 - No module, and no other step (sell, store, placing), runs longer than 7 minutes (user 11-23: a video showed a run

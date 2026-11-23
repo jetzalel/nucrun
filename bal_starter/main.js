@@ -207,6 +207,7 @@ const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while f
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
+const lookAround = BooleanSetting("Look Around While Waiting", "While waiting for Bal, glance at nearby players or around the cave now and then. Off: keeps looking at his spawn the whole wait", false);
 const killYogs = BooleanSetting("Kill Yogs While Waiting", "While waiting at the ledge for Bal to spawn, and only once every other crystal is done: shoot the Yogs in sight with the bow. Stops as soon as Bal starts spawning", false);
 const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 
@@ -214,7 +215,7 @@ const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
-  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout, killYogs],
+  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout, lookAround, killYogs],
   shownWith,
   onEnable: () => start(),
   onDisable: () => {
@@ -1540,6 +1541,11 @@ function waitLook(c) {
   const now = Date.now();
   const calm = !c || sizeOf(c.health) < fullSize - 4;
   if (!run.glanceAt) run.glanceAt = now + rand(4000, 12000);
+  // off by default (user 11-23): no glances, eyes stay on his spawn
+  if (!lookAround.value) {
+    run.glance = null;
+    return aimAt(bal);
+  }
   if (calm && !run.glance && now >= run.glanceAt) {
     const others = entity.players(FIGHT_PLAYERS_RADIUS);
     const other = others.length && Math.random() < 0.6 ? others[Math.floor(Math.random() * others.length)] : null;

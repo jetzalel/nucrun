@@ -21,6 +21,8 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
+- **Look Around While Waiting** (off by default, user 11-23): on, the wait glances at nearby players or around the
+  cave every 4-12 s while he's small (`WAIT glancing`); off, it keeps looking at his spawn the whole wait.
 - **Kill Yogs While Waiting** (off by default, user 11-22): while the run waits for Bal (dormant, the shake line,
   his spawn particles, and while he grows on his spawn) and nothing else is left to do, it aims at the nearest visible
   yog within 40 blocks (a magma cube with more hp than Bal can have) and holds right click with the bow. While he

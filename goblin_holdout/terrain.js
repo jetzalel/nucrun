@@ -17,6 +17,8 @@ const STALE_COLUMN_MS = 5000;
 const HEIGHT = MAX_Y - MIN_Y + 1;
 // weighted A*: a slightly worse path for far fewer blocks looked at
 const GREED = 1.6;
+// scripts run interpreted (~15 nodes a ms): 200 nodes between looks at the clock made a 6ms slice take 13
+const CLOCK_EVERY = 16;
 const GOAL_REACHED = 2;
 const DROP_MAX = 3;
 // a goal this far under the start: the search box goes down to the bottom and long drops count, so a way down through
@@ -47,6 +49,7 @@ function tables() {
 // keeps the recording going; false (with why) when polinex can't record here
 function keep(log) {
   if (G.failed) return false;
+  G.usedAt = Date.now();
   try {
     if (!G.saved) {
       tables();
@@ -61,6 +64,18 @@ function keep(log) {
   } catch (e) {
     G.failed = String(e);
     if (log) log("WARN", `terrain recording unavailable (${G.failed}), legs past the loaded area use the straight-line scan`);
+    return false;
+  }
+}
+
+// what's recorded stays; the next keep() carries on from it
+function pause(idleMs) {
+  if (!G.saved || G.failed || Date.now() - (G.usedAt || 0) < idleMs) return false;
+  try {
+    if (!G.saved.recording()) return false;
+    G.saved.stopRecording(false);
+    return true;
+  } catch (e) {
     return false;
   }
 }
@@ -309,7 +324,7 @@ function searchBox(from, goal, avoid, deep) {
       const until = Date.now() + ms;
       if (!began && begin()) return done;
       while (heapF.length && Date.now() < until) {
-        for (let n = 0; n < 200 && heapF.length; n++) {
+        for (let n = 0; n < CLOCK_EVERY && heapF.length; n++) {
           const i = pop();
           const ix = i % sx, iz = Math.floor(i / sx) % sz, iy = Math.floor(i / (sx * sz));
           const hi = h(ix, iy, iz);
@@ -386,4 +401,4 @@ function reader(minY, maxY, log) {
   };
 }
 
-module.exports = { keep, clearLobby, search, chunks, reader };
+module.exports = { keep, pause, clearLobby, search, chunks, reader };

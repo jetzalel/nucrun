@@ -202,17 +202,26 @@ if (process.env.DETECTOR_MOVE === "full" && which === "divan") for (let i = 1; i
 global.player = {
   pos: () => ({ x: P.x, y: P.y, z: P.z }), blockPos: () => ({ x: Math.floor(P.x), y: Math.floor(P.y), z: Math.floor(P.z) }),
   x: () => P.x, y: () => P.y, z: () => P.z, prevX: () => P.px, prevZ: () => P.pz, motionX: () => 0, motionY: () => 0, motionZ: () => 0,
-  yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, vehicle: () => null, fishingHook: () => null, heldItemSlot: () => 0, setHeldItemSlot() { return true; },
+  yaw: () => 0, pitch: () => 0, onGround: () => true, health: () => 20, vehicle: () => null, fishingHook: () => null, heldItemSlot: () => heldSlot, setHeldItemSlot(n) { if (process.env.KEEPCLICK) heldSlot = n; return true; },
   heldItemName: () => "", itemInfo: (s) => inv[s], isGuiOpen: () => ecOpen || guiOpen, etherwarpSlot: () => 0, fishingRodSlot: () => 2, resetWASD() {}, setKey: (k, on) => { if (k === "attack" && on) chestClick(); if (k === "forward" && on && /^(stuck|enclosed)$/.test(process.env.KEEPLEG || "")) P.z += 0.1; }, isKeyDown: () => false,
-  rightClick: () => (chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => { const c = overChest(); if (c && walled() && (!aimedAt || aimedAt.y < c.y + 0.6)) return { x: c.x, y: c.y, z: c.z + 1 }; return c; },
+  rightClick: () => (process.env.KEEPCLICK && logs.push("FAKE right click"), chestClick(), true), leftClick: () => (chestClick(), true), legitLeftClick: () => chestClick(), mouseOverBlock: () => { const c = overChest(); if (c && walled() && (!aimedAt || aimedAt.y < c.y + 0.6)) return { x: c.x, y: c.y, z: c.z + 1 }; return c; },
   sendCommand: (c) => { logs.push(`FAKE /${c}`); if (c === "ec 6") ecOpen = true; },
 };
 const loadedEnts = () => (lobby.ents || []).filter((e) => Math.hypot(e.x - P.x, e.z - P.z) <= 64);
+let heldSlot = 0;
+// KEEPCLICK=body|player|none (divan): what's under the crosshair at a keeper once aimed: his own body entity (a fake
+// player, not his nametag's id), a real player stood on him, or nothing
+const keepUnder = () => {
+  const how = process.env.KEEPCLICK;
+  if (!how || how === "none" || !aimedAt) return null;
+  const k = loadedEnts().find((e) => /keeper/i.test(e.name || "") && Math.hypot(e.x - aimedAt.x, e.z - aimedAt.z) < 1);
+  return k ? { id: 99999, type: "minecraft:player", player: true, name: how === "body" ? "a1b2c3d4e5" : "SomePlayer", x: k.x, y: k.y, z: k.z } : null;
+};
 global.entity = {
   near: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
   players: (r) => loadedEnts().filter((e) => Math.hypot(e.x - P.x, e.y - P.y, e.z - P.z) <= r).map((e) => ({ ...e, player: true, dist: Math.hypot(e.x - P.x, e.z - P.z) })),
   byId: (id) => loadedEnts().find((e) => e.id === id) || null,
-  mouseOver: () => null, visiblePointOn: (id) => { const k = /^(rim|walled)$/.test(process.env.KEEPLEG || "") && (lobby.ents || []).find((e) => e.id === id); return k ? { x: k.x, y: k.y + 1.7, z: k.z } : null; }, standingPosOf: () => null, interact: () => true,
+  mouseOver: () => keepUnder(), visiblePointOn: (id) => { const k = /^(rim|walled)$/.test(process.env.KEEPLEG || "") && (lobby.ents || []).find((e) => e.id === id); return k ? { x: k.x, y: k.y + 1.7, z: k.z } : null; }, standingPosOf: () => null, interact: (id) => { logs.push(`FAKE interact ${id}`); return true; },
 };
 global.world = {
   blockAt, blockState: (p) => (/void_air/.test(blockAt(p.x, p.y, p.z)) ? null : { id: blockAt(p.x, p.y, p.z), properties: {} }),
@@ -341,11 +350,11 @@ function runLobby(label, sx, sz) {
     const st = logs.filter((l) => /step |LOCATE|ANCHOR|placed|logged|found/.test(l)).pop();
     // the give step can be logged mid-tick with other lines after it, so a keeper leg looks through them all
     const gave = process.env.KEEPLEG && logs.find((l) => /step give/.test(l));
-    if (gave) { lastStep = gave; break; }
+    if (gave) { lastStep = gave; if (process.env.KEEPCLICK) tick(200); break; }
     if (st && !process.env.KEEPLEG && /step (toGuardian|giveKey|give|approach|warpGreen|hunt|toKeeper)\b/.test(st)) { lastStep = st; break; }
   }
   if (process.env.KEEPLEG) {
-    console.log(logs.filter((l) => /WARP|WARN|KEEPER|FAKE|step |stopped/.test(l)).map((l) => l.slice(0, 220)).join("\n"));
+    console.log(logs.filter((l) => /WARP|WARN|KEEPER|FAKE|step |stopped/.test(l) || (process.env.KEEPCLICK && /GIVE/.test(l))).map((l) => l.slice(0, 220)).join("\n"));
     console.log(`-> ${lastStep ? "reached " + lastStep.replace(/.*step /, "step ") : "did NOT reach a give"}, leg planner fails ${legFails}, feet y ${P.y} (keeper floor ${lobby.center.y})`);
     process.exit(0);
   }

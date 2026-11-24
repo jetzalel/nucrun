@@ -1,7 +1,8 @@
 // another player standing in us at a crystal claim (11-19 16:05 goblin: a script user on our exact spot, the
 // crosshair on them, the box never clicked). a flat floor at y 60, the box's barriers at x 0..10 y 61..73 z 0..10, us
 // at (12.5, 60, 5.5) 1.5 east of it. the crosshair is on the box unless a player stands within 1 of us
-// usage: node claim_crowd_dry.js <module dir> <stays|leaves|follows>
+// usage: node claim_crowd_dry.js <module dir> <stays|leaves|follows|turn|early>
+// turn: nobody around, looking at the box: the claim needs next to no turn; early: the turn never reports done
 require("./fake_polinex");
 const path = require("path");
 const dir = path.resolve(process.argv[2]);
@@ -35,8 +36,32 @@ global.nav = {
   stop() { walk = null; },
   distances: (from, list) => list.map(() => 4),
 };
+if (mode === "turn" || mode === "early") other.x = 99;
+if (mode === "early") global.rotation.generalIsDone = () => false;
+// looking west (yaw 90) and a bit down at the box's near face
+global.player.yaw = () => 90;
+global.player.pitch = () => 5;
 const crystal = require(path.join(dir, "crystal.js"));
 const box = { min: { x: 0, y: 61, z: 0 }, max: { x: 10, y: 73, z: 10 }, from: "barriers" };
+if (mode === "far") {
+  // facing along the box's far corner from 3.2 off it: the least turn is far away
+  other.x = 99;
+  Object.assign(me, { x: 13.4, z: 9.5 });
+  global.player.yaw = () => 175;
+  const eye = () => ({ x: me.x, y: me.y + 1.62, z: me.z });
+  const c = crystal.createClaimClick({ log: (k, m) => logs.push(m), box });
+  const outs = [];
+  let second = null;
+  for (let n = 0; n < 3; n++) {
+    let r = null;
+    for (let i = 0; i < 200 && !r; i++) { now += 50; r = c.tick(); }
+    outs.push(crystal.blockOut(r.block).toFixed(2));
+    if (n === 1) second = crystal.blockOut(r.block) <= Math.min(...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((z) => crystal.blockOut({ x: 10, y: 61, z }))) + 1;
+    c.reset();
+  }
+  console.log(`far: outs ${outs.join(" ")}, second aim nearest ${second}`);
+  process.exit(0);
+}
 const clicker = crystal.createClaimClick({ log: (k, m) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${m}`), box });
 let res = null;
 for (let i = 0; i < 400 && !res; i++) {

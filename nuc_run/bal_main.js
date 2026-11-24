@@ -46,10 +46,9 @@ const BIG_HP = 400;
 // skyblock hp), and the remembered id re-locked it the next run too: a cube over this is never bal
 const BAL_MAX_HP = 900;
 const BAL_TAG = /\bbal\b/i;
-// his own tag reads "[Lv263] Bal ???❤"; a bal pet's floats over its owner as "[Lvl 100] Bal" and read as his tag
-// (tabPet=Bal, 2026-10-22), locking cubes 30+ blocks off and calling a kill that never happened
-const PET_TAG = /\[lvl\s*\d+\]|'s\b/i;
-const OWN_PET_RADIUS = 3;
+// his own tag reads "[Lv263] Bal ???❤"; a bal pet's reads "[Lv100] Bal" or "[Lvl 100] Bal" (420 of 1775 tag reads)
+const REAL_TAG = /\[lv\s*263\]|❤/i;
+const PET_TAG = /\[lvl\s*\d+\]|\[lv\s*100\]|'s\b/i;
 // the cube under his tag is right below it; past this it's some other cube
 const TAG_CUBE_RADIUS = 6;
 // a real shake has his cube growing on the spawn block within 0-7s (50 shakes, 2026-10-20..25); about 1 in 4 brings
@@ -71,14 +70,27 @@ const PIT_AFTER_MS = 3000;
 // x150 per 3s sat there the whole time nothing happened, so only these count
 const SPAWN_SIGNATURE = /(^|:)(angry_villager|cloud|flame)$/;
 const isSignature = (q) => SPAWN_SIGNATURE.test(q.type);
-const PIT_RETRY_MS = 30000;
 // nothing of him at all on the ledge this long (no cube, no tag, no shake, none of his particles) is the dud too
 // (user 11-14 19:17: 108s waited 100s past due with nothing, he came once the user went down the hole)
-const PIT_IDLE_MS = 30000;
-const PIT_IDLE_MAX = 2;
+const PIT_GAPS_MS = [[20000, 45000], [25000, 40000], [50000, 75000], [75000, 110000]];
+// a real sign (players down there, a shake, his particles) goes sooner, but never bounces straight back
+const PIT_MIN_GAP_MS = [10000, 20000];
+const PIT_PARTICLE_MS = [2500, 5000];
+const PIT_SHAKE_MS = [6000, 10000];
+const PIT_PLAYERS = 1;
+const PIT_PLAYERS_R = 4;
+const PIT_PLAYERS_MS = [4000, 8000];
 // the dud only clears once we've been out of Khazad-dûm (user 11-14: stood on his spawn, still in it, he never came);
 // out there we wait for a sign of him, not a timer: back after 5s the same dud particles were still going (user 11-14)
-const PIT_OUT_MS = 30000;
+const PIT_STAY_MS = [45000, 75000];
+const PIT_LONGER_MS = [15000, 30000];
+const PIT_STAY_MAX_MS = 150000;
+const PIT_LEAVE_MS = [500, 2000];
+// his flat 200 hp says nothing of his size: this long for growth, movement, a taunt or his tag, then up anyway
+const PIT_UNSURE_MS = 4000;
+const PIT_TRIP_MAX_MS = 240000;
+// grown this recently, a cube that stopped loading is still him coming up, never a dud
+const PIT_GREW_MS = 30000;
 // only once the topaz crystal is done: while it's still needed the wait has no limit (user)
 const WAIT_TIMEOUT_MS = 180000;
 // bal is one persistent magma cube whose vanilla hp is its size^2: 0.1 while dormant on his spawn block (tag still there),
@@ -209,7 +221,6 @@ const witherCloak = BooleanSetting("Wither Cloak", "Keep Creeper Veil up while f
 const swapSetting = BooleanSetting("Loadout Swap", "Swap loadouts for the fight and back before claiming", false);
 const fightLoadout = SliderSetting("Fight Loadout", "Loadout to fight Bal in", 1, 12, 1);
 const returnLoadout = SliderSetting("Return Loadout", "Loadout to swap back to before the claim", 1, 12, 1);
-const lookAround = BooleanSetting("Look Around While Waiting", "While waiting for Bal, glance at nearby players or around the cave now and then. Off: keeps looking at his spawn the whole wait", false);
 const killYogs = BooleanSetting("Kill Yogs While Waiting", "While waiting at the ledge for Bal to spawn, and only once every other crystal is done: shoot the Yogs in sight with the bow. Stops as soon as Bal starts spawning", false);
 const shownWith = [[fightLoadout, swapSetting], [returnLoadout, swapSetting]];
 
@@ -217,7 +228,7 @@ const mod = module.create({
   name: "Bal Starter",
   description: "Etherwarps above Bal, shoots the magma cube once his nametag shows, then claims the crystal",
   category: "QOL",
-  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout, lookAround, killYogs],
+  settings: [weaponSlot, witherCloak, swapSetting, fightLoadout, returnLoadout, killYogs],
   shownWith,
   onEnable: () => start(),
   onDisable: () => {
@@ -243,6 +254,8 @@ let hole = null;
 let dig = [];
 let digSaid = false;
 const badHoles = new Set();
+// spots down there the sidebar called Khazad-dûm (the way out itself can still be fine)
+const khazadSpots = [];
 const SHOT_CARRY_MS = 30000;
 let lastShot = { at: 0, shots: 0, fightHp: 0 };
 // damage events: on his cube (network thread pushes, the tick reads), and when one on him was ever seen
@@ -254,10 +267,20 @@ const ARROW_NEAR = 3;
 let arrowSeenAt = 0;
 let stepMs = SIZE_STEP_MS;
 let fullSize = FULL_SIZE_GUESS;
-let tickNo = 0;
+// the once a second scans start apart so they don't land on one tick
+let tickNo = 16;
 const chat = [];
 // cubes ruled out as bal this lobby (a yog with more hp than bal can have)
 const notBal = new Set();
+// hole trips this lobby, kept over macro pauses and restarts: a restart used to hand the trips back (11-22 07:57)
+let pit = { trips: 0, endAt: 0, gap: 0, minGap: 0, shakeAt: 0 };
+const resetPit = (why) => {
+  if (pit.trips) log("PIT", `trip count back to 0 (${why})`);
+  pit = { trips: 0, endAt: 0, gap: 0, minGap: 0, shakeAt: pit.shakeAt };
+};
+let balState = { name: "absent", source: "start", since: 0 };
+// when each sign of him was last seen
+const signAt = {};
 const stats = createRunStats({ tag: "[BAL]", title: "Bal" });
 const loadout = createLoadoutSwap({ log: (k, m) => log(k, m), say: (m) => script.chat(`§cBal: ${m}`) });
 
@@ -340,6 +363,7 @@ function checkRestoredCage(b) {
 on("packetReceive", (ev) => {
   if (ev.name === packet.CLIENTBOUND_ADD_ENTITY) {
     const a = ev.data() || {};
+    if (balSpawn && MAGMA.test(String(a.type || "")) && Math.hypot(a.x - balSpawn.x, a.z - balSpawn.z) <= ROAM_RADIUS) cubePackets.push({ at: Date.now(), kind: "sent", id: a.id, x: a.x, y: a.y, z: a.z });
     if (/arrow/.test(String(a.type || "")) && Math.hypot(a.x - player.x(), a.y - player.y() - 1.6, a.z - player.z()) <= ARROW_NEAR) arrowSeenAt = Date.now();
     return;
   }
@@ -354,6 +378,25 @@ on("packetReceive", (ev) => {
     if (balMoves.length > 50) balMoves.shift();
     return;
   }
+  if (ev.name === packet.CLIENTBOUND_REMOVE_ENTITIES) {
+    for (const id of Array.from((ev.data() || {}).ids || [])) if (id === balCubeId || cubesSent.has(id)) cubePackets.push({ at: Date.now(), kind: "removed", id });
+    return;
+  }
+  if (ev.name === packet.CLIENTBOUND_UPDATE_ATTRIBUTES) {
+    if (balCubeId >= 0 && (ev.data() || {}).id === balCubeId) attrChanged = true;
+    return;
+  }
+  // log only until we know whether either says anything about him
+  if (ev.name === packet.CLIENTBOUND_SOUND) {
+    if (!run || !balSpawn || run.step === "fight") return;
+    const q = ev.data() || {};
+    if (Math.hypot(q.x - balSpawn.x, q.y - balSpawn.y, q.z - balSpawn.z) <= SOUND_RADIUS) heardNear.push(String(q.sound));
+    return;
+  }
+  if (ev.name === packet.CLIENTBOUND_BOSS_EVENT) {
+    if (run) bossEvents.push(String((ev.data() || {}).operation));
+    return;
+  }
   if (ev.name !== packet.CLIENTBOUND_DAMAGE_EVENT) return;
   const d = ev.data() || {};
   anyHitSeenAt = Date.now();
@@ -362,6 +405,27 @@ on("packetReceive", (ev) => {
   balHits.push({ at: balHitSeenAt, src: String(d.sourceType || "?") });
   if (balHits.length > 300) balHits.shift();
 });
+
+const SOUND_RADIUS = 24;
+const SIGN_LOG_MS = 5000;
+const cubePackets = [], heardNear = [], bossEvents = [];
+const cubesSent = new Map();
+let attrChanged = false, signLogAt = 0, lastCubePacket = null;
+
+// the queued packets, on the client thread
+function readPackets() {
+  for (const q of cubePackets.splice(0)) {
+    if (q.kind === "sent") cubesSent.set(q.id, q.at);
+    else cubesSent.delete(q.id);
+    lastCubePacket = q;
+    log("PKT", `magma cube ${q.id} ${q.kind}${q.kind === "sent" ? ` at ${fmt(q)}` : ""}${q.id === balCubeId ? " (his)" : ""}`);
+  }
+  if (Date.now() - signLogAt < SIGN_LOG_MS || !(heardNear.length || bossEvents.length)) return;
+  signLogAt = Date.now();
+  const count = (list) => Object.entries(list.splice(0).reduce((by, k) => Object.assign(by, { [k]: (by[k] || 0) + 1 }), {})).map(([k, n]) => `${k} x${n}`).join(", ") || "none";
+  log("SIGNS", `sounds by his spawn: ${count(heardNear)}; boss bar: ${count(bossEvents)} (${balState.name})`);
+}
+const cubeHistory = () => (lastCubePacket ? `cube ${lastCubePacket.id} ${lastCubePacket.kind} ${((Date.now() - lastCubePacket.at) / 1000).toFixed(0)}s ago` : "no cube ever sent");
 
 const hitsSince = (at) => balHits.filter((h) => h.at >= at);
 // his cube's teleport / position sync packets, queued from the network thread, read in snapped()
@@ -414,9 +478,13 @@ function particleSummary(since) {
 // swaps finished and hypixel loadout lines seen since the script loaded: with swaps done and never a line, the line
 // isn't reaching us (the 3-swap fight, return, fight of 11-21), so a missing one proves nothing
 const loadoutLines = { swaps: 0, seen: 0 };
+// the loadout hypixel last said is on; null when it never has
+let wearing = null;
 on("chatReceive", (text) => {
   chat.push({ at: Date.now(), text: strip(text) });
   if (LOADOUT_CONFIRM.test(strip(text))) loadoutLines.seen++;
+  const worn = /^you equipped loadout (\d+)/i.exec(strip(text).trim());
+  if (worn) wearing = Number(worn[1]);
   if (chat.length > 40) chat.shift();
 });
 
@@ -786,11 +854,16 @@ function watchHole() {
 const SPREAD_R = 3;
 const SPREAD_JITTER = 0.25;
 const SPREAD_SEE = OUTSIDE_RANGE + 10;
+// the hole is small and full: only someone stood in us for a while is worth a move, and not back and forth
+// (11-23 20:38: three moves between the same two spots in 15s)
+const HOLE_CLOSE = 0.6;
+const HOLE_CROWD_MS = [3500, 7000];
+const HOLE_REST_MS = [20000, 40000];
 const holeColumn = (b) => {
   for (let k = b.y + 1; k < cage.y; k++) if (!openAt(b.x, k, b.z)) return false;
   return true;
 };
-function spreadSpot(spot, avoid) {
+function spreadSpot(spot, avoid, before = []) {
   if (!spot.landing || !balSpawn) return spot;
   const others = Array.from(entity.players(SPREAD_SEE)).filter((pl) => Math.abs(pl.y - spot.y) < CROWD_DY);
   const L = spot.landing, cands = [];
@@ -805,6 +878,10 @@ function spreadSpot(spot, avoid) {
         // nearer his spawn than the spot seen outside can be inside Khazad-dûm again
         if (!spot.hole && d < spot.d - 0.5) break;
         if (avoid && Math.hypot(c.x - avoid.x, c.z - avoid.z) < CROWD_TAKEN) break;
+        if (khazadSpots.some((p) => Math.hypot(c.x - p.x, c.z - p.z) < 1 && b.y + 1 >= p.y - 0.5)) break;
+        // down the hole only as low as where we know the sidebar changed (11-23 22:30: one block up was Khazad-dûm again)
+        if (spot.pit && run.goodY !== undefined && b.y + 1 > run.goodY + 0.1) continue;
+        if (before.some((p) => Math.hypot(c.x - p.x, c.z - p.z) < 0.9)) break;
         if (!others.some((pl) => Math.hypot(pl.x - c.x, pl.z - c.z) < CROWD_TAKEN)) cands.push({ b, d });
         break;
       }
@@ -817,22 +894,26 @@ function spreadSpot(spot, avoid) {
 function outsideCrowd() {
   if (run.stepTicks % 5 !== 0) return false;
   const now = Date.now(), me = player.pos();
-  const on = Array.from(entity.players(CROWD_DY + 2)).find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TOO_CLOSE && Math.abs(pl.y - me.y) < CROWD_DY);
+  const inHole = run.outside.pit;
+  if (inHole && run.holeStay) return false;
+  const on = Array.from(entity.players(CROWD_DY + 2)).find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < (inHole ? HOLE_CLOSE : CROWD_TOO_CLOSE) && Math.abs(pl.y - me.y) < CROWD_DY);
   if (!on) {
     if (run.outCrowdSince) log("CROWD", "nobody on top of us any more, waiting here");
     run.outCrowdSince = 0;
     return false;
   }
-  if (now - (run.outCrowdMovedAt || 0) < CROWD_COOLDOWN_MS) return false;
+  if (now - (run.outCrowdMovedAt || 0) < (inHole ? run.outCrowdRest || 0 : CROWD_COOLDOWN_MS)) return false;
   if (!run.outCrowdSince) {
     run.outCrowdSince = now;
-    run.outCrowdWait = rand(CROWD_WAIT_MS[0], CROWD_WAIT_MS[1]);
+    run.outCrowdWait = inHole ? rand(HOLE_CROWD_MS[0], HOLE_CROWD_MS[1]) : rand(CROWD_WAIT_MS[0], CROWD_WAIT_MS[1]);
     log("CROWD", `${on.name} is ${Math.hypot(on.x - me.x, on.z - me.z).toFixed(2)} from us at ${fmt(on)} while we wait out his spawn: moving off in ${(run.outCrowdWait / 1000).toFixed(1)}s unless they do`);
   }
   if (now - run.outCrowdSince < run.outCrowdWait) return false;
   run.outCrowdSince = 0;
   run.outCrowdMovedAt = now;
-  const next = spreadSpot(run.outside, me);
+  run.outCrowdRest = rand(HOLE_REST_MS[0], HOLE_REST_MS[1]);
+  run.holeSpots = (run.holeSpots || []).concat({ x: me.x, z: me.z }).slice(-4);
+  const next = spreadSpot(run.outside, me, inHole ? run.holeSpots : []);
   if (!next.moved) {
     log("CROWD", `${on.name} on top of us and no free block within ${SPREAD_R}, staying`);
     return false;
@@ -849,11 +930,66 @@ function waitSpot() {
   return outsideSpot && !outsideSpot.dropped ? outsideSpot : null;
 }
 
+const NPC_NAME = /^[a-z0-9]{10}$/;
+// players down the hole under his spawn (below his spawn block, close to its column)
+function holePlayers() {
+  if (!hole || !balSpawn) return [];
+  return Array.from(entity.players(BOSS_SEARCH)).filter((pl) => !NPC_NAME.test(strip(pl.name)) && pl.y < balSpawn.y - 1 && pl.y > hole.y - 3 && Math.hypot(pl.x - hole.x, pl.z - hole.z) <= PIT_PLAYERS_R);
+}
+
+function pitEnded(why, forget) {
+  const now = Date.now(), t = run.holeTrip || {};
+  run.rest = null;
+  const gaps = PIT_GAPS_MS[Math.min(pit.trips, PIT_GAPS_MS.length - 1)];
+  // a way out that turned out to be inside Khazad-dûm: try the next one straight away
+  const again = forget && run.outside.out;
+  Object.assign(pit, { endAt: again ? 0 : now, gap: again ? 0 : rand(gaps[0], gaps[1]), minGap: again ? 0 : rand(PIT_MIN_GAP_MS[0], PIT_MIN_GAP_MS[1]), again });
+  const down = run.outOfKhazadAt || run.outsideThereAt;
+  log("PIT", `trip ${pit.trips} over: ${down ? `${((now - down) / 1000).toFixed(1)}s down` : "never got there"}, players ${t.from} -> ${holePlayers().length}, ${t.sign ? `first sign "${t.sign}" ${down ? ((t.signAt - down) / 1000).toFixed(1) : "?"}s in, hp ${t.hp}` : "no sign"}, trigger "${t.why}", ${cubeHistory()}, result "${why}", next idle trip after ${(pit.gap / 1000).toFixed(0)}s`);
+}
+
+// why to go down the hole now, or null. only asked with no cube of his in sight
+function pitReason(tag) {
+  const now = Date.now();
+  const wayOut = (hole && !badHoles.has(holeKey(hole))) || waitSpot();
+  if (!balSpawn || (run.roseAt && now - run.roseAt < PIT_GREW_MS)) return null;
+  if (pit.again) return (pit.again = false), "the last way out was still Khazad-dûm";
+  if (pit.endAt && now - pit.endAt < pit.minGap) return null;
+  const secs = (t) => `${((now - t) / 1000).toFixed(1)}s`;
+  const recent = spawnParticles.filter((q) => isSignature(q) && now - q.at <= PIT_AFTER_MS + 2000);
+  if (!run.particleWait) run.particleWait = rand(PIT_PARTICLE_MS[0], PIT_PARTICLE_MS[1]);
+  if (recent.length && now - recent[0].at >= run.particleWait) {
+    const why = `particles at his spawn for ${secs(recent[0].at)} (${particleSummary(recent[0].at)}) and no cube`;
+    run.particleWait = 0;
+    return why;
+  }
+  const people = wayOut && hole ? holePlayers() : [];
+  if (people.length < PIT_PLAYERS) run.peopleAt = 0;
+  else if (!run.peopleAt) Object.assign(run, { peopleAt: now, peopleWait: rand(PIT_PLAYERS_MS[0], PIT_PLAYERS_MS[1]) });
+  else if (now - run.peopleAt >= run.peopleWait) {
+    run.peopleAt = 0;
+    return `${people.length} player(s) in the hole under his spawn and no cube`;
+  }
+  const shake = chat.filter((c) => SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text)).pop();
+  if (wayOut && shake && shake.at > pit.shakeAt && now - shake.at < DUD_LOOK_MS) {
+    if (run.shakeFor !== shake.at) Object.assign(run, { shakeFor: shake.at, shakeWait: rand(PIT_SHAKE_MS[0], PIT_SHAKE_MS[1]) });
+    if (now - shake.at >= run.shakeWait) {
+      pit.shakeAt = shake.at;
+      return `a shake ${secs(shake.at)} ago and no cube`;
+    }
+  }
+  if (!pit.gap) pit.gap = rand(PIT_GAPS_MS[0][0], PIT_GAPS_MS[0][1]);
+  const lastSeen = spawnParticles.reduce((m, q) => (isSignature(q) && q.at > m ? q.at : m), shake ? shake.at : 0);
+  const quiet = Math.max(run.ledgeAt, lastSeen, signAt.cube || 0);
+  if (wayOut && now - quiet > pit.gap) return `nothing of him for ${secs(quiet)} on the ledge (no cube${tag ? ", only his tag" : ", tag"}, shake or spawn particles)`;
+  return null;
+}
+
 function goOutside(cube, picked) {
   const spot = spreadSpot(picked);
   hold(false);
   releaseControls();
-  Object.assign(run, { aim: null, lookAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
+  Object.assign(run, { aim: null, lookAt: 0, ledgeAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
   log("OUTSIDE", `Bal dormant (hp ${cube.health}): waiting out his spawn ${spot.hole ? "in the hole under his spawn" : "outside Khazad-dûm"} at ${fmt(spot)}${spot.moved ? ` (spread from ${fmt(picked)})` : ""}, ${spot.d.toFixed(0)} from his spawn`);
   enter("outside");
 }
@@ -868,9 +1004,11 @@ function goPit(why) {
     ? { ...out, pit: true, out: true, ref: out }
     : { x: balSpawn.x, y: balSpawn.y, z: balSpawn.z, landing: { x: Math.floor(balSpawn.x), y: Math.floor(balSpawn.y) - 1, z: Math.floor(balSpawn.z) }, pit: true, d: 0, noSpread: true };
   const spread = spot.noSpread ? spot : spreadSpot(spot);
-  Object.assign(run, { aim: null, lookAt: 0, outside: spread, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0, outOfKhazadAt: 0, pitAt: Date.now() });
+  pit.trips++;
+  Object.assign(run, { aim: null, lookAt: 0, rest: null, holeFace: null, holeSpots: [], goodSpot: null, goodY: undefined, triedBack: false, holeStay: false, outCrowdSince: 0, ledgeAt: 0, outside: spread, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0, outOfKhazadAt: 0 });
+  run.holeTrip = { why, from: holePlayers().length, stay: rand(PIT_STAY_MS[0], PIT_STAY_MS[1]), sign: null, signAt: 0, hp: null, leaveAt: 0, unsureAt: 0 };
   const where = !out ? "no way out of Khazad-dûm known, standing on his spawn" : out.hole ? "going down the hole under his spawn, out of Khazad-dûm" : "leaving Khazad-dûm";
-  log("OUTSIDE", `${why}: a dud spawn, ${where} at ${fmt(spread)}${spread.moved ? ` (spread from ${fmt(spot)})` : ""}, ${spread.d.toFixed(0)} from his spawn`);
+  log("OUTSIDE", `${why}: a dud spawn, ${where} at ${fmt(spread)}${spread.moved ? ` (spread from ${fmt(spot)})` : ""}, ${spread.d.toFixed(0)} from his spawn (trip ${pit.trips})`);
   enter("outside");
 }
 
@@ -879,8 +1017,7 @@ function backIn(why, forget) {
   run.trip = null;
   if (forget && run.outside.hole) badHoles.add(holeKey(run.outside.ref || run.outside));
   else if (forget) (run.outside.ref || run.outside).dropped = true;
-  // a way out that turned out to be inside Khazad-dûm: try the next one straight away
-  if (forget && run.outside.out) run.pitAt = 0;
+  if (run.outside.pit) pitEnded(why, forget);
   log("OUTSIDE", `back to the ledge after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s: ${why}${forget ? ", spot dropped" : ""}`);
   toTravel("wait");
 }
@@ -929,6 +1066,24 @@ function defendOutside() {
   aimAt(entity.visiblePointOn(t.id) || { x: t.x, y: t.y + 0.9, z: t.z });
   hold(rotation.generalIsDone() || Date.now() - run.defendAt > 400);
   return true;
+}
+
+// the sign to leave the hole on, a beat after it's seen; a flat-hp cube gets a moment to show what he is first
+function pitSign(sign, tag, cube) {
+  const t = run.holeTrip, now = Date.now();
+  if (sign && !t.sign) {
+    const unsure = cube && !hpIsSize(cube);
+    if (unsure && !t.unsureAt) {
+      t.unsureAt = now;
+      t.at200 = { x: cube.x, z: cube.z, hp: cube.health };
+    }
+    const proof = !unsure ? "his cube's size" : tag ? "his tag" : tauntSince(run.outsideAt) ? "a taunt" : cube.health !== t.at200.hp ? "his hp changing" : Math.hypot(cube.x - t.at200.x, cube.z - t.at200.z) > SPAWN_RADIUS ? "him moving" : null;
+    if (proof || now - t.unsureAt >= PIT_UNSURE_MS) {
+      Object.assign(t, { sign, signAt: t.unsureAt || now, hp: cube ? cube.health : null, leaveAt: now + rand(PIT_LEAVE_MS[0], PIT_LEAVE_MS[1]) });
+      if (unsure) log("PIT", `flat hp ${cube.health}: ${proof ? `sure by ${proof}` : `nothing more in ${PIT_UNSURE_MS / 1000}s, going up anyway`}`);
+    }
+  }
+  return t.sign && now >= t.leaveAt ? t.sign : null;
 }
 
 function spawnSign(cube) {
@@ -1339,7 +1494,7 @@ function findTag() {
     if (e.player || MAGMA.test(e.type || "")) continue;
     const name = strip(e.customName || e.name);
     if (!BAL_TAG.test(name)) continue;
-    const why = PET_TAG.test(name) ? "a pet's tag" : Math.hypot(e.x - player.x(), e.z - player.z()) <= OWN_PET_RADIUS && Math.abs(e.y - player.y()) < 4 ? "floating over you (your pet)" : null;
+    const why = /'s\b/i.test(name) ? "a pet's tag" : REAL_TAG.test(name) ? null : PET_TAG.test(name) ? "a pet's tag" : "unknown level, not acted on";
     if (!why) return e;
     if (run && !run.petTags.includes(name)) {
       run.petTags.push(name);
@@ -1538,29 +1693,41 @@ function yogTick(cube) {
   return true;
 }
 
+// the wait's look: near his spawn, never the exact same angle again. 11-22 07:52 the camera sat on one angle for 117 of
+// 140s, and aimAt sent the same rotation again every tick it was idle
+const LOOK_LOST = 6;
+const LOOK_AGAIN_MS = 1500;
+const bell = () => (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
+const restOffset = (r) => ({ x: bell() * r, y: bell() * r * 0.6, z: bell() * r });
+function restAt(base, spread, shiftMs) {
+  const now = Date.now();
+  if (!run.rest || now >= run.rest.until) run.rest = { o: restOffset(spread), until: now + rand(shiftMs[0], shiftMs[1]), fresh: true };
+  const o = run.rest.o, p = { x: base.x + o.x, y: base.y + o.y, z: base.z + o.z };
+  const moved = run.rest.fresh || !run.aim || Math.hypot(p.x - run.aim.x, p.y - run.aim.y, p.z - run.aim.z) > REAIM_MOVE;
+  if (!moved && (rotation.generalIsRotating() || lookError(run.aim) < LOOK_LOST || now - (run.restSentAt || 0) < LOOK_AGAIN_MS)) return;
+  run.rest.fresh = false;
+  run.restSentAt = now;
+  rotation.generalRotateToVec(p.x, p.y, p.z);
+  run.aim = p;
+}
+
 function waitLook(c) {
   const bal = aimPoint(c || balSpawn);
-  const now = Date.now();
-  const calm = !c || sizeOf(c.health) < fullSize - 4;
-  if (!run.glanceAt) run.glanceAt = now + rand(4000, 12000);
-  // off by default (user 11-23): no glances, eyes stay on his spawn
-  if (!lookAround.value) {
-    run.glance = null;
-    return aimAt(bal);
+  if (c && sizeOf(c.health) >= fullSize - 4) return aimAt(bal);
+  restAt(bal, 1.8, [20000, 90000]);
+}
+
+// down the hole: up at his spawn. straight over us there's no yaw to it, so it's pushed out the way we face
+function holeLook() {
+  const me = player.pos();
+  let dx = balSpawn.x - me.x, dz = balSpawn.z - me.z;
+  const flat = Math.hypot(dx, dz);
+  if (flat < 1.5) {
+    if (run.holeFace == null) run.holeFace = player.yaw() * Math.PI / 180;
+    dx = -Math.sin(run.holeFace) * 2.5;
+    dz = Math.cos(run.holeFace) * 2.5;
   }
-  if (calm && !run.glance && now >= run.glanceAt) {
-    const others = entity.players(FIGHT_PLAYERS_RADIUS);
-    const other = others.length && Math.random() < 0.6 ? others[Math.floor(Math.random() * others.length)] : null;
-    run.glance = {
-      p: other ? { x: other.x, y: other.y + 1.5, z: other.z } : { x: bal.x + rand(-7, 7), y: bal.y + rand(-1, 3), z: bal.z + rand(-7, 7) },
-      until: now + rand(500, 1400),
-    };
-    log("WAIT", `glancing at ${other ? other.name : "the cave"}`);
-  } else if (run.glance && (!calm || now >= run.glance.until)) {
-    run.glance = null;
-    run.glanceAt = now + rand(4000, 12000);
-  }
-  aimAt(run.glance ? run.glance.p : bal);
+  restAt({ x: me.x + dx, y: balSpawn.y + 1, z: me.z + dz }, 0.9, [15000, 60000]);
 }
 
 // bal's hp is always size^2 up to 784; anything bigger, or ruled out before, is another magma cube (a yog)
@@ -1911,7 +2078,45 @@ function checkDud(cube) {
 
 // finds and tracks his cube and reads his phase off each hp step; from the wait too, and on the way in (travel,
 // loadout swap) as soon as his cube loads, so the governor hears he's dead or growing before we're even there
+function setState(name, source) {
+  const now = Date.now();
+  if (balState.name === name) return;
+  const age = (k) => (signAt[k] ? `${k} ${((now - signAt[k]) / 1000).toFixed(0)}s` : null);
+  log("STATE", `${balState.name} -> ${name} (${source}) after ${balState.since ? ((now - balState.since) / 1000).toFixed(1) : "?"}s; last seen: ${["cube", "tag", "shake", "particles", "taunt"].map(age).filter(Boolean).join(", ") || "nothing"}`);
+  balState = { name, source, since: now };
+}
+
+// on his spawn block or under his own tag; a lone flat cube roaming nearby isn't sure to be him
+const trusted = (cube, tag) => (balSpawn && Math.hypot(cube.x - balSpawn.x, cube.z - balSpawn.z) <= SNAP_SPAWN_RADIUS) || (!!tag && Math.hypot(cube.x - tag.x, cube.z - tag.z) <= TAG_CUBE_RADIUS);
+
+function readState(tag, cube) {
+  const now = Date.now();
+  const shake = chat.filter((c) => SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text)).pop();
+  const taunt = chat.filter((c) => BAL_TAUNT.test(c.text)).pop();
+  const seen = spawnParticles.filter(isSignature).pop();
+  Object.assign(signAt, shake && { shake: shake.at }, taunt && { taunt: taunt.at }, seen && { particles: seen.at }, tag && { tag: now }, cube && { cube: now });
+  if (cube) {
+    if (run.snapAt && now - run.snapAt < SNAP_HOLD_MS) return setState("dead", "snapped onto his spawn");
+    if (run.phase === "dead" && cube.health > DORMANT_HP) return setState("dead", "shrinking");
+    if (cube.health <= DORMANT_HP) return setState("dormant", `hp ${cube.health}`);
+    if (!hpIsSize(cube)) return setState(run.step === "fight" ? "up" : "size unknown", `flat hp ${cube.health}`);
+    if (run.step === "fight" || sizeOf(cube.health) >= Math.min(START_SIZE, fullSize)) return setState("up", `hp ${cube.health}`);
+    return setState(run.roseAt && now - run.roseAt < 5000 ? "growing" : "present", `hp ${cube.health}`);
+  }
+  const sign = tag ? "his tag" : [["particles", seen], ["shake", shake]].filter(([, q]) => q && now - q.at < DUD_LOOK_MS).map(([k]) => k)[0];
+  setState(sign ? "signs, no cube" : "absent", sign || "nothing of him");
+}
+
 function trackBal() {
+  const got = lockBal();
+  attrChanged = false;
+  readState(got.tag, got.cube);
+  // the hole trips start over once he's really been seen, but not while one is still deciding
+  if (got.cube && trusted(got.cube, got.tag) && run.step !== "outside" && (pit.trips || pit.endAt)) resetPit("his cube is up here");
+  return got;
+}
+
+function lockBal() {
   // his tag only loads close up; once his cube is known it's tracked by id at any range
   const tag = findTag();
   let cube = balCubeId >= 0 ? entity.byId(balCubeId) : null;
@@ -2038,7 +2243,8 @@ const STEPS = {
     const c = run.cubeId >= 0 ? entity.byId(run.cubeId) : null;
     const hunting = yogTick(c);
     if (!hunting && (c || balSpawn)) waitLook(c);
-    if (run.stepTicks % 5 !== 1) return;
+    if (!run.ledgeAt) run.ledgeAt = Date.now();
+    if (run.stepTicks % 5 !== 1 && !attrChanged) return;
     const { tag, cube } = trackBal();
     checkDud(cube);
     if (cube) {
@@ -2075,7 +2281,7 @@ const STEPS = {
       if (cube.health > DORMANT_HP && bigEnough && !dying && (roaming || steady || full)) {
         run.fightHp = cube.health;
         log("BOSS", `up: hp ${cube.health}, ${roaming ? `roaming at ${fmt(cube)}` : full ? `full size ${fullSize}` : `steady for ${((Date.now() - run.hpAt) / 1000).toFixed(1)}s`}`);
-        run.fightAt = Date.now();
+        Object.assign(run, { fightAt: Date.now(), ledgeAt: 0 });
         return enter("fight");
       }
       if (run.ldOwed) return owedLoadout("wait", cube.health <= DORMANT_HP ? "he's dormant" : dying ? "he was just killed" : `he's at hp ${cube.health}, not up yet`);
@@ -2083,23 +2289,12 @@ const STEPS = {
       else if (run.stepTicks % 100 === 1) log("BOSS", `Bal at hp ${cube.health}${dying ? ", snapped onto his spawn (killed), waiting for the respawn" : bigEnough ? "" : `, under size ${START_SIZE}: not starting the fight`}`);
       return;
     }
-    const recent = spawnParticles.filter((q) => isSignature(q) && Date.now() - q.at <= PIT_AFTER_MS + 2000);
-    if (balSpawn && recent.length && Date.now() - recent[0].at >= PIT_AFTER_MS && Date.now() - (run.pitAt || 0) > PIT_RETRY_MS) {
-      return goPit(`particles at his spawn for ${((Date.now() - recent[0].at) / 1000).toFixed(1)}s (${particleSummary(recent[0].at)}) and no cube`);
-    }
-    const quietSince = Math.max(run.stepAt, run.pitAt || 0);
-    const heard = chat.some((c) => c.at >= quietSince && SHAKE_LINE.test(c.text) && !PLAYER_LINE.test(c.text));
-    const seen = spawnParticles.some((q) => isSignature(q) && q.at >= quietSince);
-    // only with a real way out of Khazad-dûm (his spawn block itself never brought him, user 11-14), twice a run at most
-    const wayOut = (hole && !badHoles.has(holeKey(hole))) || waitSpot();
-    if (balSpawn && wayOut && (run.idlePits || 0) < PIT_IDLE_MAX && !tag && !heard && !seen && Date.now() - quietSince > PIT_IDLE_MS && Date.now() - (run.pitAt || 0) > PIT_RETRY_MS) {
-      run.idlePits = (run.idlePits || 0) + 1;
-      return goPit(`nothing of him for ${((Date.now() - quietSince) / 1000).toFixed(0)}s on the ledge (no cube, tag, shake or spawn particles)`);
-    }
+    const down = pitReason(tag);
+    if (down) return goPit(down);
     if (run.ldOwed && !tag && elapsed() >= NO_CUBE_LOADOUT_MS) return owedLoadout("wait", "no Bal yet");
     if (run.stepTicks % 100 === 1) {
       const cubes = Array.from(entity.near(BOSS_SEARCH)).filter((e) => MAGMA.test(e.type || ""));
-      log("WAIT", `no Bal yet: tag=${!!tag}, spawn ${balSpawn ? fmt(balSpawn) : "unknown"}, magma cubes ${cubes.map((e) => `${e.id}@${fmt(e)} hp ${e.health}/${e.maxHealth}`).join(" ") || "none"}`);
+      log("WAIT", `no Bal yet: tag=${!!tag}, spawn ${balSpawn ? fmt(balSpawn) : "unknown"}, magma cubes ${cubes.map((e) => `${e.id}@${fmt(e)} hp ${e.health}/${e.maxHealth}`).join(" ") || "none"}, ${balState.name}, ${cubeHistory()}, ${holePlayers().length} in the hole`);
     }
     // from the first wait: a trip out to the hole and back is still the same wait
     if (!run.waitSince) run.waitSince = run.stepAt;
@@ -2144,14 +2339,23 @@ const STEPS = {
         log("OUTSIDE", `there after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s at ${fmt(player.pos())}`);
       }
     }
-    if (run.outsideThereAt) defendOutside();
+    if (run.outsideThereAt) {
+      const defending = defendOutside();
+      if (!run || run.step !== "outside") return;
+      if (!defending && run.outside.pit) holeLook();
+    }
     if (run.outsideThereAt && outsideCrowd()) return;
-    if (run.stepTicks % 5 !== 1) return;
-    const { cube } = trackBal();
+    if (run.stepTicks % 5 !== 1 && !attrChanged) return;
+    const { tag, cube } = trackBal();
     if (cube) run.outsideSeenAt = Date.now();
     const sign = spawnSign(cube);
-    if (sign) return backIn(sign, false);
-    if (Date.now() - run.outsideAt > OUTSIDE_MAX_MS) {
+    if (run.outside.pit) {
+      const done = pitSign(sign, tag, cube);
+      if (done) return backIn(done, false);
+      if (run.holeTrip.sign) return;
+      if (Date.now() - run.outsideAt > PIT_TRIP_MAX_MS) return backIn(`no sign of him in ${PIT_TRIP_MAX_MS / 1000}s`, false);
+    } else if (sign) return backIn(sign, false);
+    if (!run.outside.pit && Date.now() - run.outsideAt > OUTSIDE_MAX_MS) {
       run.outsideGaveUp = true;
       return backIn(`no spawn in ${OUTSIDE_MAX_MS / 1000}s, waiting on the ledge from now on`, false);
     }
@@ -2160,12 +2364,36 @@ const STEPS = {
       if (!inKhazad()) {
         if (!run.outOfKhazadAt) {
           run.outOfKhazadAt = Date.now();
+          run.goodY = player.y();
+          run.goodSpot = { ...run.outside };
+          run.triedBack = false;
           log("OUTSIDE", `out of Khazad-dûm at ${fmt(player.pos())}, waiting for a sign of him (sidebar: ${Array.from(skyblock.scoreboard()).map((l) => util.stripColor(String(l)).trim()).filter(Boolean).slice(0, 8).join(" | ")})`);
         }
-        if (Date.now() - run.outOfKhazadAt >= PIT_OUT_MS) return backIn(`out of Khazad-dûm for ${PIT_OUT_MS / 1000}s with no sign of him, back to the ledge`, false);
-        return;
+        const t = run.holeTrip, stayed = Date.now() - run.outOfKhazadAt;
+        if (stayed < t.stay) return;
+        const still = holePlayers();
+        if (still.length && stayed < PIT_STAY_MAX_MS) {
+          t.stay = Math.min(PIT_STAY_MAX_MS, stayed + rand(PIT_LONGER_MS[0], PIT_LONGER_MS[1]));
+          log("PIT", `${still.length} still down here after ${(stayed / 1000).toFixed(0)}s: staying to ${(t.stay / 1000).toFixed(0)}s`);
+          return;
+        }
+        return backIn(`out of Khazad-dûm for ${(stayed / 1000).toFixed(1)}s with no sign of him, back to the ledge`, false);
       }
-      if (Date.now() - run.outsideThereAt > OUTSIDE_CHECK_MS) return backIn("the sidebar still says Khazad-dûm here", true);
+      if (Date.now() - run.outsideThereAt > OUTSIDE_CHECK_MS) {
+        khazadSpots.push({ x: player.x(), y: player.y(), z: player.z() });
+        // a spot beside the way out, not the way out itself: back to the one that worked, or its own, once each
+        const own = run.outside.ref || null, back = run.goodSpot || (run.outside.moved && own ? { ...own, pit: run.outside.pit, out: true, ref: own } : null);
+        if (back && !run.triedBack) {
+          run.triedBack = true;
+          if (run.trip) run.trip.stop();
+          log("OUTSIDE", `the sidebar says Khazad-dûm at ${fmt(player.pos())}, over to ${run.goodSpot ? "the spot that was out" : "the hole itself"} at ${fmt(back)}`);
+          // back where it's known to work, nobody stood in us moves us again this trip
+          Object.assign(run, { outside: back, outsideThereAt: 0, trip: null, holeStay: !!run.goodSpot });
+          return;
+        }
+        if (run.outOfKhazadAt) return backIn("in Khazad-dûm again after a move", false);
+        return backIn("the sidebar still says Khazad-dûm here", true);
+      }
       return;
     }
     if (Date.now() - run.outsideSeenAt > OUTSIDE_BLIND_MS) return backIn("his cube doesn't load from here", true);
@@ -2288,9 +2516,9 @@ const STEPS = {
       if (Date.now() - run.clickedAt < CLAIM_RETRY_MS) return;
     }
     if (!run.lookAt) {
-      // the cage is the topaz crystal's box: any barrier of it claims, so take the nearest one in reach
+      // the cage is the topaz crystal's box: any barrier of it claims, so take the one needing the least turn
       const eye = world.eyePos();
-      const pick = crystal.aimFrom(cageBox(), eye);
+      const pick = (!run.claimClicks && crystal.aimFrom(cageBox(), eye, { look: crystal.lookNow() })) || crystal.aimFrom(cageBox(), eye);
       if (pick) {
         run.claim = pick.cell;
         run.claimAim = pick.aim;
@@ -2308,10 +2536,14 @@ const STEPS = {
       return;
     }
     const b = run.claim;
-    if (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS)) return;
     const block = player.mouseOverBlock();
     // only a click with the crosshair on the box gets a reply: every "on nothing" click went unanswered
-    const onIt = block && crystal.inBox(cageBox(), block.x, block.y, block.z) && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier";
+    const settled = Date.now() - run.lookAt >= 100 && (rotation.generalIsDone() || Date.now() - run.lookAt >= CLAIM_LOOK_MS);
+    const onIt = block && crystal.inBox(cageBox(), block.x, block.y, block.z) && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && (settled || crystal.blockOut(block) <= crystal.CLICK_OUT);
+    // the crosshair reaching any of the cage is enough, the turn needn't finish
+    if (!onIt && (Date.now() - run.lookAt < 100 || (!rotation.generalIsDone() && Date.now() - run.lookAt < CLAIM_LOOK_MS))) return;
+    if (onIt && !run.claimReadyAt) run.claimReadyAt = Date.now() + rand(0, 60);
+    if (onIt && Date.now() < run.claimReadyAt) return;
     if (!onIt && Date.now() - run.lookAt < CLAIM_LOOK_MS) {
       if (Date.now() - (run.reaimAt || 0) > 250) {
         run.reaimAt = Date.now();
@@ -2321,6 +2553,8 @@ const STEPS = {
     }
     if (!onIt) log("WARN", `crosshair never landed on the claim block in ${CLAIM_LOOK_MS / 1000}s (on ${block ? `${block.x} ${block.y} ${block.z}` : "nothing"}), clicking anyway`);
     if (!player.leftClick()) return;
+    rotation.generalStopRotation();
+    run.claimReadyAt = 0;
     run.claimClicks = (run.claimClicks || 0) + 1;
     run.clickedAt = Date.now();
     if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
@@ -2357,7 +2591,12 @@ function start() {
     log("SHOOT", `${run.shots} hold(s) from the run before, ${((Date.now() - lastShot.at) / 1000).toFixed(1)}s ago: a death now still counts as ours`);
   }
   run.cloak = cloakSetup();
-  run.ldOwed = loadoutSwap();
+  // a run restarted mid spawn swapped three times with it on already, 9s of a grown bal (11-23 20:23)
+  run.ldOwed = loadoutSwap() && wearing !== loadoutNo(fightLoadout);
+  if (loadoutSwap() && !run.ldOwed) {
+    log("LOADOUT", `fight loadout ${wearing} is on already`);
+    stats.signal({ loadout: loadoutNo(returnLoadout) });
+  }
   stats.begin();
   const bounds = live && live.bounds ? Array.from(live.bounds).join(",") : "null";
   log("SETUP", `cage anchor ${cage.x} ${cage.y} ${cage.z}, Bal detection ${live.x} ${live.y} ${live.z} bounds=${bounds}, stand ${spot.edge.name} edge off ${spot.off}${spot.off !== offPick ? ` (off ${offPick} has a player on it)` : ""}${seen ? ` (Bal at ${fmt(seen)})` : ""} ${fmt(stand)}, `
@@ -2387,7 +2626,14 @@ on("worldLoad", () => {
   dig = [];
   digSaid = false;
   badHoles.clear();
+  khazadSpots.length = 0;
   notBal.clear();
+  resetPit("new lobby");
+  balState = { name: "absent", source: "new lobby", since: 0 };
+  for (const k of Object.keys(signAt)) delete signAt[k];
+  cubesSent.clear();
+  cubePackets.length = heardNear.length = bossEvents.length = 0;
+  lastCubePacket = null;
   if (run) {
     run.noRetry = true;
     finish(false, "world changed");
@@ -2408,6 +2654,7 @@ on("tick", () => {
     watchBal();
     watchHole();
   }
+  readPackets();
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);

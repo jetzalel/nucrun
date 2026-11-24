@@ -36,6 +36,7 @@ const KEY_TRIES = 3;
 const KEY_CONFIRM_MS = 1500;
 const KEY_MOVE_TIMEOUT_MS = 2000;
 const CROSSHAIR_WAIT_MS = 600;
+const WALL_PUSH_AGAIN_MS = 60000;
 const WARP_ARRIVAL = 1.5;
 // green and orange sit just outside the temple's no-teleport border, but standing inside it (at the guardian) the
 // server answers every warp with "You cannot use this item here!". so a failed warp walks WARP_STEP blocks toward the
@@ -77,6 +78,10 @@ const templeRange = (o) => ({
 });
 // the temple itself (no warp range round it): grapple hops only here (user 11-12)
 const inTemple = (o, p) => p.x >= o.x + TEMPLE_BOX.x0 && p.x <= o.x + TEMPLE_BOX.x1 && p.z >= o.z + TEMPLE_BOX.z0 && p.z <= o.z + TEMPLE_BOX.z1;
+// or the game says we're in it: walks coming in west of the box (11-23 m101DT, up to 37 west of the guardian) were in the
+// temple 13s before a hop was looked for
+const HOPS_NEAR = 100;
+const hopsAllowed = (o, p) => inTemple(o, p) || (temple.inside() && Math.hypot(p.x - o.x, p.z - o.z) <= HOPS_NEAR);
 const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
@@ -341,6 +346,25 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     return flatDist(p, { x: orange.x + 0.5, z: orange.z + 0.5 }) <= ORANGE_CORRIDOR && p.y < orange.y + ORANGE_CORRIDOR_ABOVE;
   }
 
+  // started inside the skip's wall: no walk or warp plan starts from there (48s of tries, 11-23 21:43). still mounted
+  // the skip pushes on, once; loose or stuck again, the run ends at once and the governor warps out
+  let wallPushAt = 0;
+  function wallRecovery(wp) {
+    const how = skip.inWall ? skip.inWall(wp) : null;
+    if (!how) return false;
+    if (how === "riding" && Date.now() - wallPushAt > WALL_PUSH_AGAIN_MS && player.fishingRodSlot() >= 0) {
+      wallPushAt = Date.now();
+      say("still mounted in the skip's wall, pushing on");
+      if (!stats.active()) stats.begin();
+      stats.end(true, "handed to the skip");
+      onEnd(true);
+      skip.resume(wp);
+      return true;
+    }
+    finishEarly(`stuck in the skip's wall (${how === "riding" ? "the push didn't get through" : "not mounted"}), warping out`);
+    return true;
+  }
+
   function skipKeyIfDoorOpen(where) {
     const seen = doorState(run.origin);
     if (seen === "closed") doorOpenedAt = 0;
@@ -415,7 +439,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           grapple: createGrapple,
           aimAt: () => entranceAim(o),
           grappleGuardian: () => run.origin,
-          grappleWithin: (p) => inTemple(o, p),
+          grappleWithin: (p) => hopsAllowed(o, p),
           // the temple walk can't make the 12-18 b/s that sends travel looking past a slow kept route (00:46: the
           // fresh look looped on a ledge and two trips failed); the every-5th-use look still runs
           slowExplore: false,
@@ -457,7 +481,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         const started = d <= GUARDIAN_REACH || walk(target, { arrivalRange: GUARDIAN_REACH - 0.5, endLook: { x: g.x, y: g.y + 1.5, z: g.z } });
         tracer.log("GUARDIAN", `${g.id}:"${util.stripColor(g.name || "")}" at ${fmt(g)}, walking from ${d.toFixed(1)} blocks, started=${started}`);
         if (!started) return finish(false, "no path to the door guardian");
-        run.hops = createGrapple({ log: tracer.log, aimAt: () => entranceAim(run.origin), guardian: () => run.origin, within: (p) => inTemple(run.origin, p) });
+        run.hops = createGrapple({ log: tracer.log, aimAt: () => entranceAim(run.origin), guardian: () => run.origin, within: (p) => hopsAllowed(run.origin, p) });
         return;
       }
       if (run.hops && run.walk) {
@@ -718,6 +742,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
       if (run || locating || grabbing || movingKey) return;
       const wp = getWaypoints();
       tracer.start("jungle run", wp ? wp.red : null);
+      if (wp && wallRecovery(wp)) return;
       // the grab comes before anything moves; the stats go live for it, so a start after it skips it
       if (opts.grab && opts.grab.on() && !stats.active()) {
         const gr = opts.grab;

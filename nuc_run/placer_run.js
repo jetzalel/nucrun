@@ -50,9 +50,20 @@ const AIM_INSET = 0.3;
 const STAND_ARRIVAL = 1.2;
 const WALK_TIMEOUT_MS = 12000;
 const CLICK_TRIES = 3;
-const CONFIRM_MS = 1500;
-const CROSSHAIR_WAIT_MS = 500;
-const AFTER_PLACE_MS = [150, 300];
+const CONFIRM_MS = [1400, 2300];
+const CROSSHAIR_WAIT_MS = [400, 900];
+// [usual, least, most] for tailed(): after a placement, and from the crosshair landing to the click
+const AFTER_PLACE_MS = [70, 30, 300];
+const REACT_MS = [25, 0, 120];
+// steps run on in the same tick (a tick was lost at each: 11-23 0.1s landed -> aim, 0.15s placed -> next warp)
+const SAME_TICK = /^(next|warp|click)$/;
+// the spot on the roof needing the least turn from where we look (11-23: far ones took 0.54s median, one 1.00s)
+const AIM_REACH = 3.75;
+const AIM_MAX_PITCH = 72;
+const AIM_EDGE = 0.14;
+const AIM_SAMPLES = 3;
+// any of those within this much turn of the least
+const AIM_NEAR_DEG = 4;
 // see walk() / walkFailed()
 const WALK_SETTLE_MS = 250;
 const WALK_RETRIES = 1;
@@ -74,6 +85,12 @@ const UNCOLLECTED = /find this crystal/i;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
+// mostly near `mid`, now and then a good deal longer, never under `min`
+const tailed = (mid, min, max) => {
+  const spread = (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
+  const slow = Math.random() < 0.07 ? rand(1.8, 4) : 1;
+  return Math.max(min * rand(1, 1.15), Math.min(max, mid * Math.exp(spread * 0.9) * slow));
+};
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
@@ -119,6 +136,14 @@ function findSlots() {
       ids: mine.map((e) => e.id), text, uncollected: UNCOLLECTED.test(text),
     };
   });
+}
+
+// its roof has loaded: a placer started right after a warp skipped two boxes that weren't there yet (11-23 20:18)
+const BOX_LOAD_MS = 2000;
+function boxLoaded(s) {
+  const b = s.box, y = b.max.y - 1;
+  for (let x = b.min.x; x < b.max.x; x += 2) for (let z = b.min.z; z < b.max.z; z += 2) if (world.blockAt(x, y, z) === "minecraft:barrier") return true;
+  return false;
 }
 
 // where to etherwarp for a slot: an open floor block outside its box, eyes within LAND_REACH of it, nearest the
@@ -195,8 +220,8 @@ function aimPoint(s, spot) {
 }
 
 // the first barrier of the slot along the line from your eyes to its aim point, as the crosshair will meet it
-function aimedBarrier(s, spot) {
-  const eye = world.eyePos(), a = aimPoint(s, spot);
+function aimedBarrier(a) {
+  const eye = world.eyePos();
   const dx = a.x - eye.x, dy = a.y - eye.y, dz = a.z - eye.z, len = Math.hypot(dx, dy, dz);
   for (let t = 0; t <= Math.min(len, CLICK_REACH + 1); t += 0.05) {
     const x = Math.floor(eye.x + dx / len * t), y = Math.floor(eye.y + dy / len * t), z = Math.floor(eye.z + dz / len * t);
@@ -205,6 +230,34 @@ function aimedBarrier(s, spot) {
     if (world.isSolid({ x, y, z })) return null;
   }
   return null;
+}
+
+// null when nothing on the roof is in reach (stood beside the box): aimPoint's nearest point then
+function nearestAim(s) {
+  const b = s.box, eye = world.eyePos(), y = b.max.y - 1;
+  if (eye.y < b.max.y) return null;
+  const found = [];
+  for (let x = Math.max(b.min.x, Math.floor(eye.x - AIM_REACH)); x <= Math.min(b.max.x - 1, Math.floor(eye.x + AIM_REACH)); x++) {
+    for (let z = Math.max(b.min.z, Math.floor(eye.z - AIM_REACH)); z <= Math.min(b.max.z - 1, Math.floor(eye.z + AIM_REACH)); z++) {
+      for (let i = 0; i < AIM_SAMPLES; i++) {
+        const p = { x: x + rand(AIM_EDGE, 1 - AIM_EDGE), y: b.max.y - 0.02, z: z + rand(AIM_EDGE, 1 - AIM_EDGE) };
+        const dx = p.x - eye.x, dz = p.z - eye.z, flat = Math.hypot(dx, dz);
+        if (Math.hypot(flat, p.y - eye.y) > AIM_REACH) continue;
+        const pitch = Math.atan2(eye.y - p.y, flat) * 180 / Math.PI;
+        if (pitch > AIM_MAX_PITCH) continue;
+        const yaw = Math.abs((((Math.atan2(-dx, dz) * 180 / Math.PI - player.yaw()) % 360) + 540) % 360 - 180);
+        found.push({ p, x, z, turn: Math.hypot(yaw, pitch - player.pitch()) });
+      }
+    }
+  }
+  found.sort((f, g) => f.turn - g.turn);
+  const good = [];
+  for (const f of found) {
+    if (good.length && f.turn > good[0].turn + AIM_NEAR_DEG) break;
+    const hit = aimedBarrier(f.p);
+    if (hit && hit.x === f.x && hit.y === y && hit.z === f.z) good.push({ ...f, hit });
+  }
+  return good.length ? good[Math.floor(Math.random() * good.length)] : null;
 }
 
 const eyeReach = (s) => boxDist(s.box, world.eyePos());
@@ -240,6 +293,15 @@ module.exports = function createRunner(tracer, onEnd) {
   function say(msg) {
     script.chat(`§dCrystal Placer: §f${msg}`);
     tracer.log("RUN", msg);
+  }
+
+  // everything about a click the server didn't answer (11-23: 2 of 26, no reason found)
+  function logNoReply(s) {
+    const c = run.lastClick;
+    if (!c) return;
+    run.lastClick = null;
+    const heard = tracer.chatSince(run.clickedAt, /^(?![\d,]+\/[\d,]+ ).*\S/);
+    tracer.log("NOREPLY", `${s.name} #${run.tries}: block ${c.block.x} ${c.block.y} ${c.block.z} ${c.blockOut.toFixed(2)} out, box ${c.out.toFixed(2)} out, ${c.turning ? "mid turn" : "turn done"} ${c.sinceAim}ms after the aim, ${c.sinceLand}ms after landing, look ${c.yaw.toFixed(1)}/${c.pitch.toFixed(1)}, ${c.ground ? "on ground" : "in the air"}, label "${s.text || "none"}", first chat since: ${heard ? `"${heard.text}"` : "none"}`);
   }
 
   function release() {
@@ -391,6 +453,14 @@ module.exports = function createRunner(tracer, onEnd) {
         };
         run.todo.sort((a, b) => step(a) - step(b));
       }
+      if (!boxLoaded(run.slots[run.todo[0]])) {
+        if (!run.loadAt) {
+          run.loadAt = Date.now();
+          tracer.log("SLOT", `${run.slots[run.todo[0]].name}: no barrier of its roof loaded yet, waiting`);
+        }
+        if (Date.now() - run.loadAt < BOX_LOAD_MS) return;
+      }
+      run.loadAt = 0;
       run.current = run.todo.shift();
       run.lastAngle = ringAngle(run.slots[run.current]);
       run.tries = 0;
@@ -429,6 +499,7 @@ module.exports = function createRunner(tracer, onEnd) {
       if (run.stepTicks === 1) tracer.log("WARP", `to ${label(s)}: ${l.roof ? "roof" : "floor"} landing (${l.x}, ${l.y}, ${l.z}) ${world.blockAt(l.x, l.y, l.z)}, eyes ${l.reach.toFixed(1)} from the box, from ${fmt(player.pos())}`);
       if (walker.ether.pathfindTo(l.x, l.y, l.z)) {
         walker.ether.stop();
+        run.landedAt = Date.now();
         tracer.log("WARP", `landed at ${fmt(player.pos())}, eyes ${eyeReach(s).toFixed(1)} from ${label(s)}'s box`);
         return enter("click");
       }
@@ -488,7 +559,7 @@ module.exports = function createRunner(tracer, onEnd) {
         if (placed) {
           run.placed.push(s.name);
           tracer.log("PLACE", `${s.name} placed after ${run.tries} click(s): "${placed.text}"`);
-          run.nextAt = Date.now() + skewed(AFTER_PLACE_MS[0], AFTER_PLACE_MS[1]);
+          run.nextAt = Date.now() + tailed(...AFTER_PLACE_MS);
           return enter("pause");
         }
         const already = tracer.chatSince(run.clickedAt, ALREADY);
@@ -499,28 +570,44 @@ module.exports = function createRunner(tracer, onEnd) {
         }
         const notFound = tracer.chatSince(run.clickedAt, NOT_FOUND);
         if (notFound) return skip(`not collected yet ("${notFound.text}")`, true);
-        if (Date.now() - run.clickedAt < CONFIRM_MS) return;
+        if (Date.now() - run.clickedAt < run.confirmMs) return;
+        logNoReply(s);
       }
       if (run.tries >= CLICK_TRIES) return skip(`no reply after ${run.tries} clicks (label: "${s.text || "none"}")`);
       // never click with the aspect of the void in hand: a right click there tries to warp
-      if (!holdHarmless()) return;
+      const crosshair = () => {
+        const b = player.mouseOverBlock();
+        return b && world.blockAt(b.x, b.y, b.z) === "minecraft:barrier" && inSlotBox(b, s) ? b : null;
+      };
+      if (!run.aimedAt && run.stepTicks > 1 && crosshair()) {
+        const b = crosshair(), eye = world.eyePos();
+        run.target = { ...b, d: Math.hypot(b.x + 0.5 - eye.x, b.y + 0.5 - eye.y, b.z + 0.5 - eye.z) };
+        Object.assign(run, { aimAt: { x: b.x + 0.5, y: b.y + 0.5, z: b.z + 0.5 }, reactAt: 0, crossWait: CROSSHAIR_WAIT_MS[0], aimStartAt: Date.now(), aimedAt: Date.now() });
+        tracer.log("AIM", `${s.name}: crosshair already on its box`);
+      }
+      // turns and swaps at once: the turn starts on the landing tick
       if (!run.aimedAt) {
-        run.target = aimedBarrier(s, run.spot);
+        // the last try goes back to the plain point
+        const aim = run.missedAims < CLICK_TRIES - 1 ? nearestAim(s) : null;
+        run.aimAt = aim ? aim.p : aimPoint(s, run.spot);
+        run.target = aim ? aim.hit : aimedBarrier(run.aimAt);
         if (!run.target || run.target.d > CLICK_REACH) {
           if (run.reapproached || !run.spot) return skip(`no barrier of its box in reach from ${fmt(player.pos())}`);
           run.reapproached = true;
           tracer.log("WARN", `no barrier of ${label(s)} in reach from ${fmt(player.pos())}, walking to the landing spot`);
           return enter("walkTo");
         }
-        run.aimAt = aimPoint(s, run.spot);
+        Object.assign(run, { reactAt: 0, aimStartAt: Date.now(), crossWait: rand(CROSSHAIR_WAIT_MS[0], CROSSHAIR_WAIT_MS[1]) });
         rotation.generalRotateToVec(run.aimAt.x, run.aimAt.y, run.aimAt.z);
         run.aimedAt = Date.now();
-        tracer.log("AIM", `${s.name}: aiming at ${fmt(run.aimAt)} on its box, expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
+        tracer.log("AIM", `${s.name}: aiming at ${fmt(run.aimAt)} on its box${aim ? ` (${aim.turn.toFixed(0)} deg)` : ""}, expecting barrier ${run.target.x} ${run.target.y} ${run.target.z}`);
+        holdHarmless();
         return;
       }
-      if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
-      const block = player.mouseOverBlock();
-      const onIt = !!block && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && inSlotBox(block, s);
+      if (!holdHarmless()) return;
+      const block = player.mouseOverBlock(), onIt = !!crosshair();
+      // the crosshair reaching any of its box is enough, the turn needn't finish
+      if (!onIt && !rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
       const me = player.pos(), on = onIt ? null : others().find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TAKEN && Math.abs(pl.y - me.y) < CROWD_DY);
       if (on) {
         if (!run.crowdSince) {
@@ -541,8 +628,12 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       if (run.crowdSince) tracer.log("CROWD", "nobody on our spot any more, staying");
       run.crowdSince = 0;
-      if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (!onIt && Date.now() - run.aimedAt < run.crossWait) return;
+      if (onIt && !run.reactAt) run.reactAt = Date.now() + tailed(...REACT_MS);
+      if (onIt && Date.now() < run.reactAt) return;
       if (onIt && !player.leftClick()) return;
+      // an unfinished turn would fight the next warp's
+      if (onIt) rotation.generalStopRotation();
       run.aimedAt = 0;
       if (!onIt) {
         run.missedAims++;
@@ -552,6 +643,9 @@ module.exports = function createRunner(tracer, onEnd) {
       }
       run.tries++;
       run.clickedAt = Date.now();
+      run.confirmMs = rand(CONFIRM_MS[0], CONFIRM_MS[1]);
+      const eyeAt = world.eyePos();
+      run.lastClick = { block, out: boxDist(s.box, eyeAt), blockOut: Math.hypot(...["x", "y", "z"].map((k) => Math.max(block[k] - eyeAt[k], 0, eyeAt[k] - block[k] - 1))), turning: !rotation.generalIsDone(), sinceAim: Date.now() - run.aimStartAt, sinceLand: run.landedAt ? Date.now() - run.landedAt : -1, yaw: player.yaw(), pitch: player.pitch(), ground: player.onGround() };
       tracer.log("CLICK", `${s.name} #${run.tries} left click on barrier ${block.x} ${block.y} ${block.z} (${run.target.d.toFixed(1)} from the eye) from ${fmt(player.pos())}, held slot ${run.handSlot + 1}, label "${s.text || "none"}"`);
     },
 
@@ -679,8 +773,12 @@ module.exports = function createRunner(tracer, onEnd) {
     tick() {
       if (!run) return;
       if (player.health() < 10) return finish(false, "health low");
-      run.stepTicks++;
-      STEPS[run.step]();
+      for (let i = 0; i < 4 && run; i++) {
+        const was = run.step;
+        run.stepTicks++;
+        STEPS[was]();
+        if (!run || run.step === was || !SAME_TICK.test(run.step)) return;
+      }
     },
 
     abort(reason) {

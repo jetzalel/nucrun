@@ -21,8 +21,16 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
   loadout through Polinex's native `helper.loadout` swap, and swaps to the return loadout after Bal dies, before
   the claim. Each swap waits for the helper's completion; a failed swap stops the run. The veil is left to expire
   before the return swap, since toggling it could switch it on again. `LOADOUT` lines.
-- **Look Around While Waiting** (off by default, user 11-23): on, the wait glances at nearby players or around the
-  cave every 4-12 s while he's small (`WAIT glancing`); off, it keeps looking at his spawn the whole wait.
+- **The wait's look** (user 11-23): eyes stay on his spawn, off its exact middle by a random bit that moves every
+  20-90s; one rotation per target, no glances at players or the cave. Down the hole it looks up at his spawn.
+- **Hole trips** (user 11-23): down the hole under his spawn with no cube of his in sight, on a player within 4 of it for 4-8s,
+  a shake 6-10s old, his spawn particles, or 20-45s of nothing. Stays 45-75s (longer while players are down there,
+  150s at most); the next trip on nothing waits longer each time (25-40s, 50-75s, 75-110s), no cap, 10-20s between any
+  two. Counted per lobby, through macro restarts, back to 0 once his cube is seen from the ledge. Never after he grew
+  in the last 30s. `PIT` lines say each trip's trigger, stay, players, first sign, hp and result.
+- **Tags**: only `[Lv263]` or a ❤ is him; `[Lv100] Bal` is a pet; any other level is logged (`TAG`) and not acted on.
+- **State**: `STATE` lines (absent / signs, no cube / dormant / growing / present / size unknown / up / dead) with the
+  source and how old each sign is. `PKT` his cube sent or removed by the server, `SIGNS` sounds and boss bar (log only).
 - **Kill Yogs While Waiting** (off by default, user 11-22): while the run waits for Bal (dormant, the shake line,
   his spawn particles, and while he grows on his spawn) and nothing else is left to do, it aims at the nearest visible
   yog within 40 blocks (a magma cube with more hp than Bal can have) and holds right click with the bow. While he

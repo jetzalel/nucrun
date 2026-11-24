@@ -558,6 +558,7 @@ governor = createGovernor({
   structures: () => Array.from(skyblock.chStructures()),
   tablist: () => Array.from(skyblock.tablist()),
   sendCommand: (c) => player.sendCommand(c),
+  health: () => player.health(),
   store: govStore,
   modules,
   balTimer,
@@ -794,6 +795,12 @@ globalThis.__nucBalAlone = () => {
   if (!st) return false;
   if (st.balStaying) return true;
   return st.crystals.every((c) => c.key === "bal" || c.state === "done" || c.state === "found" || c.state === "placed");
+};
+
+// shared travel asks this: which areas are worth planning ahead to, and whether to keep recording terrain
+globalThis.__nucAreasLeft = () => {
+  const st = governor && governor.running() ? governor.status() : null;
+  return st ? st.crystals.filter((c) => c.state === "left" || c.state === "current").map((c) => c.key) : null;
 };
 
 // Session Limit (user 11-22): a session is one macro start; at the first loop end past the hours it stops with a summary

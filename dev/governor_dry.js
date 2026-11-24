@@ -24,6 +24,7 @@ const LOBBY = [
 ];
 const AREA = { jungle: LOBBY[0], precursor: LOBBY[1], divan: LOBBY[2], goblin: LOBBY[4], bal: LOBBY[5], placer: NUC };
 const SPEED = 14;
+const dist3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 
 function run(scenario) {
   const out = [];
@@ -38,6 +39,7 @@ function run(scenario) {
   const store = {};
   const chatQ = [];
   let gov = null;
+  let hurtAt = 0;
   const emit = (key, ev) => gov.onRunEvent(key, ev);
 
   // a fake module: travels at SPEED to its area, works `work` seconds, ends ok (or as the scenario says)
@@ -57,6 +59,7 @@ function run(scenario) {
       stop() {
         if (!live) return;
         live = null;
+        if (key === "bal") fakeModule.leftOnce = true;
         emit(key, { type: "end", title, ok: false, reason: "toggled off" });
       },
       enabled: () => !!live,
@@ -68,6 +71,14 @@ function run(scenario) {
           live.arriveAt += 6000;
           live.step = "travel";
           emit(key, { type: "step", title, step: "travel" });
+        }
+        // on the way: a straight line. stuckleg: the first straight leg to precursor has no route and stands where it is
+        if (live.step === "travel" && !live.from) live.from = { ...pos, at: now };
+        const noRoute = scenario === "stuckleg" && key === "precursor" && dist3(live.from, NUC) > 30;
+        if (noRoute) return;
+        if (live.step === "travel" && now < live.arriveAt && key !== "placer") {
+          const f = Math.min(1, (now - live.from.at) / Math.max(1, live.arriveAt - live.from.at)), to = AREA[key];
+          pos = { x: live.from.x + (to.x - live.from.x) * f, y: live.from.y + (to.y - live.from.y) * f, z: live.from.z + (to.z - live.from.z) * f };
         }
         if (live.step === "travel" && now >= live.arriveAt) {
           pos = { ...AREA[key] };
@@ -108,9 +119,22 @@ function run(scenario) {
           emit(key, { type: "step", title, step: "fight" });
           return;
         }
+        // baldormant: no reading of him at all; two hole trips, 25s and 60s in, 10s each, and still nothing
+        if (scenario === "baldormant" && key === "bal" && !fakeModule.tripped && (live.step === "wait" || live.step === "outside")) {
+          const t = now - live.workAt, want = (t >= 25000 && t < 35000) || (t >= 60000 && t < 70000) ? "outside" : "wait";
+          if (live.step !== want) { live.step = want; emit(key, { type: "step", title, step: want }); }
+          if (t >= 75000) fakeModule.tripped = true;
+          if (live.step === "outside") return;
+        }
+        // balgrown: he's nearly full when his first reading comes
+        if (scenario === "balgrown" && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
+          fakeModule.balRead = true;
+          emit(key, { type: "signal", title, bal: "grow", size: 24, startAt: now - 23000, fullAt: now + 2000 });
+        }
         if (key === "bal" && live.step === "wait") {
           if (scenario === "stuckbal") return;
-          if (now < timer.fightableAt() - 20000 || (scenario === "baldormant" && !live.fought && now - live.workAt < 40000)) return;
+          if (scenario === "balgrown" && now - live.workAt < 3000) return;
+          if (now < timer.fightableAt() - 20000 || ((scenario === "baldormant" || scenario === "balnotrip") && !live.fought && !fakeModule.leftOnce && now - live.workAt < 120000)) return;
           live.step = "fight";
           live.workAt = now;
           emit(key, { type: "step", title, step: "fight" });
@@ -213,6 +237,7 @@ function run(scenario) {
     notify: (m) => out.push(`NOTIFY ${m}`),
     pos: () => pos,
     onGround: () => true,
+    health: () => (hurtAt ? Math.max(1, 40 - (now - hurtAt) / 400) : 40),
     inHollows: () => !((scenario === "tabflicker" && now >= 1_020_000 && now < 1_021_000) || (scenario === "lefthollows" && now >= 1_020_000)),
     structures: () => LOBBY,
     tablist: () => tab,
@@ -220,6 +245,9 @@ function run(scenario) {
       out.push(`FAKE /${c}`);
       if (scenario === "warplocked") return chatQ.push("You haven't unlocked this fast travel destination!");
       if (scenario === "warpdropped" && !dropped) return void (dropped = true);
+      // warphurt: the first warp says Warping... but leaves us suffocating (the skip's wall)
+      if (scenario === "warphurt" && !dropped) { dropped = true; hurtAt = now; return void chatQ.push("Warping..."); }
+      hurtAt = 0;
       chatQ.push("Warping...");
       warpUntil = now + 3000;
     },
@@ -244,7 +272,7 @@ function run(scenario) {
   if (scenario === "stuckbal") tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["stuckbal", "baldormant", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["stuckbal", "balnotrip", "baldormant", "balgrown", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();

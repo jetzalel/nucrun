@@ -474,6 +474,10 @@ const SAME_SPOT = 5;
 const BARE_HOP = 100;
 // work per tick for the scans and the terrain search (the old column scan froze the game 150-230ms in one go)
 const SLICE_MS = 6;
+// the terrain search a trip stands waiting on gets more, searches nobody waits on get less
+const WAIT_SLICE_MS = 8;
+const IDLE_SLICE_MS = 3;
+const PREFETCH_MAX_MS = 4500;
 // the terrain search runs while we stand still waiting on it: past this it takes the best it has (it ran 8.6s, 11-02)
 const TERRAIN_MAX_MS = 1500;
 // a walk this much longer than the straight line is the long way round (11-02: an 81 node walk from 99 out went to
@@ -970,6 +974,7 @@ on("worldLoad", () => {
   PRE.paths.length = 0;
   PRE.tried = {};
   PRE.job = null;
+  PRE.settleUntil = Date.now() + AHEAD_SETTLE_MS;
 });
 
 // terrain search paths kept for the lobby, shared by every module's copy: every trip from the nucleus stood ~1.5s
@@ -985,7 +990,7 @@ const COARSE_KEPT_MAX = 30;
 const SNAG_START_CLEAR = 3;
 const SNAG_GOAL_CLEAR = 4;
 const AHEAD_STARTS = [{ x: 513.5, y: 106, z: 526.5 }, { x: 513.5, y: 106, z: 551.5 }];
-const AHEAD_AREAS = [/jungle temple/i, /precursor/i, /yolkar|goblin king|^king\b/i, /^mines of divan$/i, /^bal$/i];
+const AHEAD_AREAS = [["jungle", /jungle temple/i], ["precursor", /precursor/i], ["goblin", /yolkar|goblin king|^king\b/i], ["divan", /^mines of divan$/i], ["bal", /^bal$/i]];
 // a path planned ahead heads the first leg of a trip to a goal this close to its scanner point (the jungle guardian
 // is ~43 from it); later legs search toward the real goal
 const AHEAD_GOAL_SLACK = 60;
@@ -996,6 +1001,19 @@ const AHEAD_IDLE_MS = 1000;
 const AHEAD_CHECK_MS = 5000;
 const AHEAD_NEAR = 30;
 const AHEAD_STILL = 0.3;
+// chunks, polinex's scans and meshing all land in the seconds after a warp or a lobby join (11-23 profile)
+const AHEAD_SETTLE_MS = 8000;
+const AHEAD_WARP = 30;
+const RECORD_IDLE_MS = 60000;
+// areas the governor still has to do, null with no run going; undefined without a governor (a module on its own)
+function areasLeft() {
+  if (typeof globalThis.__nucAreasLeft !== "function") return undefined;
+  if (Date.now() - (PRE.leftAt || 0) >= 1000) {
+    PRE.leftAt = Date.now();
+    PRE.left = globalThis.__nucAreasLeft();
+  }
+  return PRE.left;
+}
 
 // one copy runs it, between trips only, in the same small slices a trip's own search uses
 const aheadToken = {};
@@ -1019,8 +1037,11 @@ function aheadLog(kind, msg) {
 // between runs: no trip lately, by the nucleus, and standing still for a second (a run's work is away from it)
 function betweenRuns(now) {
   const p = player.pos();
+  if (PRE.lastPos && d3(PRE.lastPos, p) > AHEAD_WARP) PRE.settleUntil = now + AHEAD_SETTLE_MS;
+  PRE.lastPos = { x: p.x, y: p.y, z: p.z };
   const was = PRE.stillFrom;
   if (!was || d3(was.p, p) > AHEAD_STILL) PRE.stillFrom = { p: { x: p.x, y: p.y, z: p.z }, at: now };
+  if (now < (PRE.settleUntil || 0)) return false;
   if (now - PRE.tripAt < AHEAD_IDLE_MS || now - PRE.stillFrom.at < AHEAD_IDLE_MS) return false;
   if (skyblock.location() !== "CRYSTAL_HOLLOWS") return false;
   return (PRE.starts || AHEAD_STARTS).some((q) => d3(q, p) <= AHEAD_NEAR);
@@ -1029,11 +1050,22 @@ function betweenRuns(now) {
 function planAhead() {
   const now = Date.now();
   // a search cut off part way waits here and carries on next time
-  if (!betweenRuns(now)) return;
+  const still = betweenRuns(now);
+  if (now >= (PRE.pauseCheckAt || 0)) {
+    PRE.pauseCheckAt = now + AHEAD_CHECK_MS;
+    if (!areasLeft() && terrain.pause(RECORD_IDLE_MS)) aheadLog("recording paused, nothing running");
+  }
+  if (!still) return;
+  const left = areasLeft();
+  if (left === null) return;
+  if (PRE.job && left && !left.includes(PRE.job.area)) {
+    PRE.job.search.cancel();
+    PRE.job = null;
+  }
   const job = PRE.job;
   if (job) {
-    let res = job.search.step(SLICE_MS);
-    job.work += SLICE_MS;
+    let res = job.search.step(IDLE_SLICE_MS);
+    job.work += Math.max(1, Date.now() - now);
     if (!res && job.work >= AHEAD_WORK_MS) {
       job.search.stop();
       res = job.search.step(0);
@@ -1051,7 +1083,8 @@ function planAhead() {
   if (now < PRE.nextAt) return;
   PRE.nextAt = now + AHEAD_CHECK_MS;
   const structs = Array.from(skyblock.chStructures() || []);
-  for (const re of AHEAD_AREAS) {
+  for (const [area, re] of AHEAD_AREAS) {
+    if (left && !left.includes(area)) continue;
     const st = structs.find((x) => re.test(x.name || ""));
     if (!st) continue;
     const goal = { x: st.x + 0.5, y: st.y, z: st.z + 0.5 };
@@ -1065,7 +1098,7 @@ function planAhead() {
         PRE.tried[key] = { at: now, reached: false };
         continue;
       }
-      PRE.job = { search, key, from, goal, name: st.name, work: 0 };
+      PRE.job = { search, key, area, from, goal, name: st.name, work: 0 };
       PRE.nextAt = 0;
       return;
     }
@@ -1814,8 +1847,8 @@ module.exports = function createTravel(opts) {
 
   function stepPrefetch() {
     const pf = t.prefetch;
-    let res = pf.job.step(SLICE_MS);
-    if (!res && Date.now() - pf.began > TERRAIN_MAX_MS) {
+    let res = pf.job.step(IDLE_SLICE_MS);
+    if (!res && Date.now() - pf.began > PREFETCH_MAX_MS) {
       pf.job.stop();
       res = pf.job.step(0);
     }
@@ -2412,7 +2445,7 @@ module.exports = function createTravel(opts) {
       if (!job) return null;
       const began = Date.now();
       let res;
-      while (!(res = job.step(SLICE_MS))) {
+      while (!(res = job.step(WAIT_SLICE_MS))) {
         if (Date.now() - began > TERRAIN_MAX_MS) {
           job.stop();
           res = job.step(0);

@@ -1,5 +1,42 @@
 # Changelog
 
+## 2026-11-23: less game thread work at the nucleus
+
+- Terrain search looks at the clock every 16 nodes, not 200 (a 6ms slice took ~13ms: polinex runs scripts interpreted).
+  Searches nobody waits on get 3ms a tick (the prefetch up to 4.5s), one a trip stands waiting on 8ms.
+- Planning ahead waits 8s after a warp or lobby join, counts the time it really took, only for areas still to do, and not
+  at all with the macro off. Terrain recording pauses after 60s unused with no run going.
+- Modules' once a second scans start on different ticks.
+
+## 2026-11-23: Bal's hole trips, tags and wait look; Divan keepers clicked again
+
+- Bal: hole trips on players down there, a shake or nothing seen, longer stays, growing gaps instead of 2 a run, kept
+  over macro restarts. `[Lv100] Bal` pets no longer read as his tag (`PET_TAG` expected `[Lvl 100]`).
+- Bal: no glances, never the exact same angle, no rotation sent again while idle; looks up at his spawn from the hole.
+- Bal: `STATE`, `PIT`, `SIGNS` lines, cube sent / removed and attribute packets.
+- Placer: aims at a random point of the roof area needing the least turn instead of the same block middles, from the
+  landing tick, clicks as soon as the crosshair is on the box; steps run on in one tick, short waits. Goblin: long
+  tailed waits, and a beat with the
+  crosshair on the crystal before the claim click (`react` in the shared claim clicker, Goblin only).
+- Claims (all five): the point needing the least turn, clicked as soon as the crosshair is on the box.
+- Governor: a straight leg from nowhere known is a guess (detour price, 150 blocks at most), not a timed leg; an undone
+  area we stand in (60 blocks) goes next unless another order is 10s better. Never over Bal first.
+- Claims reach 3.6 out at most while something nearer works, and aim nearest after a click with no reply (a 4.19 one was
+  refused 3 times). Placer waits up to 2s for a box to load before skipping it.
+- Governor: a bal with no reading at all gets one hole trip (90s at most) before he's left; one seen growing and 10s or less
+  from his fight is never left. Bal: a fight loadout hypixel said is on isn't swapped again. In the hole we only move
+  for someone stood in us 3.5-7s, then not for 20-40s, and not back to a spot we left.
+- Jungle: started inside the skip's wall (a helper dropped it mid push), still mounted it pushes on, otherwise the run
+  ends at once and the governor warps out. Governor: hurt while a warp hasn't moved us, it's sent again after 2s.
+- Grapple (461 hops studied): a refused spot blocks 2.5 around it and 4 up or down, kept ones run out after 3 days; the
+  early reel is judged 0.45 ticks further on; a look the turn loses is aimed again from a stop, at another safe spot by it
+  if need be; landings 9+ up, hops saving under 16 and one dead take-off are passed over, weak hops wait 2s for a better one.
+- Grapple hops are looked for in the temple box or wherever the game says we're in the temple. Bal: a spot in the hole
+  that reads Khazad-dûm no longer drops the whole hole. Governor: a straight leg stood still 3.5s goes by the nucleus.
+  Placer: `NOREPLY` lines on clicks the server didn't answer.
+- Divan: keepers are right clicked again: since be8bf97 the crosshair check never matched his body, so every hand-in
+  went through `entity.interact`.
+
 ## 2026-11-23: Look Around While Waiting toggle
 
 - The random glances while waiting for Bal (at nearby players or around the cave every 4-12 s) are now a Bal setting,

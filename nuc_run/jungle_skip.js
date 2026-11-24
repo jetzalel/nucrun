@@ -79,6 +79,8 @@ const PUSH_TIMEOUT_MS = 12000;
 // swap delay there was ~1.5s of standing still, so reaching it ends the push after a 2-tick confirm
 // some pushes pin at -0.765 instead (the manual run did, and the swap worked from there); mid-push pauses
 // have been seen down to -0.736 and at -0.757 one tick before moving on, so -0.76 separates them
+const IN_WALL_DEEP = 3;
+const IN_WALL_DY = 2.5;
 const PUSH_END_REL_X = -0.76;
 const PUSH_END_CONFIRM_TICKS = 2;
 // the wall mount's armadillo can come out in red and carry us back east (11-20: 5 of 5 push fails, rel x 0.26-0.6,
@@ -424,7 +426,8 @@ module.exports = function createSkip(tracer, onEnd) {
     if (run.crystalLookIssued) return;
     run.crystalLookIssued = true;
     run.crystalLookAt = Date.now();
-    const a = run.crystalSpot.aim.aim;
+    const near = run.box && !run.crystalSpot.jump ? crystal.aimFrom(run.box, world.eyePos(), { look: crystal.lookNow() }) : null;
+    const a = near ? near.aim : run.crystalSpot.aim.aim;
     rotation.generalRotateToVec(a.x, a.y, a.z);
     tracer.log("ROTATE", `toward the crystal box (${why})`);
   }
@@ -917,7 +920,21 @@ module.exports = function createSkip(tracer, onEnd) {
     running: () => run !== null,
     draw: () => stats.draw(),
 
-    start(wp) {
+    // where the skip leaves us inside the wall west of red (a polinex helper dropped it mid push, 11-23 21:43):
+    // "riding", "loose" (suffocating), or null when we aren't in it
+    inWall(wp) {
+      const p = player.pos(), x = Math.floor(p.x), z = Math.floor(p.z);
+      if (x >= wp.red.x || x < wp.red.x - IN_WALL_DEEP || z !== wp.red.z || Math.abs(p.y - wp.red.y) > IN_WALL_DY) return null;
+      if (!world.isSolid({ x, y: Math.floor(p.y + 0.05), z }) && !world.isSolid({ x, y: Math.floor(p.y + 1), z })) return null;
+      return tracer.riding() ? "riding" : "loose";
+    },
+
+    // still mounted in there: straight on with the push
+    resume(wp) {
+      this.start(wp, "push");
+    },
+
+    start(wp, from) {
       if (run) return;
       const firstRod = player.fishingRodSlot();
       let rodSlot = firstRod;
@@ -963,6 +980,14 @@ module.exports = function createSkip(tracer, onEnd) {
       tracer.log("SETUP", `stand=${JSON.stringify(run.standPoint)} corner=${JSON.stringify(run.cornerPoint)} rodSlot=${rodSlot} `
         + `distToOrange=${flatDist(player.pos(), wp.orange).toFixed(2)}`);
       if (rodSlot < 0) return finish(false, "no fishing rod in the hotbar");
+      if (from === "push") {
+        tracer.log("RESUME", `still mounted in the wall at ${relRed(player.pos())}, pushing on`);
+        stats.begin();
+        enter("push");
+        run.reelAfterMount = tracer.rodOut();
+        run.nextClick = Date.now() + rand(120, 200);
+        return look(WALL_YAW + rand(-0.3, 0.3), rand(PUSH_PITCH[0], PUSH_PITCH[1]), "push");
+      }
       const fromOrange = Math.hypot(player.x() - (wp.orange.x + 0.5), player.y() - (wp.orange.y + 1), player.z() - (wp.orange.z + 0.5));
       // the walk only knows the corridor; started 50 blocks away and 32 up it pathed into a wall until the timeout
       if (fromOrange > MAX_START_FROM_ORANGE) return finish(false, `start on the orange block (you're ${fromOrange.toFixed(1)} blocks from it)`);

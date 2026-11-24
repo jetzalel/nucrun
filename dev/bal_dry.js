@@ -4,7 +4,9 @@ const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
 let now = 1e6; Date.now = () => now;
-Math.random = () => 0.5;
+// RANDOM=1: a seeded random, so offsets really vary
+let seed = 7;
+Math.random = () => (process.env.RANDOM ? (seed = (seed * 16807) % 2147483647) / 2147483647 : 0.5);
 const logs = [], handlers = {};
 global.on = (e, h) => (handlers[e] = handlers[e] || []).push(h);
 const emit = (e, ...a) => (handlers[e] || []).forEach((h) => h(...a));
@@ -21,7 +23,7 @@ global.skyblock = { location: () => "CRYSTAL_HOLLOWS", chStructures: () => [{ na
 // shared travel reads the sidebar area and the structure scanner (to keep out of the goblin queen's den)
 global.skyblock = Object.assign({ location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => [], scoreboard: () => [], tablist: () => [] }, global.skyblock || {});
 global.ButtonSetting = (n, d, fn) => ({ n, fn });
-const SETTING_VALUES = { "Look Around While Waiting": !!process.env.LOOK, "Kill Yogs While Waiting": !!process.env.YOGS, "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
+const SETTING_VALUES = { "Kill Yogs While Waiting": !!process.env.YOGS, "Weapon Slot": 1, "Wither Cloak": !process.env.NOCLOAKOPT, "Loadout Swap": !!process.env.LOADOUT, "Fight Loadout": 3, "Return Loadout": 1 };
 global.SliderSetting = (n, d, a, b, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v, dependsOn() { return this; } });
 global.BooleanSetting = (n, d, v) => ({ n, value: n in SETTING_VALUES ? SETTING_VALUES[n] : v });
 // cage anchor (700, 51, 466): the topaz crystal's 11x13x11 barrier box, x 695..705 y 51..63 z 461..471
@@ -31,11 +33,12 @@ let fellAt = 0;
 global.world = { blockAt: (x, y, z) => (fellAt && P.y < 60 && y === Math.floor(P.y) ? "minecraft:lava" : barrier(x, y, z) ? "minecraft:barrier" : y < 51 ? "minecraft:stone" : "minecraft:air"), blockState: () => ({}), isSolid: (p) => p.y < 51 || barrier(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)), eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 // HOLE=1 (or late): an open shaft beside his spawn down to a floor at 39, below Khazad-dûm (the sidebar reads it under y 46);
 // HOLE=khazad: the same shaft, but the sidebar says Khazad-dûm everywhere
-const shaft = (x, y, z) => !!process.env.HOLE && x === 702 && z === 484 && y >= 40 && y <= 50;
+// KHAZADSIDE=1: the shaft is 3 wide, and everywhere in it but its own column is Khazad-dûm on the sidebar
+const shaft = (x, y, z) => !!process.env.HOLE && (process.env.KHAZADSIDE ? Math.abs(x - 702) <= 1 && Math.abs(z - 484) <= 1 : x === 702 && z === 484) && y >= 40 && y <= 50;
 if (process.env.HOLE) {
   const { blockAt, isSolid } = global.world;
   Object.assign(global.world, { blockAt: (x, y, z) => (shaft(x, y, z) ? "minecraft:air" : blockAt(x, y, z)), isSolid: (p) => !shaft(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) && isSolid(p) });
-  global.skyblock.scoreboard = () => [process.env.HOLE === "khazad" || P.y >= 46 ? " ⏣ Khazad-dûm" : " ⏣ Magma Fields"];
+  global.skyblock.scoreboard = () => [process.env.HOLE === "khazad" || P.y >= 46 || (process.env.KHAZADSIDE && (Math.floor(P.x) !== 701 || Math.floor(P.z) !== 483)) ? " ⏣ Khazad-dûm" : " ⏣ Magma Fields"];
 }
 const P = process.env.INSTANTROT === "far" ? { x: 680.5, y: 64, z: 471.5 } : process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
@@ -79,13 +82,13 @@ if (process.env.YOGS) globalThis.__nucBalAlone = () => process.env.YOGS !== "bus
 let yogShots = 0;
 const yog = { id: 179792, type: "minecraft:magma_cube", x: 723.84, y: 55, z: 454.63, health: 1024, maxHealth: 1024, name: "" };
 const bal = { id: 175855, type: "minecraft:magma_cube", x: 702, y: 51, z: 482, health: 0.1, maxHealth: 0.1, name: "" };
-const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, customName: "§c[Lv200] Bal", name: "Bal" };
+const tag = { id: 175856, type: "minecraft:armor_stand", x: 702, y: 66, z: 482, customName: "§c[Lv263]  Bal ???❤", name: "Bal" };
 // NOBAL=1: nothing of bal ever loads (dead in another lobby); TOPAZ=done: the tab list says the topaz is found
 if (process.env.TOPAZ === "done") global.skyblock.tablist = () => ["Crystals:", " Topaz: ✔ Found"];
 const creepers = () => (veil && process.env.CLOAK === "creepers" ? [0, 1, 2, 3, 4, 5].map((i) => ({ id: 900 + i, type: "minecraft:creeper", x: P.x + 1, y: P.y, z: P.z, health: 20, maxHealth: 20, name: "" })) : []);
 // HITS=blocked (11-04 probe): damage events land on his cube for the first 1s of firing, then none, and he's out of
 // sight (entity.canSee false): the run aims at a visible point, then moves along the ledge. HITS=always: they keep coming
-global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT", CLIENTBOUND_ADD_ENTITY: "CLIENTBOUND_ADD_ENTITY", CLIENTBOUND_TELEPORT_ENTITY: "CLIENTBOUND_TELEPORT_ENTITY", CLIENTBOUND_ENTITY_POSITION_SYNC: "CLIENTBOUND_ENTITY_POSITION_SYNC" });
+global.packet = Object.assign(global.packet || {}, { CLIENTBOUND_DAMAGE_EVENT: "CLIENTBOUND_DAMAGE_EVENT", CLIENTBOUND_ADD_ENTITY: "CLIENTBOUND_ADD_ENTITY", CLIENTBOUND_TELEPORT_ENTITY: "CLIENTBOUND_TELEPORT_ENTITY", CLIENTBOUND_ENTITY_POSITION_SYNC: "CLIENTBOUND_ENTITY_POSITION_SYNC", CLIENTBOUND_REMOVE_ENTITIES: "CLIENTBOUND_REMOVE_ENTITIES", CLIENTBOUND_UPDATE_ATTRIBUTES: "CLIENTBOUND_UPDATE_ATTRIBUTES", CLIENTBOUND_SOUND: "CLIENTBOUND_SOUND", CLIENTBOUND_BOSS_EVENT: "CLIENTBOUND_BOSS_EVENT" });
 let arrowTicks = 0;
 let firstFireAt = 0;
 // blocked: out of sight only from the first stand; the stand moved to sees him (and the hits land again)
@@ -99,8 +102,13 @@ const balHidden = () => process.env.SHAKE === "pit" && (!(pitSeen = pitSeen || (
 // warp onto our exact spot 3s in, after we've settled, and stay
 const other = { name: "dtSanta", x: 700.5, y: 64, z: 471.5, player: true };
 const otherNow = () => { if (process.env.OTHER === "late" && !other.landed && now - 1e6 >= 3000) { other.landed = true; Object.assign(other, { x: P.x, y: P.y, z: P.z }); logs.push(`OTHER lands on us at ${P.x} ${P.z}`); } return process.env.OTHER === "1" || other.landed ? [{ ...other }] : []; };
-global.entity = { players: () => otherNow(), mobs: () => (mob && mob.health > 0 ? [{ ...mob, player: false, dist: Math.hypot(mob.x - P.x, mob.y - P.y, mob.z - P.z) }] : []), canSee: (i) => (mob && i === mob.id ? process.env.MOB !== "behind" : !(process.env.HITS === "blocked" && stubMoves < 1)), visiblePointOn: (i) => { const e = [yog, bal, tag, mob].find((x) => x && x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? [] : balHidden() ? [yog] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => (balHidden() && i !== yog.id ? null : [yog, bal, tag].find((e) => e.id === i) || null) };
-global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
+// CROWD=n: n real players stand down the shaft under his spawn
+// HOLEJOIN=1: the first of them keeps standing right on us once we're down
+const inHole = () => Array.from({ length: Number(process.env.CROWD || 0) }, (_, i) => ({ name: `Player_${i}`, player: true, x: process.env.HOLEJOIN && !i && P.y < 46 ? P.x + 0.1 : 702.5, y: 40, z: process.env.HOLEJOIN && !i && P.y < 46 ? P.z : 484.5 + i }));
+// PETTAG=1|unknown: a bal pet (or a Bal of another level) with its tag far off, his own tag never shows (with NOTAG=1)
+global.entity = { players: () => [...otherNow(), ...inHole()], mobs: () => (mob && mob.health > 0 ? [{ ...mob, player: false, dist: Math.hypot(mob.x - P.x, mob.y - P.y, mob.z - P.z) }] : []), canSee: (i) => (mob && i === mob.id ? process.env.MOB !== "behind" : !(process.env.HITS === "blocked" && stubMoves < 1)), visiblePointOn: (i) => { const e = [yog, bal, tag, mob].find((x) => x && x.id === i); return e ? { x: e.x, y: e.y + 1, z: e.z } : null; }, near: () => (process.env.NOBAL ? (process.env.PETTAG ? [{ id: 777, type: "minecraft:armor_stand", x: 690, y: 63, z: 480, name: process.env.PETTAG === "real" ? "[Lv263]  Bal ???❤" : process.env.PETTAG === "unknown" ? "[Lv250] Bal" : "[Lv100] Bal" }] : []) : balHidden() ? [yog] : process.env.ONLYYOG ? [yog] : process.env.NOTAG ? [yog, bal] : [yog, bal, tag]).concat(creepers()).map((e) => ({ ...e, player: false })), byId: (i) => (balHidden() && i !== yog.id ? null : [yog, bal, tag].find((e) => e.id === i) || null) };
+let lastRot = "", rots = 0, sameRots = 0;
+global.rotation = { generalRotateToVec(x, y, z) { const rk = `${x} ${y} ${z}`; rots++; if (rk === lastRot) sameRots++; lastRot = rk; aimedAt = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; const dx = x - P.x, dy = y - (P.y + 1.62), dz = z - P.z; yaw = ((Math.atan2(-dx, dz) * 180 / Math.PI) + 360) % 360; pitch = -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI; }, generalIsRotating: () => false, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {} };
 global.nav = { stop() {} };
 // PIT: the climb's cast lands on the rim block it aims at (PIT=blind: nothing in sight)
 let warpTo = null;
@@ -143,11 +151,12 @@ if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHE
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 // LOADOUT_SEEN=1: a loadout line from hypixel already came in before this run
+if (process.env.LOADOUT_ON) emit("chatReceive", `You equipped Loadout ${process.env.LOADOUT_ON}!`);
 if (process.env.LOADOUT_SEEN) emit("chatReceive", "You equipped Loadout 1!");
 for (let i = 0; i < 25; i++) { now += 50; emit("tick"); }
 const starter = mods.find((m) => m.cfg.name === "Bal Starter");
 starter.toggle(true);
-for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
+for (let i = 0; i < 20 * (process.env.NOBAL ? 260 : process.env.HOLE ? 260 : process.env.ONLYYOG ? 8 : 60) && starter.on; i++) {
   now += 50;
   while (lateChat.length && lateChat[0].at <= now) emit("chatReceive", lateChat.shift().text);
   const t = (now - 1e6) / 1000;
@@ -196,6 +205,8 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     // ROAM=1: once fighting he wanders off the cage's -x side; ROAM=diag: out by the -x/+z corner, past -x by only 1
     if (process.env.ROAM && t > 7 && !bal.killed) Object.assign(bal, process.env.ROAM === "diag" ? { x: 690, z: 475 } : { x: 680, z: 470 });
   }
+  // RESTART=1: the macro is paused and started again 10s after the first hole trip
+  if (process.env.RESTART && !global.restarted && logs.some((l) => /PIT trip 1 over/.test(l))) { global.restarted = true; starter.toggle(false); starter.toggle(true); }
   // SHAKE=particles (with NOBAL): a shake at 3s, then particles at his spawn from 4s on and no cube ever seen (11-12);
   // SHAKE=quiet: the same shake, no particles (a dud); SHAKE=dust: only dust there (not his)
   if (process.env.SHAKE && Math.abs(t - 3) < 0.026) emit("chatReceive", "The ground starts to shake and the lava bubbles...");
@@ -225,6 +236,12 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
     if (!firstFireAt) firstFireAt = now;
     if (process.env.HITS === "always" || now - firstFireAt < 1000 || stubMoves >= 1) emit("packetReceive", { name: "CLIENTBOUND_DAMAGE_EVENT", data: () => ({ id: bal.id, sourceType: "arrow" }) });
   }
+  // PKTS=1 (with NOBAL): a magma cube is sent by his spawn at 2s and removed at 4s; a sound and a boss bar packet at 3s
+  if (process.env.PKTS) {
+    if (Math.abs(t - 2) < 0.026) emit("packetReceive", { name: "CLIENTBOUND_ADD_ENTITY", data: () => ({ id: 5150, type: "minecraft:magma_cube", x: 702.5, y: 51, z: 482.5 }) });
+    if (Math.abs(t - 3) < 0.026) { emit("packetReceive", { name: "CLIENTBOUND_SOUND", data: () => ({ sound: "minecraft:entity.magma_cube.squish", x: 702, y: 51, z: 482 }) }); emit("packetReceive", { name: "CLIENTBOUND_BOSS_EVENT", data: () => ({ operation: "ADD" }) }); }
+    if (Math.abs(t - 4) < 0.026) emit("packetReceive", { name: "CLIENTBOUND_REMOVE_ENTITIES", data: () => ({ ids: [5150] }) });
+  }
   later.splice(0).forEach((f) => f());
   emit("tick");
   // YOGS: arrows aimed at the yog hit it, not Bal
@@ -242,4 +259,5 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 200 : process.env.ONLYYOG ? 8 : 60
 }
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
-console.log(logs.filter((l) => /a dud spawn|YOG |WAIT glancing|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));
+logs.push(`SAMEROT rotations=${rots} repeated=${sameRots}`);
+console.log(logs.filter((l) => /sidebar says|a dud spawn|PIT |STATE |TAG |PKT |SIGNS |SAMEROT|YOG |WAIT glancing|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

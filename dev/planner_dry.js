@@ -61,4 +61,21 @@ check("kick: priced in, goblin moves to the end of the chain (bal > goblin, was 
 const kj = plan({ model: model({ "goblin@nuc": { s: 7, to: KING }, "jungle@nuc": { s: 18, to: JG }, "jungle@goblin": { s: 9, to: JG, from: DEN } }), pos: NUC, forceWarp: false,
   tasks: [{ key: "goblin", start: KING, end: DEN, workS: 12, exitWaitS: 3.2 }, { key: "jungle", start: JG, end: JG, workS: 25, nucAfter: true }] });
 check("kick: goblin then straight to a near jungle with the 3.2s in it", kj.order.join(">") === "goblin>jungle" && !kj.legs[1].warp && Math.abs(kj.legs[1].seconds - 12.2) < 1e-9, JSON.stringify(kj.legs));
+// 11-23 18:50: bal dropped 75 off his ledge, inside the mines of divan; jungle went next, priced 9.9s straight, took 50.7s
+const J = { x: 403, y: 114, z: 316 }, PC = { x: 611, y: 117, z: 645 }, KG = { x: 312, y: 144, z: 679 }, DV = { x: 592, y: 92, z: 360 }, BL = { x: 708, y: 56, z: 340 };
+const AT = { x: 638, y: 87, z: 373 };
+const m18 = { speed: 30.8, overheadS: 2, nucWarpS: 1, nucleus: NUC, legs: { "jungle@nuc": { s: 25.3, to: J }, "precursor@nuc": { s: 6, to: PC }, "goblin@nuc": { s: 14.1, to: KG }, "divan@nuc": { s: 7.1, to: DV }, "bal@nuc": { s: 12.2, to: BL }, "bal@divan": { s: 3.6, to: BL, from: DV } } };
+const t18 = [{ key: "jungle", start: J, end: J, workS: 17.6, nucAfter: true }, { key: "precursor", start: PC, end: PC, workS: 4 }, { key: "goblin", start: KG, end: { x: 423, y: 135, z: 661 }, workS: 10.5, exitWaitS: 3 }, { key: "divan", start: DV, end: DV, workS: 62.7 }, { key: "bal", start: BL, end: BL, workS: 19.4, fightableAtS: 41 }];
+const d18 = plan({ model: m18, pos: AT, forceWarp: false, tasks: t18 });
+check("stood in the undone mines: divan next, not jungle by a straight-line guess", d18.next.key === "divan" && !d18.leg.warp, JSON.stringify([d18.order, d18.leg]));
+const j18 = chooseLeg(m18, AT, J, "jungle", null);
+check("a far straight leg from nowhere known goes by the nucleus", j18.warp && Math.abs(j18.seconds - 26.3) < 1e-9, JSON.stringify(j18));
+const l18 = chooseLeg({ ...m18, nucWarpLocked: true }, AT, J, "jungle", null);
+check("with no nucleus warp it's still walked, at a real price", !l18.warp && l18.seconds > 12 && l18.seconds < 20, JSON.stringify(l18));
+const n18 = chooseLeg(m18, NUC, J, "jungle", null);
+check("at the warp spot the learned time is the direct price, no second warp", !n18.warp && n18.seconds === 25.3, JSON.stringify(n18));
+const b18 = plan({ model: m18, pos: { x: 700, y: 60, z: 345 }, forceWarp: false, tasks: t18 });
+check("stood at a dormant bal: the here rule never picks him", b18.next.key !== "bal", JSON.stringify(b18.order));
+const far18 = plan({ model: { ...m18, legs: { ...m18.legs, "jungle@nuc": { s: 4, to: J } } }, pos: AT, forceWarp: false, tasks: t18.map((t) => (t.key === "divan" ? { ...t, missAtS: undefined } : t)), balFirst: true });
+check("bal first still wins over the area we stand in", far18.next.key === "bal", JSON.stringify(far18.order));
 console.log(bad ? `planner: ${bad} BAD` : "planner: all OK");

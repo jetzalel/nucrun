@@ -77,7 +77,8 @@ let king = loadJson(SAVED_KING_KEY);
 if (king) king = { ...king, from: "restored" };
 let den = null;
 let scanner = null;
-let tickCount = 0;
+// the once a second scans start apart so they don't land on one tick
+let tickCount = 4;
 
 if (king) script.chat(`§6Goblin Holdout: §fKing Yolkar restored from before the reload (${king.x}, ${king.y}, ${king.z}), checking it against this lobby`);
 

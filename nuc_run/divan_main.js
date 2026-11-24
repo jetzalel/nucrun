@@ -65,7 +65,8 @@ const CENTER_KEY = "center";
 // -1) until this lobby's structure scanner or keepers confirm it
 let center = loadJson(CENTER_KEY);
 if (center) center = { ...center, score: -1, from: "restored" };
-let tickCount = 0;
+// the once a second scans start apart so they don't land on one tick
+let tickCount = 8;
 
 if (center) say(`mines restored from before the reload (${center.x}, ${center.y}, ${center.z}), checking it against this lobby`);
 

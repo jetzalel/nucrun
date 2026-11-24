@@ -157,7 +157,9 @@ global.player = {
   },
 };
 
+// KEPTREFUSAL=legacy|fresh|high: a refusal at our start kept from before (no time on it / now / now, 6 up)
 const saved = {};
+if (process.env.KEPTREFUSAL) saved.hookRefusals = JSON.stringify([{ dx: 0, dy: process.env.KEPTREFUSAL === "high" ? 2 : -4, dz: -44, ...(process.env.KEPTREFUSAL === "legacy" ? {} : { at: Date.now() }) }]);
 global.script = { get: (k) => saved[k], set: (k, v) => { saved[k] = v; }, after: (ms, f) => f() };
 let src = fs.readFileSync(process.argv[2], "utf8");
 // slowsearch tests the refresh after a stale search, so no hop is taken before the sweep ends
@@ -192,6 +194,7 @@ if (mode === "edges") {
     console.log(`${name}: drop ${physics.edgeDrop(land, v, codeAt)}, edge for the hop ${physics.onEdge(land, v, codeAt)}, edge for a variant ${physics.badEdge(land, v, codeAt)}`);
   }
 }
+let shoved = false;
 const AIM = { x: 0.5, y: FLOOR + 4, z: mode === "aimedfar" ? 70.5 : 44.5 };
 const g = m.exports({
   log: (k, msg) => logs.push(`${((now - 1e6) / 1000).toFixed(2)}s ${k} ${msg}`),
@@ -234,6 +237,8 @@ for (let i = 0; i < 20 * 20; i++) {
   if (turnLeft > 0) turnLeft--;
   // the walk carries us while a hop aims, until the module stops it
   if (!g.active()) { driftStops = navStops; slideLeft = +(process.env.SLIDE_TICKS || 0); }
+  // SHOVE=n: the first hop's aim finds us n blocks to the side (a step down, a push): no look reaches the spot any more
+  if (process.env.SHOVE && g.active() && !shoved) { shoved = true; P.x += +process.env.SHOVE; P.z += +(process.env.SHOVEZ || 0); }
   if (mode === "griddrift" && g.active() && navStops === driftStops && !hook && !flight && ground && P.z < 80) { P.z += 0.25; walked += 0.25; v = { x: 0, y: 0, z: 0.25 }; slideLeft = +(process.env.SLIDE_TICKS || 0); }
   // SLIDE_TICKS: after the walk stops we keep sliding that many ticks (0.2 a tick), and the module sees the motion
   else if (mode === "griddrift" && g.active() && slideLeft > 0 && !hook && !flight && ground) { slideLeft--; P.z += 0.2; walked += 0.2; v = { x: 0, y: 0, z: 0.2 }; }
@@ -282,6 +287,22 @@ if (mode === "kepthop") {
   }
   console.log(`kept hops in the store: ${JSON.parse(saved.hookHops || "[]").length}`);
   console.log(logs3.filter((l) => /kept hop|hop from|no hop/.test(l)).join("\n"));
+}
+if (mode === "worth") {
+  const P0 = { x: 0, y: 60, z: 0 }, hop = (o) => ({ gain: 2.4, saves: 22, land: { x: 0, y: 63, z: 20 }, cast: { yaw: 0, pitch: -40 }, ...o });
+  const is = (name, plan, t, at) => console.log(`worth ${name}: ${g.worthTaking(plan, P0, t, at) ? "taken" : "not taken"}`);
+  const far = { x: 100, y: 60, z: 100 };
+  is("good", hop({}), far, 1e6);
+  is("saves 15", hop({ saves: 15 }), far, 1e6);
+  is("bad take-off", hop({}), { x: 4, y: 66, z: -24 }, 1e6);
+  is("weak gain at once", hop({ gain: 1.2 }), far, 2e6);
+  is("weak gain 1s on", hop({ gain: 1.2 }), far, 2e6 + 1000);
+  is("weak gain 2s on", hop({ gain: 1.2 }), far, 2e6 + 2000);
+  is("short flight at once", hop({ land: { x: 0, y: 63, z: 10 } }), far, 3e6);
+  is("good after a weak one", hop({}), far, 3e6 + 100);
+  is("steep 1.5s", hop({ gain: 1.5, cast: { yaw: 0, pitch: -60 } }), far, 4e6);
+  is("steep 2.4s", hop({ cast: { yaw: 0, pitch: -60 } }), far, 5e6);
+  is("huge risky 5s", hop({ gain: 5 }), far, 6e6);
 }
 if (mode === "refusedkept") {
   const kept = JSON.parse(saved.hookRefusals || "[]");

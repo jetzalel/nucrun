@@ -152,6 +152,20 @@ const AIM_AHEAD_S = 0.8;
 const GRID_TICK_MS = 6;
 // the grapple only hops inside the temple, where the other way is walking (11-20 m40AR: 0 hops in 4 trips)
 const GRID_MIN_GAIN_S = 1.0;
+// 461 hops 11-19..23: landing this much higher 0 of 5, under this much walk saved 7 of 25
+const LOSER_UP = 9;
+const LOSER_SAVES = 16;
+// take-offs from the guardian that never worked (0 of 7)
+const LOSER_FROM = [{ dx: -4, dy: -6, dz: 24 }];
+const LOSER_FROM_R = 2;
+const LOSER_FROM_DY = 1.5;
+// about break-even (0.04-0.11s a try): its cooldown can cost a better one ahead, so only after this long with nothing better
+const WEAK_GAIN_S = 1.4;
+const WEAK_FLAT = 12;
+const WEAK_STEEP_PITCH = -55;
+const WEAK_STEEP_GAIN_S = 1.8;
+const WEAK_WAIT_MS = 2000;
+const WEAK_STALE_MS = 4000;
 const GRID_KEEP = 4;
 const GRID_LAND_NODE = 3;
 // a misaimed variant may lose this much of the walk the hop skips (~1s)
@@ -189,13 +203,19 @@ const HOOK_STEP = 0.4;
 // a hook dropped from the top of the temple stairs is still falling at 40 ticks ("hooked nothing" x24, 11-12)
 const HOOK_TICKS_MAX = 70;
 const STILL = 0.01;
-const REFUSED_RADIUS = 5;
+// 4 refusals ever seen, the last 11-12; kept for good at 5 (any height) that one blocked 160 of 346 long trips' searches
+const REFUSED_RADIUS = 2.5;
+const REFUSED_DY = 4;
+const REFUSED_KEEP_MS = 3 * 24 * 3600 * 1000;
 const AIM_MS = 1500;
 const AIM_TRIES = 3;
 // ticks either side of a grid air reel's planned tick in which its middle lead alone decides
 const PLANNED_REEL_WINDOW = 1.5;
 // re-aims at a grid hop's landing spot while the walk carries us on before it's given up
 const AIM_SPOT_REAIMS = 6;
+const RESPOT_R = 10;
+const RESPOT_TRIES = 8;
+const RESPOT_MS = 40;
 // a grid hop waits this long at most after its turn for the walk's slide to stop (below STOP_SLIDE b/t)
 const STOP_WAIT_MS = 600;
 const STOP_SLIDE = 0.03;
@@ -204,8 +224,9 @@ const AIM_WALK_YAW = 25;
 // ticks on from the client's last sample (manual reels 11-14..17: 1.2-2), and the jump adds 1 tick before the click.
 // the band is kept narrow: under the pull cap a tick of lead moves the landing ~2 blocks, and 03:19 a 1.75-4.5 band
 // over patchy temple ground never agreed while the hook passed three good spots
-const EARLY_LEADS_JUMP = [1.5, 2.25, 3];
-const EARLY_LEADS_REEL = [0.5, 1.25, 2];
+// 0.45 on from the first guess: 345 reels 11-19..23 pulled 1.7 ticks on from the last sample (median, every day), not 1.25
+const EARLY_LEADS_JUMP = [1.95, 2.7, 3.45];
+const EARLY_LEADS_REEL = [0.95, 1.7, 2.45];
 // walk an early reel may give up against the planned settled hook, for not waiting out the flight and the settle
 const EARLY_GIVE = 2;
 const EARLY_WHY_KEEP = 14;
@@ -260,14 +281,16 @@ function keptRefusalOffsets() {
   if (!store) return keptRefusals;
   try {
     const saved = JSON.parse(store.get(REFUSED_KEY) || "null");
-    if (Array.isArray(saved)) keptRefusals = saved.filter((o) => o && typeof o.dx === "number" && typeof o.dz === "number");
+    if (Array.isArray(saved)) keptRefusals = saved.filter((o) => o && typeof o.dx === "number" && typeof o.dz === "number" && o.at && Date.now() - o.at < REFUSED_KEEP_MS);
   } catch (e) {}
   return keptRefusals;
 }
 
+const nearRefusal = (o, p) => flat(o, p) <= REFUSED_RADIUS && Math.abs(o.y - p.y) <= REFUSED_DY;
+
 function keepRefusal(p, t) {
   if (!store || !t) return;
-  const off = { dx: +(p.x - t.x).toFixed(2), dy: +(p.y - t.y).toFixed(2), dz: +(p.z - t.z).toFixed(2) };
+  const off = { dx: +(p.x - t.x).toFixed(2), dy: +(p.y - t.y).toFixed(2), dz: +(p.z - t.z).toFixed(2), at: Date.now() };
   const kept = keptRefusalOffsets();
   if (kept.some((o) => Math.hypot(o.dx - off.dx, o.dz - off.dz) <= REFUSED_RADIUS / 2 && Math.abs((o.dy || 0) - off.dy) <= 4)) return;
   kept.push(off);
@@ -660,6 +683,7 @@ module.exports = function createGrapple(opts) {
   const { log } = opts;
   const goalOf = typeof opts.guardian === "function" ? opts.guardian : null;
   let gridSearch = null;
+  let weakSince = 0, weakSeenAt = 0;
   let gridSaidCost = false;
   let hop = null;
   let nextAt = 0;
@@ -1076,6 +1100,7 @@ module.exports = function createGrapple(opts) {
     const saves = walkSaved(p, land, nodes);
     if (saves < 0) return { reason: "lands off the walk" };
     if (saves < AIM_MIN_PROGRESS) return { reason: `under ${AIM_MIN_PROGRESS} along the walk` };
+    if (land.y - p.y >= LOSER_UP) return { reason: `lands ${LOSER_UP}+ up` };
     const hop = { anchor, ticks, land, saves, ...(reel ? { reel } : {}) };
     hop.gain = secondsSaved(hop, p);
     return hop.gain < GRID_MIN_GAIN_S ? { reason: `under ${GRID_MIN_GAIN_S}s gain` } : { hop };
@@ -1243,6 +1268,30 @@ module.exports = function createGrapple(opts) {
   // aimed at landing spots on the walk from where the walk will have us when it's done, the best few checked for
   // safety, then aimed again from where we really are; each phase held to GRID_TICK_MS a tick. a brute-force look grid
   // was ~7ms a direction live on the stairs (11-19 14:03), so the search starts from the landing instead
+  // null for a clear loser, and for a weak hop until nothing better has come for a while
+  function worthTaking(plan, p, t, now) {
+    if (!plan) return plan;
+    const loser = plan.saves < LOSER_SAVES ? `saves ${plan.saves.toFixed(0)} blocks` : t && LOSER_FROM.some((o) => Math.hypot(p.x - t.x - o.dx, p.z - t.z - o.dz) <= LOSER_FROM_R && Math.abs(p.y - t.y - o.dy) <= LOSER_FROM_DY) ? "a take-off that never works" : null;
+    if (loser) {
+      log("GRAPPLE", `hop passed over from ${fmt(p)}: ${loser} (${plan.gain.toFixed(1)}s)`);
+      return null;
+    }
+    const weak = plan.gain < WEAK_GAIN_S || flat(p, plan.land) < WEAK_FLAT || (plan.cast.pitch < WEAK_STEEP_PITCH && plan.gain < WEAK_STEEP_GAIN_S);
+    if (!weak) {
+      weakSince = 0;
+      return plan;
+    }
+    if (!weakSince || now - weakSeenAt > WEAK_STALE_MS) weakSince = now;
+    weakSeenAt = now;
+    if (now - weakSince >= WEAK_WAIT_MS) {
+      weakSince = 0;
+      log("GRAPPLE", `weak hop (${plan.gain.toFixed(1)}s) taken: nothing better for ${WEAK_WAIT_MS / 1000}s`);
+      return plan;
+    }
+    log("GRAPPLE", `weak hop (${plan.gain.toFixed(1)}s) from ${fmt(p)} kept back for a better one`);
+    return null;
+  }
+
   function gridPlan(nodes, here, solid, now) {
     if (!gridSearch || gridSearch.nodes !== nodes) {
       if (now - consideredAt < CONSIDER_MS) return null;
@@ -1577,6 +1626,23 @@ module.exports = function createGrapple(opts) {
     return hop;
   }
 
+  // another safe landing within RESPOT_R of the one planned, nearest first
+  function respot(p, spot, nodes, solid) {
+    const seen = new Set();
+    const spots = aimSpots(nodes, p).filter((q) => d3(q, spot) <= RESPOT_R && !seen.has(fmt(q)) && seen.add(fmt(q)) && pullTo(p, q)).sort((a, b) => d3(a, spot) - d3(b, spot)).slice(0, RESPOT_TRIES);
+    const until = Date.now() + RESPOT_MS;
+    for (const q of spots) {
+      const aim = spotAimer(p, q, nodes, solid, null);
+      let got;
+      while ((got = aim()) === undefined);
+      for (const c of got.hop ? [got, ...(got.alts || [])] : []) {
+        if (c.hop.gain >= GRID_MIN_GAIN_S && c.hop.saves >= LOSER_SAVES && gridSafe(p, c.look, c.hop, nodes, solid, {})) return c;
+        if (Date.now() > until) return null;
+      }
+    }
+    return null;
+  }
+
   function aimStep(now) {
     if (now - hop.at > AIM_MS) return abandon(`never lined up in ${AIM_MS}ms`);
     holdHook(hop.slot);
@@ -1597,6 +1663,7 @@ module.exports = function createGrapple(opts) {
     if (hop.plan.running && !player.onGround()) return "busy";
     // a grid hop is cast once we've stopped: still sliding, the look is judged from somewhere we won't be
     if (hop.plan.spot && Math.hypot(player.motionX(), player.motionZ()) > STOP_SLIDE && now - hop.at < STOP_WAIT_MS) return "busy";
+    if (hop.respotAt && !player.onGround()) return "busy";
     const p = player.pos();
     const nodes = hop.nodes, i0 = nearestIndex(nodes, p), solid = blocksAround(p);
     const live = { yaw: wrap(player.yaw()), pitch: player.pitch(), ...(hop.plan.cast.reel ? { reel: hop.plan.cast.reel } : {}) };
@@ -1629,7 +1696,18 @@ module.exports = function createGrapple(opts) {
         const aim = spotAimer(p, spot, nodes, solid, null);
         let got;
         while ((got = aim()) === undefined);
-        if (!got.hop || got.hop.gain < GRID_MIN_GAIN_S) return abandon(`from ${fmt(p)} no look lands on ${fmt(spot)} any more, looking again`, 0);
+        if (!got.hop || got.hop.gain < GRID_MIN_GAIN_S) {
+          // the turn carried us off the one look: stood still, the spot once more, then others on the walk by it, once
+          if (!hop.respotAt) {
+            hop.respotAt = hop.at = now;
+            log("GRAPPLE", `no look lands on ${fmt(spot)} from ${fmt(p)} any more, stopping to aim again`);
+            return "busy";
+          }
+          const near = respot(p, spot, nodes, solid);
+          if (!near) return abandon(`from ${fmt(p)} no look lands on ${fmt(spot)} any more, looking again`, 0);
+          got = near;
+          hop.plan = { ...hop.plan, spot: near.spot };
+        }
         log("GRAPPLE", `re-aimed at ${fmt(spot)} from ${fmt(p)}, walk held: (${got.look.yaw.toFixed(1)}, ${got.look.pitch.toFixed(1)}${got.look.reel ? `, reel ${got.look.reel}` : ""}), landing ~${fmt(got.hop.land)}, ${got.hop.gain.toFixed(1)}s quicker than walking`);
         hop.plan = { ...hop.plan, ...got.hop, cast: got.look };
         rotation.generalRotateToYawPitch(got.look.yaw, got.look.pitch);
@@ -1933,6 +2011,7 @@ module.exports = function createGrapple(opts) {
   const STEPS = { aim: aimStep, cast: castStep, jump: jumpStep, pull: pullStep, flight: flightStep };
 
   return {
+    worthTaking,
     active: () => hop !== null,
 
     tick(nodes, p) {
@@ -1986,9 +2065,9 @@ module.exports = function createGrapple(opts) {
         const airborne = !player.onGround();
         const t0 = aimTarget ? aimTarget() : goalOf();
         const known = keptRefusalOffsets().map(o => ({ x: t0.x + o.dx, y: t0.y + (o.dy || 0), z: t0.z + o.dz }));
-        if (refusedSpots.concat(known).some(r => flat(r, p) <= REFUSED_RADIUS)) { gridSearch = null; return idle(`within ${REFUSED_RADIUS} of a spot the server refused the hook`, now); }
+        if (refusedSpots.concat(known).some((o) => nearRefusal(o, p))) { gridSearch = null; return idle(`within ${REFUSED_RADIUS} of a spot the server refused the hook`, now); }
         idleWhy = null;
-        const plan = gridPlan(nodes, p, blocksAround(p), now);
+        const plan = worthTaking(gridPlan(nodes, p, blocksAround(p), now), p, t0, now);
         if (plan && airborne) {
           held = { plan, at: now, nodes };
           return null;
@@ -2010,7 +2089,7 @@ module.exports = function createGrapple(opts) {
         if (slot < 0 || !player.onGround() || player.fishingHook()) return null;
         const t0 = aimTarget ? aimTarget() : null;
         const known = t0 ? keptRefusalOffsets().map((o) => ({ x: t0.x + o.dx, y: t0.y + (o.dy || 0), z: t0.z + o.dz })) : [];
-        if (refusedSpots.concat(known).some((r) => flat(r, p) <= REFUSED_RADIUS)) return null;
+        if (refusedSpots.concat(known).some((o) => nearRefusal(o, p))) return null;
         const offWalk = nodes.reduce((m, n, i) => Math.min(m, i ? lineOff(nodes[i - 1], n, p) : d3(n, p)), Infinity);
         if (offWalk > START_ON_WALK) {
           if (now - offWalkSaidAt > AIMED_SAY_MS) {

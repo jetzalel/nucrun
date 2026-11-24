@@ -32,9 +32,12 @@ const STAND_SEARCH = 2;
 const NEAR_MISS = 6;
 // keeps clicking until the stench line; the cap only stops a run that's going nowhere
 const GIVE_CLICKS = 12;
-const GIVE_GAP_MS = [550, 800];
+// [usual, least, most] for tailed()
+const GIVE_GAP_MS = [700, 500, 2200];
 const CROSSHAIR_WAIT_MS = 600;
-const AFTER_GIVE_MS = [150, 300];
+const AFTER_GIVE_MS = [240, 130, 1200];
+const CLAIM_AGAIN_MS = [520, 380, 1500];
+const CLAIM_REFUSED_MS = [1100, 850, 2200];
 const DEN_WAIT_MS = 8000;
 const DEN_TRAVEL_TIMEOUT_MS = 45000;
 const DEN_ARRIVAL = 1.5;
@@ -69,6 +72,12 @@ const MIN_HEALTH = 10;
 
 const rand = (a, b) => a + Math.random() * (b - a);
 const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
+// mostly near `mid`, now and then a good deal longer, never under `min`
+const tailed = (mid, min, max) => {
+  const spread = (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
+  const slow = Math.random() < 0.07 ? rand(1.8, 4) : 1;
+  return Math.max(min * rand(1, 1.15), Math.min(max, mid * Math.exp(spread * 0.9) * slow));
+};
 const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 
 function floorAlong(a, b) {
@@ -455,7 +464,8 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function startClaimLook(why) {
     if (run.claimLookAt || !run.claimSpot.aim) return;
     run.claimLookAt = Date.now();
-    const a = run.claimSpot.aim.aim;
+    const near = run.box && !run.claimSpot.jump ? crystal.aimFrom(run.box, world.eyePos(), { look: crystal.lookNow() }) : null;
+    const a = near ? near.aim : run.claimSpot.aim.aim;
     rotation.generalRotateToVec(a.x, a.y, a.z);
     tracer.log("ROTATE", `toward the box (${why})`);
   }
@@ -696,7 +706,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         const stench = tracer.chatSince(run.firstClickAt, STENCH) || tracer.chatSince(run.firstClickAt, STENCH_ACTIVE);
         if (stench) {
           tracer.log("GIVE", `accepted after ${run.clicks} click(s): "${stench.text}"`);
-          run.walkAt = Date.now() + skewed(AFTER_GIVE_MS[0], AFTER_GIVE_MS[1]);
+          run.walkAt = Date.now() + tailed(...AFTER_GIVE_MS);
           return enter("findDen");
         }
         if (Date.now() < run.nextClickAt) return;
@@ -737,7 +747,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       run.clicks++;
       run.clickedAt = Date.now();
       if (!run.firstClickAt) run.firstClickAt = run.clickedAt;
-      run.nextClickAt = run.clickedAt + skewed(GIVE_GAP_MS[0], GIVE_GAP_MS[1]);
+      run.nextClickAt = run.clickedAt + tailed(...GIVE_GAP_MS);
       // stays aimed between clicks; only re-aims after a miss
       if (onIt) {
         tracer.log("GIVE", `right click #${run.clicks} on ${describeMouseOver()} held="${player.heldItemName()}"`);
@@ -987,7 +997,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
       if (!run.claimedAt) run.claimedAt = Date.now();
       const b = res.block;
       tracer.log("CLAIM", `${res.jump ? `jump click (rise ${res.rise.toFixed(2)})` : "click"} #${run.clicks2} on (${b.x},${b.y},${b.z}) from ${fmt(player.pos())} look=${normYaw(player.yaw()).toFixed(2)}/${player.pitch().toFixed(2)}${refused ? " (after a refusal)" : ""}`);
-      run.nextClick = Date.now() + (refused ? skewed(900, 1200) : skewed(400, 550));
+      run.nextClick = Date.now() + tailed(...(refused ? CLAIM_REFUSED_MS : CLAIM_AGAIN_MS));
     },
   };
 

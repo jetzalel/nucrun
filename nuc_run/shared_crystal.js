@@ -30,6 +30,12 @@ const MAX_PITCH = 70;
 const AIM_JITTER = 0.3;
 const AIM_INSET = 0.1;
 const FACE_WINDOW = 3;
+// the least turn (user 11-23, as the placer): points tried per cell, and a random one within this much of the least
+const TURN_SAMPLES = 3;
+const TURN_NEAR_DEG = 4;
+// the server refused three claim clicks aimed 4.19 out (jungle 11-23 20:34); 303 before it were 3.72 at most
+const CLAIM_REACH = 3.6;
+const CLICK_OUT = 3.75;
 const VERIFY_MIN = 20;
 const JUMP_COST = 3;
 // ground spots priced by nav's walk (nav.distances costs ~1.3 per block of straight walking)
@@ -208,7 +214,8 @@ function clearTo(box, eye, aim) {
 }
 
 // the barrier to click from an eye position: the box face nearest the eye, cells around the nearest point first,
-// skipping looks steeper than MAX_PITCH, past REACH, or with something in the way. null when none works
+// skipping looks steeper than MAX_PITCH, past REACH, or with something in the way. null when none works.
+// opts.look { yaw, pitch }: the point needing the least turn from it instead, on any face in sight
 function aimFrom(box, eye, opts = {}) {
   const lo = box.min, hi = { x: box.max.x + 1, y: box.max.y + 1, z: box.max.z + 1 };
   const inside = eye.x > lo.x && eye.x < hi.x && eye.y > lo.y && eye.y < hi.y && eye.z > lo.z && eye.z < hi.z;
@@ -222,7 +229,7 @@ function aimFrom(box, eye, opts = {}) {
     { ax: "z", n: -1, d: lo.z - eye.z }, { ax: "z", n: 1, d: eye.z - hi.z },
   ].filter((f) => f.d >= 0).sort((a, b) => b.d - a.d);
   const jitter = opts.jitter === undefined ? AIM_JITTER : opts.jitter;
-  const reach = opts.reach || REACH;
+  const reach = opts.reach || (opts.look ? CLAIM_REACH : REACH);
   const found = [];
   for (const face of out) {
     const plane = face.n > 0 ? box.max[face.ax] : box.min[face.ax];
@@ -236,16 +243,32 @@ function aimFrom(box, eye, opts = {}) {
       cell[axes[1]] = base[axes[1]] + j;
       if (!inBox(box, cell.x, cell.y, cell.z) || !isBarrier(cell.x, cell.y, cell.z)) continue;
       // a hair inside the barrier, so the look can't end on the air in front of the face
-      const aim = { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 };
-      aim[face.ax] = face.n > 0 ? plane + 1 - AIM_INSET : plane + AIM_INSET;
-      for (const a of axes) aim[a] += rand(-jitter, jitter);
-      const dist = Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
-      if (dist > reach) continue;
-      const pitch = -Math.atan2(aim.y - eye.y, Math.hypot(aim.x - eye.x, aim.z - eye.z)) * 180 / Math.PI;
-      if (Math.abs(pitch) > MAX_PITCH) continue;
-      found.push({ cell, aim, dist, pitch, face: `${face.n > 0 ? "+" : "-"}${face.ax}` });
+      for (let n = opts.look ? TURN_SAMPLES : 1; n > 0; n--) {
+        const aim = { x: cell.x + 0.5, y: cell.y + 0.5, z: cell.z + 0.5 };
+        aim[face.ax] = face.n > 0 ? plane + 1 - AIM_INSET : plane + AIM_INSET;
+        for (const a of axes) aim[a] += rand(-jitter, jitter);
+        const dist = Math.hypot(aim.x - eye.x, aim.y - eye.y, aim.z - eye.z);
+        if (dist > reach) continue;
+        const pitch = -Math.atan2(aim.y - eye.y, Math.hypot(aim.x - eye.x, aim.z - eye.z)) * 180 / Math.PI;
+        if (Math.abs(pitch) > MAX_PITCH) continue;
+        const hit = { cell, aim, dist, pitch, face: `${face.n > 0 ? "+" : "-"}${face.ax}` };
+        if (opts.look) {
+          const yaw = Math.atan2(-(aim.x - eye.x), aim.z - eye.z) * 180 / Math.PI;
+          hit.turn = Math.hypot(((yaw - opts.look.yaw) % 360 + 540) % 360 - 180, pitch - opts.look.pitch);
+        }
+        found.push(hit);
+      }
     }
-    if (found.length) break;
+    if (found.length && !opts.look) break;
+  }
+  if (opts.look) {
+    found.sort((a, b) => a.turn - b.turn);
+    const good = [];
+    for (const f of found) {
+      if (good.length && f.turn > good[0].turn + TURN_NEAR_DEG) break;
+      if (clearTo(box, eye, f.aim)) good.push(f);
+    }
+    return good.length ? good[Math.floor(Math.random() * good.length)] : null;
   }
   found.sort((a, b) => a.dist - b.dist);
   for (const f of found.slice(0, 6)) if (clearTo(box, eye, f.aim)) return f;
@@ -413,8 +436,16 @@ const describeSpot = (s) => `${fmt(s.feet)}${s.roof ? " on the roof" : ""}${s.ju
 // one claim click: face a barrier picked from where you stand (re-picked if the crosshair isn't on the box), jump
 // first when only the jump's peak reaches, click only with the crosshair on one of the box's barriers.
 // tick() -> null while working, { clicked: true, block, jump } once the click went out, { clicked: false, why }
-function createClaimClick({ log, box }) {
-  let pick = null, lookAt = 0, startedAt = 0, reaimAt = 0, jumpAt = 0, jumpTicks = 0, jumpFromY = 0, jumps = 0;
+// eye to the nearest point of a block
+const blockOut = (b) => {
+  const e = world.eyePos();
+  const gap = (v, lo) => Math.max(lo - v, 0, v - lo - 1);
+  return Math.hypot(gap(e.x, b.x), gap(e.y, b.y), gap(e.z, b.z));
+};
+const lookNow = () => ({ yaw: player.yaw(), pitch: player.pitch() });
+
+function createClaimClick({ log, box, react = () => rand(0, 60) }) {
+  let pick = null, clicks = 0, readyAt = 0, lookAt = 0, startedAt = 0, reaimAt = 0, jumpAt = 0, jumpTicks = 0, jumpFromY = 0, jumps = 0;
   let crowd = null, moves = 0;
   // someone standing in us with the crosshair off the box: wait, then walk to a free spot; null when nobody is, else
   // the tick's answer (null while it works, or { clicked: false, why } when there's nowhere to go)
@@ -457,17 +488,23 @@ function createClaimClick({ log, box }) {
     const b = player.mouseOverBlock();
     return b && inBox(box, b.x, b.y, b.z) && isBarrier(b.x, b.y, b.z) ? b : null;
   };
+  // on the box and near enough for the server; when nothing nearer is in reach the finished aim has to do
+  const near = () => {
+    const b = onBox();
+    return b && blockOut(b) <= CLICK_OUT ? b : null;
+  };
   function choose() {
+    readyAt = 0;
     pick = reachNow(box);
     if (!pick) return false;
-    if (!pick.jump && onBox() && rotation.generalIsDone()) {
+    if (!pick.jump && !clicks && near()) {
       log("CLAIM", "crosshair already on the box, no second aim");
       return true;
     }
     // the jitter goes on now, once per aim
     const eye = world.eyePos();
     const peak = { x: eye.x, y: eye.y + JUMP_RISE, z: eye.z };
-    const again = aimFrom(box, pick.jump ? peak : eye);
+    const again = pick.jump ? aimFrom(box, peak) : (!clicks && aimFrom(box, eye, { look: lookNow() })) || aimFrom(box, eye);
     if (again) pick.aim = again;
     const a = pick.aim;
     // a jump claim never turns mid-air (user), so the look is set now for the line from the peak's eye
@@ -476,11 +513,11 @@ function createClaimClick({ log, box }) {
       rotation.generalRotateToYawPitch(Math.atan2(-dx, dz) * 180 / Math.PI, -Math.atan2(dy, Math.hypot(dx, dz)) * 180 / Math.PI);
     } else rotation.generalRotateToVec(a.aim.x, a.aim.y, a.aim.z);
     lookAt = Date.now();
-    log("CLAIM", `aiming at ${a.cell.x} ${a.cell.y} ${a.cell.z} (${a.face} face, ${a.dist.toFixed(2)} out, pitch ${a.pitch.toFixed(1)})${pick.jump ? ", clicking at the jump's peak" : ""}`);
+    log("CLAIM", `aiming at ${a.cell.x} ${a.cell.y} ${a.cell.z} (${a.face} face, ${a.dist.toFixed(2)} out, pitch ${a.pitch.toFixed(1)}${a.turn === undefined ? "" : `, ${a.turn.toFixed(0)} deg turn`})${pick.jump ? ", clicking at the jump's peak" : ""}`);
     return true;
   }
   return {
-    reset() { pick = null; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; crowd = null; },
+    reset() { pick = null; readyAt = 0; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; crowd = null; },
     tick() {
       if (!startedAt) startedAt = Date.now();
       if (crowd || (pick && !onBox())) {
@@ -489,14 +526,22 @@ function createClaimClick({ log, box }) {
       }
       if (!pick && !choose()) return { clicked: false, why: `no barrier of the crystal box in reach from ${fmt(player.pos())}` };
       if (!pick.jump) {
-        if (Date.now() - lookAt < LOOK_SETTLE_MS || (!rotation.generalIsDone() && Date.now() - lookAt < LOOK_TIMEOUT_MS)) return null;
-        const b = onBox();
+        // the crosshair reaching any of the box is enough, the turn needn't finish
+        const settled = Date.now() - lookAt >= LOOK_SETTLE_MS && (rotation.generalIsDone() || Date.now() - lookAt >= LOOK_TIMEOUT_MS);
+        const b = near() || (settled ? onBox() : null);
         if (!b) {
+          if (Date.now() - lookAt < LOOK_SETTLE_MS || (!rotation.generalIsDone() && Date.now() - lookAt < LOOK_TIMEOUT_MS)) return null;
           if (Date.now() - startedAt > LOOK_TIMEOUT_MS * 2) return { clicked: false, why: "crosshair never landed on the crystal box" };
           if (Date.now() - reaimAt > REAIM_MS) { reaimAt = Date.now(); pick = null; }
           return null;
         }
+        // react: how long the crosshair rests on it first
+        if (!readyAt) readyAt = Date.now() + react();
+        if (Date.now() < readyAt) return null;
         if (!player.leftClick()) return null;
+        rotation.generalStopRotation();
+        // no reply to this one: the next goes for the nearest point
+        clicks++;
         return { clicked: true, block: b, jump: false };
       }
       // jump claim: face it standing, then click on the first tick the jump stops rising (goblin's claim)
@@ -529,6 +574,6 @@ function createClaimClick({ log, box }) {
   };
 }
 
-module.exports = { BOXES, SIZE, REACH, STOP_REACH, findBox, boxAt, verify, shown, aimFrom, planSpots, planSpotsLater, priceAsync, reachNow, inBox, createClaimClick, describeBox, describeSpot };
+module.exports = { BOXES, SIZE, REACH, STOP_REACH, findBox, boxAt, verify, shown, aimFrom, lookNow, blockOut, CLICK_OUT, planSpots, planSpotsLater, priceAsync, reachNow, inBox, createClaimClick, describeBox, describeSpot };
 return module.exports;
 };

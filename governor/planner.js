@@ -13,6 +13,12 @@ const LEG_SAME_TO = 15;
 // straight line (the straight line walked into precursor city's maze, #16)
 const DIRECT_NEAR = 150;
 const DIRECT_DETOUR = 1.6;
+// stood anywhere else (a run dropped part way) is the same guess, not a timed leg: 11-23 18:50 jungle from 75 off bal
+// was priced 9.9s by the straight line and took 50.7s. by the warp spot its learned times count
+const AT_NUC = 40;
+// inside an area still to do, it goes next unless another order beats it by more than this
+const HERE_NEAR = 60;
+const HERE_S = 10;
 
 function permutations(items) {
   if (items.length <= 1) return [items.slice()];
@@ -54,9 +60,15 @@ function nucLeg(m, to, key) {
 // warping went straight, 16.2s; the model's speed is learned on legs that mostly teleport)
 // exitS: the wait before a straight leg can start (goblin's den: the guards' kick 3s after the claim); a warp goes at once
 function chooseLeg(m, from, to, key, fromKey, exitS = 0) {
-  const a = fromKey ? areaLeg(m, from, to, key, fromKey) : { s: legSeconds(m, from, to), timed: true };
-  const direct = a.s + exitS;
   const viaNuc = nucLeg(m, to, key);
+  let a;
+  if (!fromKey && dist(from, m.nucleus) <= AT_NUC) {
+    const learned = learnedLeg(m, key, "nuc", to);
+    a = { s: learned === null ? legSeconds(m, from, to) : learned, timed: true };
+  } else a = areaLeg(m, from, to, key, fromKey);
+  // no warp to fall back on: far or not, it's the only way there
+  if (a.s === Infinity && viaNuc === Infinity) a = { s: m.overheadS + dist(from, to) * DIRECT_DETOUR / m.speed, timed: false };
+  const direct = a.s + exitS;
   const warp = a.timed ? viaNuc + NUC_MARGIN_S < direct : viaNuc <= direct + NUC_MARGIN_S;
   return warp ? { warp: true, seconds: viaNuc, direct, viaNuc } : { warp: false, seconds: direct, direct, viaNuc, exitS };
 }
@@ -110,6 +122,13 @@ function simulate(m, order, pos, forceWarp, directFirst, fromKey, exitS = 0) {
   return { totalS: t, legs };
 }
 
+// the best order starting with an area we already stand in, walked to; never bal, his respawn decides when he's next
+function hereFirst(ctx, best, sims) {
+  const here = sims.filter((s) => s.order[0].key !== "bal" && !s.legs[0].warp && dist(ctx.pos, s.order[0].start) <= HERE_NEAR);
+  const pick = here.reduce((a, b) => (!a || b.totalS < a.totalS ? b : a), null);
+  return pick && pick.totalS <= best.totalS + HERE_S ? pick : best;
+}
+
 // ctx: { model, pos, forceWarp (standing somewhere a warp is a must, i.e. the jungle temple), directFirst, tasks, balFirst, balNotFirst,
 // fromKey (pos is where that area's task ended), exitWaitS (what's left of that area's wait before a straight leg) }
 // returns null when there's nothing left, else { next, leg, order, totalS, legs }
@@ -127,10 +146,13 @@ function plan(ctx) {
     if (later.length) orders = later;
   }
   let best = null;
+  const sims = [];
   for (const order of orders) {
     const sim = simulate(ctx.model, order, ctx.pos, ctx.forceWarp, ctx.directFirst, ctx.fromKey, ctx.exitWaitS || 0);
+    sims.push({ order, ...sim });
     if (!best || sim.totalS < best.totalS - 1e-9) best = { order, ...sim };
   }
+  if (!ctx.balFirst && !ctx.forceWarp && !ctx.directFirst) best = hereFirst(ctx, best, sims);
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };
 }
 

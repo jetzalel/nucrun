@@ -55,13 +55,15 @@ function crosshairBlock() {
   }
   return null;
 }
-let heldSlot = 0;
+let heldSlot = 0, ignored = false;
 function click() {
   const b = crosshairBlock();
   const slot = b && slotOfBarrier(b.x, b.y, b.z);
   if (heldSlot === 0) chatLater.push({ at: now + 100, text: "There are blocks in the way!" });
   if (!slot) return true;
   const n = slot[0];
+  // IGNORE=1: the server never answers the first click
+  if (process.env.IGNORE && !ignored) { ignored = true; return true; }
   clicked.push(n);
   chatLater.push({ at: now + 250, text: n === "Sapphire" && !process.env.ALL ? "You have not found this Crystal yet! Place it here when you have found it!" : n === "Jade" ? "You have already placed this Crystal!" : `✦ You placed the ${n} Crystal!` });
   return true;
@@ -69,7 +71,7 @@ function click() {
 const FLOOR = far ? 106 : 109;
 // floor everywhere except the pits under the boxes
 const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.abs(x - sx) <= 5 && Math.abs(z - sz) <= 5);
-const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
+const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) && !(process.env.LATEBOX && now - 1e6 - 5000 < +process.env.LATEBOX) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
 global.world = { blockAt, blockState: () => ({}), isSolid: (p) => blockAt(p.x, p.y, p.z) !== "minecraft:air", eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
 global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => (process.env.NO_ETHER ? -1 : 0),
   rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
@@ -106,6 +108,10 @@ for (let i = 0; i < 20 * 90 && runMod.on; i++) {
   if (navT) { const d = Math.hypot(navT.x - P.x, navT.z - P.z); if (d <= 1) navT = null; else { const s = Math.min(0.28, d); P.x += (navT.x - P.x) / d * s; P.z += (navT.z - P.z) / d * s; } }
   emit("tick");
 }
+// aim variety over the run: every click's block offset from the feet
+const offs = logs.map((l) => /CLICK .*barrier (\d+) \d+ (\d+) .*from \((\S+), \S+, (\S+)\)/.exec(l)).filter(Boolean).map((m) => `${+m[1] + 0.5 - m[3]},${+m[2] + 0.5 - m[4]}`);
+const middles = logs.filter((l) => /AIM \w+: aiming at \(\d+\.50, \S+, \d+\.50\)/.test(l)).length;
+logs.push(`CLICK offsets ${offs.length} distinct ${new Set(offs).size}, block middles ${middles}`);
 logs.push(`module on: ${runMod.on}`);
 logs.push(`warps: ${warps.length}, ended at ${P.x.toFixed(1)} ${P.y} ${P.z.toFixed(1)}`);
-console.log(logs.filter((l) => /SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:|module on|saved as on|CROWD/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 170)).join("\n"));
+console.log(logs.filter((l) => /NOREPLY|SUMMARY|RETRY|SETUP|HAND|AIM|WALK|WARP|LOOT|SLOT|PLACE|CLICK|WARN|RUN|CHAT>|=====|TRAVEL arrived|warps:|module on|saved as on|CROWD/.test(l) && !/ T /.test(l)).map((l) => l.replace(/^\[NUC\] /, "").slice(0, 330)).join("\n"));

@@ -52,7 +52,8 @@ const SAVED_ORIGIN_KEY = "origin";
 // this lobby's structure scanner (or the robot) confirms it
 let origin = loadJson(SAVED_ORIGIN_KEY);
 if (origin) origin = { ...origin, from: "restored" };
-let tickCount = 0;
+// the once a second scans start apart so they don't land on one tick
+let tickCount = 12;
 
 if (origin) script.chat(`§bPrecursor: §frobot spot restored from before the reload (${origin.x}, ${origin.y}, ${origin.z}), checking it against this lobby`);
 

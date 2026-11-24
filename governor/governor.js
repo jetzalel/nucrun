@@ -8,6 +8,11 @@ const NUCLEUS_ARRIVAL = 6;
 const WARP_COMMAND = "warp nucleus";
 const WARP_TIMEOUT_MS = 10000;
 const WARP_RETRIES = 2;
+// hurt while a warp hasn't moved us (it dropped us off the mount in the skip's wall, 40 -> 8 hp in 10s, 11-23 21:44):
+// again this soon, not counted as a retry
+const WARP_HURT_MS = 2000;
+const WARP_HURT_HP = 1;
+const WARP_HURT_MAX = 5;
 // first guesses, replaced by what runs measure (saved in the script store)
 const GUESS = { speed: 14, overheadS: 2, nucWarpS: 3.5 };
 const WORK_GUESS_S = { jungle: 30, precursor: 10, goblin: 25, divan: 60, bal: 30 };
@@ -15,6 +20,7 @@ const EMA = 0.3;
 // steps that are the trip to the area, not the work there (their time teaches the travel speed)
 // jungle's trip to the guardian is its findGuardian step: without it every jungle leg was 0.0s (269 of 269, 11-20..22)
 // and its ~23s trip counted as work, so straight vs warp to it was two straight-line guesses
+const LEG_TRAVEL = /^(travel|findGuardian)$/;
 const TRAVEL_STEPS = /^(travel|findGuardian|toGuardian|settle|climb)$/;
 // bal's time on the ledge before his fight: the planner adds it from the timer, so it's kept out of his work time
 const BAL_IDLE_STEPS = /^(wait|grow|outside)$/;
@@ -27,13 +33,26 @@ const cycleSecs = (ms) => `${(ms / 1000).toFixed(1)}s`;
 const tripTotals = () => (globalThis.__nucTrips ? JSON.parse(JSON.stringify(globalThis.__nucTrips)) : null);
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
+// a straight leg stood still this long, this far from its area, before it got going: no route from there (11-23 22:30:
+// precursor from bal's ledge, 10s of no routes, 33s in all), so it's done from the nucleus, once a task
+const LEG_STUCK_MS = 3500;
+const LEG_STUCK_MOVE = 4;
+const LEG_STUCK_FAR = 60;
 // safety cap (user 11-23, someone was banned after a run sat 28 min waiting on a Bal that never came): no module, and
 // no other step (sell, store, placing), runs longer than this. a crystal module is stopped and skipped for this loop
 // (no late retry), and we warp to the nucleus; anything else warps to the nucleus and stops the macro
 const MODULE_MAX_MS = 7 * 60 * 1000;
 const CAP_REASON = "ran over 7 min (safety cap)";
 // no reading of bal at all after this long at his ledge (his cube never loaded): assume he died as we got there
-const BAL_IDLE_MS = 15000;
+// nothing of him at all (no cube read): one hole trip of the bal run's and back, 90s at most, before he's left
+// for later (11-23 20:38: left after 15s as "dormant" with no cube ever seen, he came up 32s into the trip)
+const BAL_DUD_TRIPS = 1;
+// a trip that never got anywhere isn't one
+const BAL_DUD_MIN_MS = 45000;
+const BAL_DUD_MS = 90000;
+const BAL_DUD_AGO_MS = 15000;
+// this near his fight he's never left
+const BAL_NEAR_S = 10;
 const BAL_RETHINK_STEPS = /^(travel|wait|grow|outside)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
@@ -266,6 +285,7 @@ module.exports = function createGovernor(env) {
     g.planAt = Date.now();
     g.legFrom = l.warp ? NUCLEUS : env.pos();
     g.legTo = p.next.start;
+    g.legDirect = !l.warp;
     // where the leg starts, for the per-area times: the warp spot, the loot spot, or anywhere else (not kept)
     g.legOrigin = l.warp ? "nuc" : fromLoot ? "loot" : dist(env.pos(), NUCLEUS) <= NUCLEUS_ARRIVAL ? "nuc" : fromKey;
     g.forceWarp = false;
@@ -351,6 +371,12 @@ module.exports = function createGovernor(env) {
     const here = balHere();
     const go = planFrom(keys, inJungleZone(), false, true, false, here);
     const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
+    // seen, grown or nearly, and we're at his ledge: 11-23 20:23 a grown bal was left over "likely killed"
+    if (here && g.balSeenUp && env.balTimer.state() === "up" && left <= BAL_NEAR_S) {
+      if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s and seen growing: staying (${env.balTimer.describe()})`);
+      g.balStayLogged = true;
+      return false;
+    }
     if (go.next.key === "bal" || stay.totalS <= go.totalS) {
       if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s, staying: ~${stay.totalS.toFixed(0)}s vs ~${go.totalS.toFixed(0)}s leaving (${env.balTimer.describe()})`);
       g.balStayLogged = true;
@@ -532,6 +558,7 @@ module.exports = function createGovernor(env) {
       if (g && g.task === "bal") {
         g.balRead = true;
         g.balRethink = true;
+        g.balSeenUp = ev.bal === "grow" || (g.balSeenUp && ev.bal !== "dead" && ev.bal !== "dormant");
       }
       return;
     }
@@ -542,6 +569,8 @@ module.exports = function createGovernor(env) {
         g.balPrevStep = ev.step;
         // grow keeps the wait's start so learnGrow still measures from it
         g.balWaitAt = ev.step === "wait" ? Date.now() : ev.step === "grow" ? g.balWaitAt : 0;
+        if (ev.step === "wait" && !g.balFirstWaitAt) g.balFirstWaitAt = Date.now();
+        if (ev.step === "outside") g.balTrips++;
       }
     }
     if (!g || key !== g.task) return;
@@ -632,6 +661,7 @@ module.exports = function createGovernor(env) {
         g.warpAt = Date.now();
         g.warpHeardAt = 0;
         g.warpError = null;
+        g.warpHp = env.health ? env.health() : null;
         log("WARP", `/${WARP_COMMAND} from ${fmt(env.pos())}`);
         env.sendCommand(WARP_COMMAND);
         return;
@@ -643,6 +673,7 @@ module.exports = function createGovernor(env) {
         saveModel();
         log("WARP", `at the nucleus after ${s.toFixed(2)}s (estimate now ${model.nucWarpS.toFixed(1)}s)`);
         g.warpTries = 0;
+        g.hurtWarps = 0;
         return enter("start");
       }
       const err = g.warpError;
@@ -658,6 +689,13 @@ module.exports = function createGovernor(env) {
         return retryWarp(`refused ("${err.text}")`, WARP_REFUSED_WAIT_MS);
       }
       if (!g.warpHeardAt && elapsed() > WARP_UNHEARD_MS) return retryWarp(`got no "Warping..." in ${WARP_UNHEARD_MS / 1000}s`, 0);
+      const lost = g.warpHp === null || g.warpHp === undefined ? 0 : g.warpHp - env.health();
+      if (lost >= WARP_HURT_HP && elapsed() > WARP_HURT_MS && (g.hurtWarps || 0) < WARP_HURT_MAX) {
+        g.hurtWarps = (g.hurtWarps || 0) + 1;
+        log("WARN", `/${WARP_COMMAND} hasn't moved us and we've lost ${lost.toFixed(1)} hp, again now (${g.hurtWarps}/${WARP_HURT_MAX})`);
+        g.warpWaitUntil = 0;
+        return enter("warp");
+      }
       if (elapsed() > WARP_TIMEOUT_MS) return retryWarp(`didn't land in ${WARP_TIMEOUT_MS / 1000}s`, 0);
     },
 
@@ -771,6 +809,7 @@ module.exports = function createGovernor(env) {
       g.prepS = 0;
       g.balRead = false;
       g.balRethink = false;
+      Object.assign(g, { balTrips: 0, balFirstWaitAt: 0, balSeenUp: false, legMark: null });
       g.balStayLogged = false;
       g.balFought = false;
       g.balIdleS = 0;
@@ -805,12 +844,17 @@ module.exports = function createGovernor(env) {
           return failed(`${key} stopped without a result (it said why in chat)`);
         }
       } else g.silentAt = 0;
+      if (legStuck(key, mod)) return;
       // on the way to bal or waiting on him with other crystals left: every reading of him (and the no-reading
       // fallback) replans. never mid loadout swap: its menu may be open, the reading waits for the wait step
       const balFightOn = g.balFought && env.balTimer.state() === "up";
       if (key === "bal" && !balFightOn && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
-        if (!g.balRead && g.lastStep === "wait" && g.balWaitAt && Date.now() - g.balWaitAt > BAL_IDLE_MS && env.balTimer.state() !== "up") {
-          env.balTimer.dormantSince(g.balWaitAt);
+        const dudMs = g.balFirstWaitAt ? Date.now() - g.balFirstWaitAt : 0;
+        const tripped = g.lastStep === "wait" && g.balTrips >= BAL_DUD_TRIPS && dudMs > BAL_DUD_MIN_MS;
+        if (!g.balRead && /^(wait|outside)$/.test(g.lastStep || "") && (tripped || dudMs > BAL_DUD_MS)) {
+          log("BAL", `nothing of him after ${g.balTrips} trip(s) and ${(dudMs / 1000).toFixed(0)}s`);
+          // counted from now, or a long wait has him due again already and we'd stay
+          env.balTimer.dormantSince(Date.now() - BAL_DUD_AGO_MS);
           g.balRead = true;
           g.balRethink = true;
         }
@@ -821,6 +865,25 @@ module.exports = function createGovernor(env) {
       }
     },
   };
+
+  function legStuck(key, mod) {
+    if (!g.legDirect || g.arrivedAt || model.nucWarpLocked || g.stuckWarped[key] || !LEG_TRAVEL.test(g.lastStep || "")) return false;
+    const p = env.pos(), now = Date.now();
+    if (!g.legMark || dist(p, g.legMark.p) > LEG_STUCK_MOVE) {
+      g.legMark = { p: { ...p }, at: now };
+      return false;
+    }
+    if (now - g.legMark.at < LEG_STUCK_MS || dist(p, NUCLEUS) < 30 || !g.legTo || dist(p, g.legTo) < LEG_STUCK_FAR) return false;
+    g.stuckWarped[key] = true;
+    log("STUCK", `${key}: ${((now - g.legMark.at) / 1000).toFixed(1)}s stood at ${fmt(p)} with ${dist(p, g.legTo).toFixed(0)} to go, warping to the nucleus for it`);
+    g.expectAbort = true;
+    mod.stop("no way there from here, going by the nucleus");
+    g.forceWarp = true;
+    g.lastDone = null;
+    g.task = null;
+    enter("plan");
+    return true;
+  }
 
   function retryWarp(why, waitMs) {
     if (++g.warpTries > WARP_RETRIES) {
@@ -842,6 +905,7 @@ module.exports = function createGovernor(env) {
     g.attempts = {};
     g.deaths = {};
     g.lateTried = {};
+    g.stuckWarped = {};
     g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
@@ -900,7 +964,7 @@ module.exports = function createGovernor(env) {
       }
       g = { state: null, stateAt: 0, stateTicks: 0, startedAt: Date.now(), task: null, done: {}, skipped: {}, attempts: {}, forceWarp: false,
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
-        deaths: {}, lateTried: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
+        deaths: {}, lateTried: {}, stuckWarped: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
       enter("plan");
     },

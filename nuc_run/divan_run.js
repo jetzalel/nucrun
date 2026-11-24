@@ -79,10 +79,15 @@ const KEEPER_ABOVE_SLACK = 1.5;
 const KEEPER_CLIMB_RANGE = 1.2;
 const KEEPER_CLIMB_WALK_MS = 4000;
 const GIVE_TRIES = 3;
+// aims that end off the keeper before entity.interact is used anyway
+const GIVE_MISSES = 4;
+const KEEPER_BODY_NEAR = 0.8;
+// a fake player's name, same as the king's body in goblin
+const NPC_NAME = /^[a-z0-9]{10}$/;
 const GIVE_CONFIRM_MS = 1500;
 // how close the last owed keeper has to be for a click to ask him before a hunt for his item
 const ASK_RANGE = 8;
-const CROSSHAIR_WAIT_MS = 600;
+const CROSSHAIR_WAIT_MS = [350, 900];
 const AFTER_GIVE_MS = [200, 350];
 
 // hunting: stand still, take a reading that arrived after the stop, intersect the candidates
@@ -977,9 +982,20 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function crosshairOnKeeper(k) {
     const e = entity.mouseOver();
     if (!e) return false;
-    // only him: 11-14 another player stood at his spot, three right clicks went to that player and the run gave up
-    // "never took the Diamond Axe"; anything else under the crosshair goes to entity.interact, which has always worked
-    return e.id === k.id || /keeper of/i.test(util.stripColor(e.name || ""));
+    const name = util.stripColor(e.name || "");
+    if (e.id === k.id || /keeper of/i.test(name)) return true;
+    // 11-14: another player stood at his spot and took three right clicks
+    if (e.player && !NPC_NAME.test(name)) return false;
+    // what's under the crosshair is never his nametag's id or name (0 of 1216 hand-ins 11-20..22): his body is its own entity
+    return Math.hypot(e.x - k.x, e.z - k.z) < KEEPER_BODY_NEAR;
+  }
+
+  // the first look is polinex's own point; after a miss, a different point on his body each time
+  function keeperAim(k) {
+    const seen = run.giveMisses ? null : entity.visiblePointOn(k.id);
+    if (seen) return seen;
+    if (!run.giveMisses) return nearestOnBody(k);
+    return { x: k.x + (Math.random() - 0.5) * 0.4, y: k.y + 0.5 + Math.random() * 1.2, z: k.z + (Math.random() - 0.5) * 0.4 };
   }
 
   function resetHunt(why) {
@@ -1306,6 +1322,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         stopWarps();
         player.resetWASD();
         run.keeperEntity = k;
+        run.giveMisses = 0;
         return enter("give");
       }
       // his own floor block lands you on the roof behind him now and then; a block beside him on your side doesn't
@@ -1445,16 +1462,24 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (!run.keeperEntity.id) run.keeperEntity = findKeeper(type) || run.keeperEntity;
       const k = entity.byId(run.keeperEntity.id) || run.keeperEntity;
       if (!run.aimedAt && !(crosshairOnKeeper(k) && rotation.generalIsDone())) {
-        const pt = entity.visiblePointOn(k.id) || nearestOnBody(k);
+        const pt = keeperAim(k);
         rotation.generalRotateToVec(pt.x, pt.y, pt.z);
         run.aimedAt = Date.now();
+        run.giveWait = skewed(CROSSHAIR_WAIT_MS[0], CROSSHAIR_WAIT_MS[1]);
         tracer.log("GIVE", `facing the Keeper of ${type} at ${fmt(pt)}`);
         return;
       }
       if (!rotation.generalIsDone() && Date.now() - run.aimedAt < 2000) return;
       const onIt = crosshairOnKeeper(k);
-      if (!onIt && Date.now() - run.aimedAt < CROSSHAIR_WAIT_MS) return;
+      if (!onIt && Date.now() - run.aimedAt < run.giveWait) return;
+      if (!onIt && k.id && (run.giveMisses || 0) < GIVE_MISSES) {
+        run.giveMisses = (run.giveMisses || 0) + 1;
+        run.aimedAt = 0;
+        tracer.log("GIVE", `crosshair not on the keeper${entityUnderCrosshair()}, aiming again (#${run.giveMisses})`);
+        return;
+      }
       if (onIt && !player.rightClick()) return;
+      run.giveMisses = 0;
       run.tries++;
       run.clickedAt = Date.now();
       run.aimedAt = 0;
@@ -1464,7 +1489,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         tracer.log("GIVE", `the Keeper of ${type} isn't loaded at his spot ${fmt(k)}, try #${run.tries} skipped`);
       } else {
         const ok = entity.interact(k.id);
-        tracer.log("GIVE", `crosshair not on the keeper, entity.interact #${run.tries} ok=${ok}`);
+        tracer.log("GIVE", `crosshair not on the keeper${entityUnderCrosshair()}, entity.interact #${run.tries} ok=${ok}`);
       }
     },
 

@@ -323,7 +323,8 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   function startClaimLook(why) {
     if (run.claimLookAt) return;
     run.claimLookAt = Date.now();
-    const a = run.claimSpot.aim.aim;
+    const near = run.box && !run.claimSpot.jump ? crystal.aimFrom(run.box, world.eyePos(), { look: crystal.lookNow() }) : null;
+    const a = near ? near.aim : run.claimSpot.aim.aim;
     rotation.generalRotateToVec(a.x, a.y, a.z);
     tracer.log("ROTATE", `toward the box (${why})`);
   }

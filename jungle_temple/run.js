@@ -10,6 +10,7 @@ const temple = require("./temple");
 const zones = require("./zones");
 const { createWaysIn } = require("./waysin");
 const createGrapple = require("./grapple");
+const createStrides = require("./strides");
 // polinex's structure scanner name for the temple (feature list: "Jungle Temple")
 const STRUCTURE = /jungle temple/i;
 const GUARDIAN_SEARCH = 96;
@@ -50,7 +51,8 @@ const WARP_BUDGET_MS = 400;
 const WALK_TIMEOUT_MS = 30000;
 // a waypoint every warp missed and the walk reached is walked to at once for the rest of the lobby (11-04: orange
 // built over, 3 failed warps ~4s each run before the same 27 block walk down)
-const WALKED_KEEP_MS = 60 * 60 * 1000;
+// retried: one miss at 15:08 had orange walked (7s for 1.4) for the rest of the lobby
+const WALKED_KEEP_MS = 4 * 60 * 1000;
 const WALKED_NEAR = 8;
 // green/orange not landable (not open, or the planner can't get onto it): a block nearby instead. z is never nearer
 // the keeper than green (orange may be 1 nearer, user); x and y are free within the spread
@@ -93,6 +95,7 @@ const WALK_RETRIES = 1;
 module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts = {}) {
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Run" });
   temple.attach(tracer.log);
+  const strides = createStrides(tracer.log, createGrapple.topIn);
   let run = null;
   let doorOpenedAt = 0;
   on("chatReceive", (message) => {
@@ -210,11 +213,13 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   }
 
   function stopHops() {
+    strides.stop();
     if (run.hops) run.hops.stop();
     run.hops = null;
   }
 
   function enter(step) {
+    strides.stop();
     stats.step(step);
     run.step = step;
     run.stepAt = Date.now();
@@ -232,7 +237,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
 
   // the floor south of the temple warps aim for, null while it isn't loaded or nothing there is open
   // the way in that worked best for this temple (waysin.js, user 11-22)
-  const waysIn = createWaysIn({ log: tracer.log, fmt, floorOk: (b) => !createTravel.unloaded(b) && createTravel.floorAt(b.x, b.y, b.z) });
+  const waysIn = createWaysIn({ log: tracer.log, fmt, floorOk: (b) => !createTravel.unloaded(b) && createTravel.floorAt(b.x, b.y, b.z), unloaded: createTravel.unloaded });
   const bestWay = (o) => waysIn.best(o);
   const learnWay = (o, block, ms) => waysIn.learn(o, block, ms);
   // inside the no-cast zone the trip walks: the zones the trip itself keeps to, read once a second
@@ -348,9 +353,19 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
 
   // started inside the skip's wall: no walk or warp plan starts from there (48s of tries, 11-23 21:43). still mounted
   // the skip pushes on, once; loose or stuck again, the run ends at once and the governor warps out
-  let wallPushAt = 0;
+  let wallPushAt = 0, throughAt = 0;
   function wallRecovery(wp) {
     const how = skip.inWall ? skip.inWall(wp) : null;
+    // once: a crystal walk that failed from here goes the usual way (and out by the governor)
+    if (!how && doorOpenedAt && skip.throughWall && skip.throughWall(wp) && Date.now() - throughAt > WALL_PUSH_AGAIN_MS) {
+      throughAt = Date.now();
+      say("through the skip's wall already, on to the crystal");
+      if (!stats.active()) stats.begin();
+      stats.end(true, "handed to the skip");
+      onEnd(true);
+      skip.resume(wp, "land");
+      return true;
+    }
     if (!how) return false;
     if (how === "riding" && Date.now() - wallPushAt > WALL_PUSH_AGAIN_MS && player.fishingRodSlot() >= 0) {
       wallPushAt = Date.now();
@@ -421,7 +436,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
           landing: () => ({ x: o.x, y: o.y - 1, z: o.z }),
           // a way in that was quick before for this temple first (never banned as the long way round: it's proven)
           approach: () => {
-            const w = bestWay(o);
+            if (run.tryWay && createTravel.unloaded(run.tryWay.block)) return null;
+            const w = run.tryWay || bestWay(o);
             if (w) {
               if (!run.wayLogged) {
                 run.wayLogged = true;
@@ -431,7 +447,8 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
             }
             return approachBlock(o);
           },
-          approachPoint: () => ({ x: o.x + APPROACH.x, y: o.y + APPROACH.y - 1, z: o.z + APPROACH.z }),
+          tryWay: (p) => (run.tryWay = waysIn.tryFrom(o, p)),
+          approachPoint: () => run.tryWay ? run.tryWay.block : ({ x: o.x + APPROACH.x, y: o.y + APPROACH.y - 1, z: o.z + APPROACH.z }),
           distance: () => flatDist(player.pos(), target),
           arrived: () => flatDist(player.pos(), target) <= 2 && player.onGround(),
           // blend up to the range around the temple, plain walk inside it (user); green/orange after the key are unaffected
@@ -456,7 +473,11 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         run.walkedInAt = Date.now();
         run.wayIn = run.outside;
       }
-      if (res === "moving") return;
+      if (res === "moving") {
+        strides.tick(inNoCast(run.origin, here) || temple.inside() ? run.trip.walking() : null, here);
+        return;
+      }
+      strides.stop();
       run.trip.stop();
       run.trip = null;
       if (res !== "arrived") return finish(false, `couldn't get to the guardian's spot: ${res}`);
@@ -845,6 +866,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
         }
         if (move.ok === null && Date.now() - move.sentAt >= KEY_MOVE_TIMEOUT_MS) move.ok = false;
         if (movingKey.ok === null) return;
+        if (Date.now() - move.sentAt < 4000 && globalThis.__nucMenu && globalThis.__nucMenu()) return;
         const ok = movingKey.ok;
         movingKey = null;
         if (!ok || findKey().hotbar < 0) return finishEarly("move the Jungle Key into your hotbar");

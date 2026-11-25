@@ -4,6 +4,8 @@ const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"]
 const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
 const TREASURE = /TREASURE:\s*([\d.,]+)\s*m/i;
 const FULL_LINE_EVERY = 10;
+// the line under "CRYSTAL FOUND", or the placing: either uses up the hand-ins, wherever it happened
+const JADE_USED = /^Jade Crystal$|^\W*You placed the Jade Crystal!/i;
 
 const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
 const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
@@ -20,6 +22,7 @@ module.exports = function createTracer() {
   const recentChat = [];
   // latest detector reading and when it arrived; written from whichever thread posts the event, read in tick
   let reading = null;
+  let jadeUsedAt = 0;
 
   function log(kind, msg) {
     if (!label) return;
@@ -63,6 +66,7 @@ module.exports = function createTracer() {
     log,
     chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
     reading: () => reading,
+    jadeUsedAt: () => jadeUsedAt,
 
     onTick() {
       tickNo++;
@@ -80,6 +84,7 @@ module.exports = function createTracer() {
       const text = util.stripColor(String(message || "")).trim();
       if (!text) return;
       if (onTreasureText(text) || OVERLAY_CHAT.test(text)) return;
+      if (JADE_USED.test(text)) jadeUsedAt = Date.now();
       recentChat.push({ ms: Date.now(), text });
       if (recentChat.length > 30) recentChat.shift();
       log("CHAT", JSON.stringify(text));

@@ -14,6 +14,8 @@
 // Scavenged item every 2s (1); is stopped by hand after the first (stopped); or no such macro (none); lag = as 1, but
 // the sidebar says Divan's Gateway until 2s into the detector step; startfail = the takeover ends at once, "start failed";
 // ghost = the diamond is handed in by a keeper line alone, never carried; stall = stands still after the first item
+// JADE=kept|placed|found|refused|late|obtained (divan): all four handed in, the run switched off, then started again:
+// kept as is, after the crystal was placed or found elsewhere, or into a claim that answers that way
 // KEEPLEG=pit|pitwarp (divan): the first keeper leg lands in a pit 2 below his floor, 2.2 flat from him (10-22 18:44);
 // pit = a walk that ends within 1.5 of him climbs out, pitwarp = no walk climbs out, only a warp does
 const fakePolinex = require("./fake_polinex");
@@ -78,6 +80,8 @@ const blockAt = (x, y, z) => {
     for (const [a, b, d] of blockAt.offs) if (c.x + a === x && c.y + b < y && y < c.y + b + 3 && c.z + d === z) return "minecraft:air";
   }
   if (process.env.HUNT && lobby && lobby.center && Math.hypot(x - lobby.center.x, z - lobby.center.z) < 60) return y < lobby.center.y - 21 ? "minecraft:stone" : "minecraft:air";
+  // NATIVE=stallmove|stallagain: floor all round where the detector macro stalls; stallagain: it goes back and stalls there again
+  if (/^stall(move|again)$/.test(process.env.NATIVE || "") && native && Math.hypot(x - P.x, z - P.z) < 12) return y < Math.floor(P.y) ? "minecraft:stone" : "minecraft:air";
   if (pit && x === pit.x && z === pit.z && y >= pit.y && y < lobby.center.y) return "minecraft:air";
   // KEEPLEG=walled: every keeper stands in a 1x1 pit, the floor 2 out round him built up 2 high (11-04 emerald, a player's build)
   if (process.env.KEEPLEG === "walled" && lobby && lobby.ents && (y === lobby.center.y || y === lobby.center.y + 1)
@@ -140,7 +144,7 @@ if (process.env.NATIVE) {
   const names = process.env.NATIVE === "none" ? ["Gemstone Macro", "Commission Macro"] : ["Gemstone Macro", "Metal Detector Macro"];
   global.macro = {
     list: () => names,
-    get: (n) => (names.find((x) => x.toLowerCase() === n.toLowerCase()) ? { name: () => n } : null),
+    get: (n) => (names.find((x) => x.toLowerCase() === n.toLowerCase()) ? { name: () => n, isPaused: () => !!(native && native.paused) } : null),
     takeover(name, cfg) {
       logs.push(`FAKE takeover ${name}`);
       // a takeover again (selfoff) carries on from the items the last one dug
@@ -162,8 +166,18 @@ function nativeTick() {
     native.ghost = true;
     emit("chatReceive", "[NPC] Keeper of Diamond: Excellent! You have returned the Scavenged Diamond Axe to its rightful place!");
   }
+  // paused: a pause after the first item runs out 20s later; unpaused: it's resumed instead and finishes
+  if (/paused$/.test(process.env.NATIVE) && native.added === 1 && !native.was) {
+    native.paused = native.paused || now;
+    if (now - native.paused < 20000) return;
+    native.paused = 0;
+    native.was = true;
+    if (process.env.NATIVE === "paused") { native.paused = 1; native.running = false; native.result = "interrupted"; logs.push("FAKE resume window expired"); return; }
+    native.at = now - 2000;
+  }
+  if (process.env.NATIVE === "stallagain" && native.added >= 1) { const q = (nativeTick.q = nativeTick.q || { ...P }); if (native.starts > 1) Object.assign(P, { x: q.x, y: q.y, z: q.z }); }
   // stall: stands still by the next treasure after the first item and never digs it (11-20 02:33, 45s at 3.5m)
-  if (process.env.NATIVE === "stall" && native.added >= 1) return;
+  if (/^stall/.test(process.env.NATIVE) && native.added >= 1 && !(process.env.NATIVE === "stallmove" && native.starts > 1)) return;
   if (now - native.at >= 2000 * (native.added + 1) && native.added < tools.length) {
     inv[20 + native.added] = { name: `Scavenged ${tools[native.added]}`, id: "", count: 1, lore: [] };
     native.added++;
@@ -269,7 +283,7 @@ global.etherwarp = {
     }
     return true; },
   etherwarpTo(x, y, z) { if (!warp || warp.x !== x || warp.z !== z) warp = { x, y, z, n: 0 }; if (++warp.n < 4) return false; P.x = x + 0.5; P.y = y + 1; P.z = z + 0.5; logs.push(`FAKE etherwarp landed on ${x} ${y} ${z}`); return true; },
-  canReach: () => !!process.env.EWHUNT,
+  canReach: () => !!process.env.EWHUNT || /^stall/.test(process.env.NATIVE || ""),
   stop() { warp = null; warpFail = false; }, failed: () => false, pathfindFailed: () => warpFail, range: () => 57,
   findPathAsync: () => ({ status: () => "found", result: () => [{ type: "ETHERWARP" }], error: () => null, cancel() {} }),
 };
@@ -283,6 +297,21 @@ require("./fake_travel")({ pos: () => ({ x: P.x, y: P.y, z: P.z }), setTarget: (
 let aimedAt = null;
 global.rotation = { generalRotateToVec(x, y, z) { aimedAt = { x, y, z }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {}, pathFindStopRotation() {}, lookTo: () => ({ yaw: 0, pitch: 0 }) };
 
+// a claim box in reach from anywhere, each click answered in chat (late: the fourth one counts)
+let jadeClicks = 0;
+const fakeClaim = {
+  findBox: () => ({ box: { from: "barriers", centre: { x: P.x, y: P.y + 2, z: P.z } }, why: "fake" }), shown: () => false, describeBox: () => "fake box", describeSpot: () => "fake spot", reachNow: () => ({}),
+  planSpotsLater: () => ({ done: true, plan: { ms: 0, spots: [{ x: P.x, y: P.y, z: P.z, stand: { x: P.x, y: P.y, z: P.z }, pos: { x: P.x, y: P.y, z: P.z }, feet: { x: P.x, y: P.y, z: P.z }, support: { x: Math.floor(P.x), y: P.y - 1, z: Math.floor(P.z) } }] } }),
+  createClaimClick: () => ({ reset() {}, stop() {}, tick() {
+    jadeClicks++;
+    const how = process.env.JADE;
+    if (how === "obtained") emit("chatReceive", "You have already obtained this Crystal!");
+    else if (how === "late" && jadeClicks >= 5) emit("chatReceive", "    \u2726 CRYSTAL FOUND (1/5)");
+    else emit("chatReceive", "You haven't earned this Crystal! Come back when you have! >:-)");
+    return { clicked: true, block: { x: 0, y: 0, z: 0 } };
+  } }),
+};
+
 function load(file, cache = {}) {
   const key = file;
   if (cache[key]) return cache[key].exports;
@@ -291,6 +320,7 @@ function load(file, cache = {}) {
   cache[key] = mod;
   const req = (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache);
   new Function("module", "exports", "require", code)(mod, mod.exports, req);
+  if (file === "crystal.js" && process.env.JADE) Object.assign(mod.exports, fakeClaim);
   return mod.exports;
 }
 
@@ -343,6 +373,27 @@ function runLobby(label, sx, sz) {
   tick(60);
   const runMod = modules.find((m) => /Run$/.test(m.cfg.name) && m !== mainModule);
   runMod.toggle(true);
+  if (process.env.JADE) {
+    // far from the mines until the hand-ins are in, then in the middle of them
+    tick(40);
+    for (const [k, t] of [["Lapis", "Lapis Sword"], ["Gold", "Golden Hammer"], ["Diamond", "Diamond Axe"], ["Emerald", "Emerald Hammer"]]) {
+      emit("chatReceive", `[NPC] Keeper of ${k}: Excellent! You have returned the Scavenged ${t} to its rightful place!`);
+      tick(1);
+    }
+    tick(2);
+    runMod.toggle(false);
+    tick(20);
+    if (process.env.JADE === "placed") emit("chatReceive", "\u2726 You placed the Jade Crystal!");
+    if (process.env.JADE === "found") { emit("chatReceive", "    \u2726 CRYSTAL FOUND (1/5)"); emit("chatReceive", "          Jade Crystal"); }
+    tick(20);
+    navT = null; P.x = lobby.center.x + 0.5; P.y = lobby.center.y; P.z = lobby.center.z + 0.5;
+    logs.length = 0;
+    runMod.toggle(true);
+    for (let i = 0; i < 20 * 30 && runMod.on && !logs.some((l) => /RUN step (hunt|detector|toKeeper)\b/.test(l)); i++) tick(1);
+    console.log(logs.filter((l) => /CHAT>|SETUP|step |CLAIM|stopped/.test(l)).map((l) => l.slice(0, 200)).join("\n"));
+    console.log(`-> ${jadeClicks} claim click(s)`);
+    process.exit(0);
+  }
   let lastStep = "";
   for (let i = 0; i < 20 * 120 && runMod.on; i++) {
     tick(1);

@@ -575,3 +575,111 @@ module.exports = {
   },
   ether,
 };
+
+// off another player on the walk keys alone, yaw and pitch left as they are (user 11-24)
+const STEP_CLEAR = 1.3;
+const STEP_FAR = 3;
+const STEP_RADII = [1, 1.5, 2, 2.5, 3];
+const STEP_REACH = 3.75;
+const STEP_HALF = 0.3;
+const STEP_THERE = 0.25;
+const STEP_MS = 3000;
+// a player's hitbox, a bit over
+const BODY_HALF = 0.4;
+const BODY_UP = 1.9;
+const EYE_UP = 1.62;
+const gapFlat = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function lookDir(yaw, pitch) {
+  const y = yaw * Math.PI / 180, p = pitch * Math.PI / 180;
+  return { x: -Math.sin(y) * Math.cos(p), y: -Math.sin(p), z: Math.cos(y) * Math.cos(p) };
+}
+
+// the player the look's line meets within `reach` of the eye (stood in one counts), or null
+function playerInLine(eye, dir, players, reach = STEP_REACH) {
+  for (const pl of players) {
+    let t0 = 0, t1 = reach;
+    for (const [k, lo, hi] of [["x", pl.x - BODY_HALF, pl.x + BODY_HALF], ["y", pl.y, pl.y + BODY_UP], ["z", pl.z - BODY_HALF, pl.z + BODY_HALF]]) {
+      if (Math.abs(dir[k]) < 1e-6) {
+        if (eye[k] < lo || eye[k] > hi) t1 = -1;
+        continue;
+      }
+      const a = (lo - eye[k]) / dir[k], b = (hi - eye[k]) / dir[k];
+      t0 = Math.max(t0, Math.min(a, b));
+      t1 = Math.min(t1, Math.max(a, b));
+    }
+    if (t0 <= t1) return pl;
+  }
+  return null;
+}
+
+// floor under the whole body and room for it, all along the straight line
+function lineOpen(from, to) {
+  const y = Math.floor(from.y + 0.01), d = gapFlat(from, to), n = Math.max(1, Math.ceil(d / 0.4));
+  for (let i = 1; i <= n; i++) {
+    const x = from.x + (to.x - from.x) * i / n, z = from.z + (to.z - from.z) * i / n;
+    for (const dx of [-STEP_HALF, STEP_HALF]) for (const dz of [-STEP_HALF, STEP_HALF]) {
+      const bx = Math.floor(x + dx), bz = Math.floor(z + dz);
+      if (!world.isSolid({ x: bx, y: y - 1, z: bz }) || world.isSolid({ x: bx, y, z: bz }) || world.isSolid({ x: bx, y: y + 1, z: bz })) return false;
+    }
+  }
+  return true;
+}
+
+// the first solid block along the look from the eye, or null past reach
+function lookBlock(eye, dir, reach) {
+  for (let t = 0; t <= reach; t += 0.1) {
+    const b = { x: Math.floor(eye.x + dir.x * t), y: Math.floor(eye.y + dir.y * t), z: Math.floor(eye.z + dir.z * t) };
+    if (world.isSolid(b)) return b;
+  }
+  return null;
+}
+
+// the nearest spot around us, nobody on it, from where the same look meets isTarget(block) with nobody in the way
+function clearStep(players, isTarget, look) {
+  const me = player.pos(), dir = lookDir(look.yaw, look.pitch), turn = Math.random() * Math.PI * 2;
+  for (const r of STEP_RADII) {
+    for (let i = 0; i < 12; i++) {
+      const a = turn + i * Math.PI / 6;
+      const to = { x: me.x + Math.cos(a) * r, y: me.y, z: me.z + Math.sin(a) * r };
+      if (players.some((pl) => gapFlat(pl, to) < STEP_CLEAR && Math.abs(pl.y - to.y) < 2)) continue;
+      const eye = { x: to.x, y: to.y + EYE_UP, z: to.z };
+      if (playerInLine(eye, dir, players)) continue;
+      const b = lookBlock(eye, dir, STEP_REACH);
+      if (!b || !isTarget(b) || !lineOpen(me, to)) continue;
+      return to;
+    }
+  }
+  return null;
+}
+
+// sneaking (no walking off an edge) to a spot; tick(): "moving", "there" or "stuck"
+function createStepper() {
+  let to = null, at = 0;
+  const stop = () => {
+    if (!to) return;
+    to = null;
+    player.resetWASD();
+    player.setKey("sneak", false);
+  };
+  return {
+    start(p, ms) {
+      to = { x: p.x, y: p.y, z: p.z };
+      at = Date.now() + (ms || STEP_MS);
+    },
+    moving: () => to !== null,
+    stop,
+    tick() {
+      if (!to) return "there";
+      const d = gapFlat(player.pos(), to);
+      if (d <= STEP_THERE || Date.now() > at) {
+        stop();
+        return d <= STEP_THERE * 2 ? "there" : "stuck";
+      }
+      player.setKeysTo(to.x, to.y, to.z, true);
+      return "moving";
+    },
+  };
+}
+
+module.exports.stepOff = { clearStep, createStepper, playerInLine, lookDir, lineOpen, FAR: STEP_FAR };

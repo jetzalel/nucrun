@@ -1,5 +1,154 @@
 # Changelog
 
+## 2026-11-25: One bad instant transmission hop doesn't throw a route away
+
+- A trip where an IT gave up part way was never kept (m112AF: 7 in 20 min, goblin planned from scratch again). Up to two
+  that stayed within 6 of their level are kept as an IT to where they left us; a fall still isn't (`keepLostIt`).
+
+## 2026-11-25: /nucforget forgets saved routes
+
+- `/nucforget` forgets every saved route (and the lobby's dead ends and refused spots, as before); `/nucforget divan`,
+  `jungle`, `precursor`, `goblin`, `bal` or `placer` only that area's routes. A trip under way then isn't kept.
+
+## 2026-11-25: Kept routes: dead ends cut, mid-air stalls waited out, stalling routes go second
+
+- A kept walk that goes into a dead end and back out is cut straight across where the floor between is level, loaded and
+  open (jungle's saved route went in 16 blocks and back on every replay, `cutSpur`).
+- A long IT hop in the air gets 1.5s, not 0.9s, and is asked again before it's given up: polinex mends its path there.
+- A kept route whose IT stalls at the same spot two trips running goes after any other kept one (`routemem.stalled`), and
+  a new way is looked for after the trip. A kept route doing 15+ blocks a second isn't looked past any more (was 20+).
+
+## 2026-11-25: Jungle tries a quicker way into the temple over its kept route
+
+- A kept route that walks in by a slow way was replayed for good (14-21s inside from the east, 9-10s from the south). When
+  a way in walked before would save 3s+, one trip is planned to it, even unloaded; the quicker whole trip is what's kept.
+- Two tries per way and lobby at most; given up once its walk in can't make the time up (`tryFrom`, `wayTry`).
+
+## 2026-11-25: Jungle's routes are kept again, and a dead-end ledge is left out
+
+- The temple's steep steps read as a jump, so every kept route had a warp cast inside the bomb zone and was dropped on
+  the next trip (133 times on 11-24). Moves in the zone are kept as walks (`jumped`).
+- A terrain search from a leg's end that runs out of ground there (the ledge at (465, 115, 509), 5 trips of 5) makes it a
+  dead end once the trip is over, up to 3 per goal and lobby; that trip's route isn't kept (`notePocket`, `learnPocket`).
+
+## 2026-11-25: Divan's detector macro: off a spot it's stuck on, and never over a pause
+
+- Report 11-25 00:55: the same failing warp from (758, 66, 403) planned for minutes, turned back on there each time. After
+  a stall it's turned back on from 4-9 blocks away; a second stall there, or no way off, is retried from the nucleus.
+- Paused (your key or a failsafe) isn't a stall, and one that ends paused stops Nuc Run instead of being turned back on.
+
+## 2026-11-25: Nothing moves under an open menu
+
+- A menu or your inventory (not chat or esc) drops a moving module on the first tick and starts it again 0.3-0.7s after
+  it closes (`governor/menugate.js`); one left open 60s is closed. The fetches and swaps wait for their own menu to close.
+- Bal holds still in place instead, so an arrow refill's menus stop the bow only while they're open. A fall during a
+  loadout swap lets the swap finish before travelling back (`LD_FINISH_MS`).
+
+## 2026-11-25: A fetch never closes another helper's menu
+
+- 00:27: Auto Soulflow started during Goblin's fetch; dropping Goblin closed its bazaar menu, its buy failed and Polinex
+  stopped the macro. The fetches now only close menus of their own, and hold still from a helper's first tick
+  (`__nucHelper`). The run itself still pauses at 5 ticks: Player Notifier shows as a helper for under that.
+
+## 2026-11-25: Bal's hole is always crossed, dormant too
+
+- With his dormant cube in sight the crossings waited 37-44s; they now start 0.8-1.8s in, as with no cube (user).
+
+## 2026-11-25: Divan's remembered hand-ins are dropped once the jade crystal is used
+
+- Bug report (11-22): the crystal was claimed outside the run, so the next runs took all four keepers as done and went
+  straight to the claim without tools. Its find or placing in chat now drops the memory, and a claim refused for 6s on
+  remembered hand-ins gets the tools in the same run (`huntAgain`).
+- A refused claim runs out its 6s instead of 5 clicks; "already obtained this Crystal" counts as claimed.
+
+## 2026-11-24: An instant transmission that never moved us isn't asked again from there
+
+- Divan 21:57 stood at (573, 121, 458) for 5s: the same IT asked three times, through three kept routes, none casting.
+  One that never moved us is off from that spot (2 blocks) to that target for a minute: kept routes starting with it are
+  passed over (not forgotten for it), a hop with a warp in hand warps at once, anything else plans on (`IT_STUCK`).
+
+## 2026-11-24: Bal's ledge is settled on only once stopped
+
+- Settling ended within 0.25 of the stand at any speed and let go of sneak: the slide (0.5-0.9) went over the edge three
+  times in one trip (21:40-21:41). Now it keeps sneaking, off the walk keys, till under 0.03 a tick (`SETTLE_STILL`).
+
+## 2026-11-24: Bal's wait goes into the next run's tools
+
+- Only Bal left and a while off (24 of 103 runs, ~27s each): Divan's tools are dug for the next run meanwhile, also right
+  after Divan's own claim and from his ledge when he's just been killed, and back for him 6s before he's grown. No
+  keepers. `PREDIG` lines (`digOnly` in mines_of_divan/run.js, through `globalThis.__nucDivan`).
+- Never left for a Bal grown over 5s ago with nothing heard since (14:26: 0 tools, he was dormant).
+- Digs too when others have likely killed him by the time we'd be there, up to his next time round (13:53 and 14:06
+  waited 53s and 61s). On the way to a Bal seen growing, under 10s from grown, he's no longer left as likely killed.
+- Divan's tool hunt is left for him when he'd otherwise stand grown while 20s+ of it are to go, once a run; what's dug
+  stays carried. Goblin between the King and the den too: the stench lasts 10 min (user), and with it on a run goes
+  straight to the den, no King.
+
+## 2026-11-24: Off other players by a step, look unchanged
+
+- Bal's claim 12:45: someone in the crosshair, 3s of waiting, a click on nothing, then again (5.9s). A player in the way
+  of a claim or a placer click now gets a 0.15-0.6s beat, then a sneaked step to the nearest spot where the same yaw and
+  pitch still meets the box with nobody in the line (`stepOff` in the shared walker.js); clicked as soon as it does.
+- All the moves off a player (Bal's ledge, clear shots, hole, placer, the shared claim) are on the walk keys alone. A
+  turn (travel, a warp, a new aim) only when no such spot is in reach or the step gets stuck.
+- Bal mid-fight: the move to another edge when he roams (13:19, 13:27: 1.5s of travel, looking away, not firing) and the
+  one with no hits landing go on the keys too, the aim and the fire stay on him.
+- Placer: roof spots 2 clear of everyone first, players seen from where the warp starts. The loot spot is any free block
+  of the 3x3 around it, not one block for everyone.
+
+## 2026-11-24: Bal's hole crosses the Khazad-dûm line over and over
+
+- Down the hole under his spawn we stood 30-50s in the Magma Fields until he came (11-23/24 log). He only comes up on a
+  crossing back and forth (user): now a jump up over the line and down again, repeated until a sign of him, then up to
+  fight as before.
+- A hole too deep (3 jumps and the sidebar never said Khazad-dûm): instant transmission straight up and the fall back,
+  repeated, kept for that block this lobby. Not under 25 health; a fall that misses the hole goes back to it, twice.
+  `BOB` lines.
+
+## 2026-11-24: Goblin King and Divan paths, skip picked up through the wall
+
+- From the m119BR runs 12:04-12:25 (king trips 10.8/16.3/13.0s, divan 23.6/11.9/12.1s):
+  - travel: a route's own hop down after a correcting jump is no longer taken for a fall off it (warped back up, 4-7s x2).
+  - routemem: side walks are cut on replay only; a landing that missed is walked to again, or moved to where it landed.
+    Off a kept landing with another IT next, that hop goes from there instead of a jump (~1s).
+  - routemem: a replay over 1.15x its route's time re-times it, so a faster way can replace it.
+  - travel: a kept route's last warp stays (divan bounced off the roof).
+  - divan: a keeper's floor that dropped an IT leg goes by etherwarp for the lobby (it was banned block by block).
+  - From the 12:31-12:42 runs: the pocket rule (hops before a dead-end search point) is out again, it sent the 12:40 king
+    trip into a pit (48s). A kept instant transmission study keeps only its landings: its mid-air steps made both kept
+    ones forgotten on their first replay. A kept route's long IT leg that gave up is forgotten on the 2nd in a row.
+- travel: instant transmission that stops casting in the air (look still 8 ticks, falling, over 12 out flat) is asked again
+  from there, twice at most (12:33, 12:37: 2s of nothing, 40 down; 3 of 3,747 normal gaps are that still).
+- Jungle skip: dropped once through the wall (a helper, 12:23), the retry goes on to the crystal, not back to orange (44s).
+
+## 2026-11-24: Sprint jumps in the jungle temple
+
+- The walk to the guardian sprint jumps along its straights (`jungle_temple/strides.js`): the temple pins us to 5.6 b/s,
+  jumps in a row do ~6.9. Over 6 captured temples (8 walks) 3-11 jumps fit, 0.4-1.3s a walk (traces alone said 1.6-1.8).
+- Polinex's follower keeps steering, only jump is pressed (the plain key works, 12:04 m119BR). None with a grapple hop
+  lined up, within 6 of the walk's end, or bending over 0.8 before the landing. `STRIDE` lines.
+- First live trip (12:04 m119BR): 6 jumps in 20s, the check only took whole, even floors and the way in is mostly slabs
+  and stairs down, walked at 4.9 b/s. The jump is now flown tick by tick through the blocks' real heights, landing up to
+  0.5 higher or 2.5 lower on the walk. On that trip's blocks 12 jumps fit against 4. `ticks not jumped` says why not.
+- Tried and out again (13:52-14:05): jumping on while the grapple search checks candidates, bends up to 1.2. Hops went
+  from 17 in 26 trips to 1 in 5, two falls off the ledge at (365, 109, 473), temple walks 21.0s against ~19s. The short
+  hops under a low roof stay. The falls were older: a jump that landed up to 0.8 off the walk had the follower cut the
+  next corner over a hole (also 12:16, 12:36, 12:54). Now none that lands over 0.4 off it. Later: 0.4 to 0.7 off
+  is allowed where the floor holds 2.5 blocks straight on.
+- Temple grapples: searches take 2-6s live, so they now plan for where the walk will be by then (up to 22 ahead), stop at
+  the second safe hop, and allow for 2 degrees of aim instead of 3. Replay of 6 trips at live search cost: 1 hop to 6.
+- Jungle skip corner: after a back-off the armadillo is steered west again, and flush on the wall counts while sliding.
+- 15:33 review (12 trips, 12 hops tried first, 9 landed): an air reel may give up the same share of its walk the plan was
+  checked for; after a hop the walk rejoins its line first (3 falls of 10); predig isn't ended by a stale bal; a missed
+  green/orange warp is tried again after 4 min; the corner isn't turned west while flush short of red.
+- The Bal Priority Window slider is gone: fixed at 10s (user).
+- Bal dormant: waited out down the hole when there is one, not ~65 away (user); his cube going there no longer ends it.
+
+## 2026-11-24: Jungle skip wedges at the north end
+
+- Flush with the west wall at z under 0.4 (the north end of red) it slides back south before the mole swap: 7 of 8 swaps
+  from there slipped a block too far north in m101DT, none of 68 from 0.44-0.6.
+
 ## 2026-11-23: less game thread work at the nucleus
 
 - Terrain search looks at the clock every 16 nodes, not 200 (a 6ms slice took ~13ms: polinex runs scripts interpreted).

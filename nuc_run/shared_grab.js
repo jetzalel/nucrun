@@ -20,6 +20,13 @@ const CANT_AFFORD = /cannot afford/i;
 const BUY_RETRIES = 2;
 const BUY_RETRY_MS = [1500, 2500];
 const CONFIRM_SCREEN = /confirm/i;
+// before these nothing of ours is open
+const MENU_STAGES = ["buying", "swap", "moved", "close"];
+// another polinex helper (auto soulflow) has the menus: in nuc run only
+// a screen of ours still closing as it ends: nothing moves before it has
+const CLOSING_MS = 2000;
+const closing = (at) => Date.now() - at < CLOSING_MS && !!(globalThis.__nucMenu && globalThis.__nucMenu());
+const helperBusy = () => !!(globalThis.__nucHelper && globalThis.__nucHelper());
 
 // a buy outlives the run that started it: a helper can pause the macro, which drops the run mid-buy, and the next
 // start waits for this one instead of buying again
@@ -60,6 +67,7 @@ function createItemGrab(opts) {
 
   function end(ok, why) {
     if (inventory.isOpen()) inventory.close();
+    g.endedAt = Date.now();
     g.result = { ok, source: g.source, why: why || "", buyFailed: !ok && !!g.buyFailed };
     opts.log("GRAB", `${item.label}: ${ok ? "ready" : "not ready"}${g.source ? ` (${g.source})` : ""}${why ? `, ${why}` : ""}; carrying ${countOf(item)}`);
   }
@@ -191,15 +199,16 @@ function createItemGrab(opts) {
 
     tick() {
       if (!g) return null;
-      if (g.result) return g.result;
-      if (Date.now() < g.nextAt) return null;
+      if (g.result) return closing(g.endedAt) ? null : g.result;
+      if (Date.now() < g.nextAt || helperBusy()) return null;
       step();
       return g.result;
     },
 
     // leaves a bazaar buy running on purpose (see pendingBuy)
     stop() {
-      if (g && !g.result && inventory.isOpen()) inventory.close();
+      // 11-25 00:27: closing auto soulflow's bazaar failed its buy and polinex stopped the macro
+      if (g && !g.result && MENU_STAGES.includes(g.stage) && !helperBusy() && inventory.isOpen()) inventory.close();
       g = null;
     },
   };

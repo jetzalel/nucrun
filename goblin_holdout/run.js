@@ -1048,6 +1048,11 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
         walkPitch: rand(-12, -4), retravels: 0, plan: { started: 0 }, route: null, planned: null,
       };
       if (!stats.active()) stats.begin();
+      // the stench is on from before (10 min, user 11-24; the governor leaves for bal between the two): straight to the den
+      if (scent && boxSpot().spot) {
+        tracer.log("SETUP", "King's Scent is on: straight to the den");
+        return enter("findDen");
+      }
       // already beside him (the usual case after the previous crystal): skip the planner
       enter(inReach() ? "approach" : "travel");
     },

@@ -19,6 +19,7 @@ const WARP_COST_S = 4;
 // travel lowers it while mana is in hand, so a kept walk doesn't beat a quicker warp route on the warp price alone
 let warpCost = WARP_COST_S;
 const SAME_GOAL = 2.5;
+const EXIT_SAME_GOAL = 10;
 const MIN_LENGTH = 12;
 const POOL_MAX = 3;
 const POOL_RATIO = 1.1;
@@ -43,7 +44,7 @@ function save() {
   if (!store) return;
   try {
     const mine = G.routes.filter((r) => r.owner === OWNER).slice(-MAX_SAVED);
-    const slim = mine.map((r) => ({ goal: r.goal, lobby: r.lobby, ms: r.ms, keptAt: r.keptAt, explored: r.explored || false,
+    const slim = mine.map((r) => ({ goal: r.goal, lobby: r.lobby, ms: r.ms, keptAt: r.keptAt, explored: r.explored || false, stall: r.stall,
       nodes: r.nodes.map((n) => ({ x: round2(n.x), y: round2(n.y), z: round2(n.z), block: n.block, type: n.type })) }));
     store.set(STORE_KEY, JSON.stringify(slim));
   } catch (e) {}
@@ -167,12 +168,31 @@ const length = (nodes) => nodes.reduce((sum, n, i) => sum + (i && !jumps(nodes[i
 const span = (nodes) => nodes.reduce((sum, n, i) => sum + (i ? d3(nodes[i - 1], n) : 0), 0);
 const warpsIn = (nodes) => nodes.filter((n) => n.type === "ETHERWARP").length;
 
+// trips running an IT leg stopped casting at the same spot on this route (11-25 bal: 4 of 5 replays, 7s against 5s by
+// another one kept); a clean trip takes one off
+const STALLS = 2;
+const STALL_NEAR = 6;
+const STALL_COST_S = 3;
+const STALL_OFF = 20;
+const stallsAt = (r) => !!r.stall && r.stall.n >= STALLS;
+function stalled(r, p) {
+  r.stall = r.stall && d3(r.stall, p) <= STALL_NEAR ? { ...r.stall, n: r.stall.n + 1 } : { x: p.x, y: p.y, z: p.z, n: 1 };
+  saveFor(r);
+  return r.stall.n;
+}
+function unstalled(r) {
+  if (!r.stall) return;
+  r.stall.n--;
+  if (r.stall.n <= 0) delete r.stall;
+  saveFor(r);
+}
+
 // seconds from joining at node i, `gap` off: its time from there plus each warp's price, plus getting onto it
 function cost(r, i, gap) {
   const total = span(r.nodes), ahead = r.nodes.slice(i);
   const part = total > 0 ? span(ahead) / total : 1;
   const join = gap > JOIN_RANGE ? gap / JOIN_BPS + FAR_JOIN_EXTRA_S : 0;
-  return (r.ms / 1000) * part + warpsIn(ahead.slice(1)) * warpCost + join;
+  return (stallsAt(r) ? STALL_COST_S : 0) + (r.ms / 1000) * part + warpsIn(ahead.slice(1)) * warpCost + join;
 }
 
 // a trip that came back to where it already stood (a leg dropped, then planned again from there): the detour between
@@ -240,7 +260,7 @@ function cutHopLoops(nodes) {
 // a warp past the next warp's cast spot, then a walk back to it: warped onto that spot instead (11-19 goblin, every
 // replay: warp 33 out onto (502, 106, 557), walk 8 back to (499.5, 106, 549.5), warp on from there)
 const OVERSHOOT_MIN = 5;
-function cutOvershoots(nodes) {
+function cutOvershoots(nodes, side = true) {
   const out = nodes.slice();
   for (let j = 1; j + 2 < out.length; j++) {
     const a = standOf(out[j - 1]), land = out[j], w = out[j + 1];
@@ -249,13 +269,43 @@ function cutOvershoots(nodes) {
     const block = w.block || { x: Math.floor(w.x), y: Math.floor(w.y - 0.2), z: Math.floor(w.z) };
     out.splice(j, 2, { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5, block, type: land.type });
   }
-  return cutSideWalks(out);
+  return side ? cutSideWalks(out) : out;
 }
 
 // an IT landing, a short walk that gets little closer to the next hop's landing, then that hop: IT onto the walk's
 // end instead (11-20 precursor, every trip: the chain stopped at (568, 117, 564), then climbed 8 steps back onto
 // (563, 121, 566) to IT on north)
 const SIDE_WALK_MAX = 16;
+const SIDE_MISS_NEAR = 1.5;
+function sideMissed(w) {
+  return (G.sideMisses || []).some((m) => m.lobby === (G.lobbyRead && G.lobbyRead.id) && Math.hypot(m.x - w.x, m.y - w.y, m.z - w.z) <= SIDE_MISS_NEAR);
+}
+
+// an IT onto a kept route's landing ended off it, on `node`: the route lands there from now on, or (a walk's end the
+// replay made into a landing) goes back to walking there. says what it did, null when the route has no such landing
+function missedLanding(route, target, node) {
+  const feet = { x: target.x + 0.5, y: target.y + 1, z: target.z + 0.5 };
+  const i = route.nodes.findIndex((n) => n.type === "IT" && n.block && n.block.x === target.x && n.block.y === target.y && n.block.z === target.z);
+  if (i >= 0 && node.block) {
+    route.nodes[i] = { x: node.x, y: node.y, z: node.z, block: node.block, type: "IT" };
+    saveFor(route);
+    return `lands on (${fmtB(node)}) from here on, not (${target.x}, ${target.y}, ${target.z})`;
+  }
+  if (!route.nodes.some((n) => n.type === "WALK" && d3(n, feet) <= SIDE_MISS_NEAR)) return null;
+  G.sideMisses = (G.sideMisses || []).filter((m) => m.lobby === lobbyId()).concat({ ...feet, lobby: lobbyId() });
+  return `walks to (${target.x}, ${target.y}, ${target.z}) from here on`;
+}
+
+// a trip that began on this route took longer than it's kept at
+const SLOWER_BLEND = 0.5;
+const SLOWER_BY = 1.15;
+function slower(route, ms) {
+  if (!G.routes.includes(route) || ms <= route.ms * SLOWER_BY) return false;
+  route.ms = Math.round(route.ms * (1 - SLOWER_BLEND) + ms * SLOWER_BLEND);
+  saveFor(route);
+  return true;
+}
+
 function cutSideWalks(nodes) {
   const out = nodes.slice();
   for (let j = 1; j + 2 < out.length; j++) {
@@ -265,6 +315,7 @@ function cutSideWalks(nodes) {
     if (k + 1 >= out.length) break;
     const land = standOf(out[j]), w = out[k], next = standOf(out[k + 1]);
     const walked = pathLen([land, ...out.slice(j + 1, k + 1)]);
+    if (sideMissed(w)) continue;
     if (walked > SIDE_WALK_MAX || d3(land, next) - d3(w, next) >= walked / 2) continue;
     const block = w.block || { x: Math.floor(w.x), y: Math.floor(w.y - 0.2), z: Math.floor(w.z) };
     out.splice(j, k - j + 1, { x: block.x + 0.5, y: block.y + 1, z: block.z + 0.5, block, type: "IT" });
@@ -272,8 +323,8 @@ function cutSideWalks(nodes) {
   return out;
 }
 
-function cutBacktracks(nodes) {
-  let out = cutOvershoots(cutHopLoops(nodes));
+function cutBacktracks(nodes, side = true) {
+  let out = cutOvershoots(cutHopLoops(nodes), side);
   for (let j = 2; j < out.length; j++) {
     if (!jumps(out[j])) continue;
     const land = standOf(out[j]);
@@ -325,7 +376,9 @@ function skip(why) {
 }
 
 function record(goal, nodes, ms) {
-  nodes = cutBacktracks(cutLoops(cutRepeats(nodes)));
+  if (OWNER.forgotAt && Date.now() - ms < OWNER.forgotAt) return skip("routes were forgotten (/nucforget) during this trip");
+  // side walks are cut on replay (find): a cut that turns out not to land is walked again
+  nodes = cutBacktracks(cutLoops(cutRepeats(nodes)), false);
   if (nodes.length < 2 || d3(nodes[0], nodes[nodes.length - 1]) < MIN_LENGTH) return skip(`${nodes.length} node(s) left after cutting loops, under ${MIN_LENGTH} from start to end`);
   const lobby = lobbyId();
   if (!lobby) return skip("no lobby id yet");
@@ -356,6 +409,7 @@ function record(goal, nodes, ms) {
 // that node; { route, nodes, at, gap, cost } or null. a gap over JOIN_RANGE needs a way onto nodes[0] planned first.
 // landable(n) checks a warp node's landing in the live world (true when it can't tell)
 // slack: how far the kept route's goal may be from this one (bal's stand moves); the nearest goal wins
+// o.bad(r, i): not from that node now
 // o.skip: routes not to join from far off (getting onto them failed this trip)
 function find(goal, from, landable, log, slack, o) {
   const opt = o || {};
@@ -366,6 +420,8 @@ function find(goal, from, landable, log, slack, o) {
   for (const r of G.routes) {
     const off = d3(r.goal, goal);
     if (off > Math.max(SAME_GOAL, slack || 0)) continue;
+    // one that stalls doesn't go first for ending a bit nearer
+    const rank = off + (stallsAt(r) ? STALL_OFF : 0);
     // within a route: its nearest node in JOIN_RANGE, else (far) its cheapest one in reach
     let pick = null;
     // the last stretch of a route is no use: within one node of its end, plan instead
@@ -377,13 +433,14 @@ function find(goal, from, landable, log, slack, o) {
       if (near ? jumps(n) && d > 1.5 : (opt.skip && opt.skip.has(r)) || d3(n, goal) > fromGoal + FAR_JOIN_BACK) continue;
       // nothing past here takes us anywhere (divan 21:28: a warp onto our own feet, replayed 10 times)
       if (!r.nodes.slice(i + 1).some((m) => d3(m, from) > LEADS_SOMEWHERE)) continue;
+      if (opt.bad && opt.bad(r, i)) continue;
       const c = cost(r, i, d);
       const better = !pick || (near && !pick.near) || (near === pick.near && (near ? d < pick.d : c < pick.cost));
-      if (better) pick = { route: r, at: i, d, off, cost: c, near };
+      if (better) pick = { route: r, at: i, d, off: rank, cost: c, near };
     }
     // across routes: nearest goal, then the cheapest (time, warps priced up, getting onto it)
     if (pick) picks.push(pick);
-    if (pick && (!best || off < best.off - 1 || (Math.abs(off - best.off) <= 1 && (pick.cost < best.cost || (pick.cost === best.cost && pick.d < best.d))))) best = pick;
+    if (pick && (!best || rank < best.off - 1 || (Math.abs(rank - best.off) <= 1 && (pick.cost < best.cost || (pick.cost === best.cost && pick.d < best.d))))) best = pick;
   }
   if (!best) return null;
   const say = (why) => log && log("PLAN", `kept route forgotten: ${why}`);
@@ -446,6 +503,17 @@ function forget(route) {
   saveFor(route);
 }
 
+// /nucforget: every route this module kept; a trip already under way isn't kept either
+function forgetMine() {
+  const mine = G.routes.filter((r) => r.owner === OWNER);
+  G.routes = G.routes.filter((r) => r.owner !== OWNER);
+  const exits = globalThis.__nucExits || [];
+  for (let i = exits.length - 1; i >= 0; i--) if (mine.some((r) => d3(r.goal, exits[i].goal) <= EXIT_SAME_GOAL)) exits.splice(i, 1);
+  OWNER.forgotAt = Date.now();
+  save();
+  return mine.length;
+}
+
 function clearLobby() {
   G.lobbyRead = null;
   G.routes.length = 0;
@@ -462,6 +530,6 @@ function near(goal, from, slack) {
   return G.routes.some((r) => r.lobby === here && d3(r.goal, goal) <= Math.max(SAME_GOAL, slack || 0) && r.nodes.slice(0, -1).some((n) => d3(n, from) <= FAR_JOIN));
 }
 
-module.exports = { near, cutOvershoots, bestCost, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
+module.exports = { forgetMine, STALLS, stalled, unstalled, missedLanding, slower, near, cutOvershoots, bestCost, POOL_MAX, poolSize, cutLoops, cutBacktracks, cutRepeats, record, find, forget, clearLobby, length, cost, count: () => G.routes.length, skipped: () => G.skipped, setWarpCost: (s) => { warpCost = s; }, JOIN_RANGE, WARP_COST_S };
 return module.exports;
 };

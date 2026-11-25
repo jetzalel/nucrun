@@ -103,4 +103,37 @@ const kept = record(king, eastFew, 9500);
 result("same start: 3 warps in 9.5s replaces 10 warps in 7.6s", !!kept && find(king, drop, yes, null, 10).route === kept, "kept the 10-warp one");
 const slower = record(king, east, 7000);
 result("same start: 10 warps in 7.0s doesn't replace it", !slower, "replaced it");
+// 11-24 m119BR goblin: IT, 4 walked onto a ledge, IT on. replayed as an IT onto the ledge that lands 2 off every time
+clearLobby();
+const { missedLanding, slower: timeSlower } = m.exports;
+const ledge = [W(513.5, 106, 526.5), I(397, 84, 567), W(395.5, 85, 563.5), W(393.5, 85, 559.5), I(369, 79, 567), I(340, 83, 547)];
+const gk = { x: 331.5, y: 84, z: 548.5 };
+const lr = record(gk, ledge, 10600);
+h = find(gk, drop, yes, null, 10);
+result("the walk onto the ledge is replayed as an IT onto it", h && h.nodes.some((n) => n.type === "IT" && n.block.x === 393), h && show(h.nodes));
+const said = missedLanding(lr, { x: 393, y: 84, z: 559 }, { x: 392.5, y: 83.5, z: 561.5, block: { x: 392, y: 83, z: 561 } });
+h = find(gk, drop, yes, null, 10);
+result("missed, it's walked onto again", /^walks to/.test(said) && h && h.nodes.some((n) => n.type === "WALK" && n.x === 393.5) && !h.nodes.some((n) => n.type === "IT" && n.block.x === 393), `${said} ${h && show(h.nodes)}`);
+const said2 = missedLanding(lr, { x: 369, y: 79, z: 567 }, { x: 367.5, y: 79, z: 566.5, block: { x: 367, y: 78, z: 566 } });
+result("a real landing that missed moves to where it landed", /^lands on/.test(said2) && lr.nodes.some((n) => n.block.x === 367), said2);
+result("a slow replay re-times the route, a quick one doesn't", !timeSlower(lr, 11000) && timeSlower(lr, 16200) && lr.ms === 13400, `${lr.ms}`);
+// 11-25 bal: the way from the drop stalled on 4 of 5 replays, the one that warps first didn't
+clearLobby();
+const { stalled, unstalled } = m.exports;
+const balStand = { x: 591.5, y: 76, z: 661.5 }, balNear = { x: 595, y: 76, z: 661.5 };
+const direct = record(balNear, [W(513.5, 106, 526.5), I(591, 75, 661)], 5000);
+const viaWarp = record(balStand, [W(513.5, 106, 526.5), E(514, 105, 550), I(596, 75, 661)], 5200);
+result("the route ending nearest the goal goes first", find(balNear, drop, yes, null, 10).route === direct, "took the other");
+stalled(direct, { x: 545.5, y: 116, z: 551.5 });
+result("one stall changes nothing", find(balNear, drop, yes, null, 10).route === direct, "took the other");
+stalled(direct, { x: 545.5, y: 117, z: 552 });
+result("stalled at the same spot two trips running: the other one goes first", !!viaWarp && find(balNear, drop, yes, null, 10).route === viaWarp, "took the stalled one");
+unstalled(direct);
+result("a clean trip puts it back", find(balNear, drop, yes, null, 10).route === direct, "took the other");
+stalled(direct, { x: 530, y: 116, z: 530 });
+result("a stall somewhere else starts the count again", direct.stall.n === 1, `${direct.stall.n}`);
+// /nucforget
+const forgotN = m.exports.forgetMine();
+result("every route kept is forgotten", forgotN > 0 && m.exports.count() === 0 && !find(balNear, drop, yes, null, 10), `${forgotN}`);
+result("a trip under way when they were isn't kept", !record(balNear, [W(513.5, 106, 526.5), I(591, 75, 661)], 5000) && /nucforget/.test(m.exports.skipped()), m.exports.skipped());
 console.log(bad ? `${bad} BAD` : "routemem: all OK");

@@ -147,8 +147,17 @@ const AIM_SETTLE_NEAR = 0.5;
 const AIM_SETTLE_DEG_PER_BLOCK = 2.5;
 const AIM_PITCH_DEG_PER_S = 60;
 const AIM_CAP_STRETCH = [1.3, 1.7];
-// how far up the walk a search plans for: it takes ~0.5-1s live
-const AIM_AHEAD_S = 0.8;
+// how far up the walk a search plans for: what searches have been taking (11-24: 2-6s live, the 45 block hops they found
+// were 10 blocks behind us by then)
+const AIM_AHEAD_S = 2;
+const AIM_AHEAD_MIN_S = 0.8;
+const AIM_AHEAD_MAX_S = 4;
+const AIM_AHEAD_BLOCKS = 22;
+const AIM_AHEAD_BLEND = 0.5;
+// the walk stands behind the planned point: aimed again from where we are, quickly, or it's behind us too
+const GRID_RECHECK_MS = 8;
+// jumps go on until this near the planned point (a jump lands ~3.4 on)
+const ARRIVE_GROUND = 5;
 const GRID_TICK_MS = 6;
 // the grapple only hops inside the temple, where the other way is walking (11-20 m40AR: 0 hops in 4 trips)
 const GRID_MIN_GAIN_S = 1.0;
@@ -166,11 +175,14 @@ const WEAK_STEEP_PITCH = -55;
 const WEAK_STEEP_GAIN_S = 1.8;
 const WEAK_WAIT_MS = 2000;
 const WEAK_STALE_MS = 4000;
-const GRID_KEEP = 4;
+const GRID_KEEP = 2;
 const GRID_LAND_NODE = 3;
 // a misaimed variant may lose this much of the walk the hop skips (~1s)
 const GRID_SAFE_LOSS = 5;
-const GRID_SAFE_AIM = 3;
+// 302 casts 11-19..24 went -0.7..+1.8 off the model (p5-p95); 3 refused every hop from (379, 117, 487)
+const GRID_SAFE_AIM = 2;
+// a long hop may lose more of its walk and still be worth it
+const GRID_SAFE_LOSS_SHARE = 0.3;
 // a plan made for a point ahead waits this long at most for us to get there before it's rechecked from wherever we are
 const GRID_ARRIVE_MS = 1500;
 const AIM_ANCHOR_MIN = 3;
@@ -695,6 +707,7 @@ module.exports = function createGrapple(opts) {
   let flown = new Map();
   let msPerLook = MS_PER_LOOK_GUESS;
   let moveBps = WALK_BPS;
+  let aimAheadS = AIM_AHEAD_S;
   let lastTickP = null;
   let lastTickAt = 0;
   let aimedSaidAt = 0;
@@ -1110,7 +1123,7 @@ module.exports = function createGrapple(opts) {
   // or late, or pulled 10% short or long
   // as steps, one flight each, so a search can spread a check over ticks (one check is ~8 flights, ~14ms live)
   function gridSafeSteps(p, look, hop, nodes, solid, st) {
-    const need = hop.saves - GRID_SAFE_LOSS;
+    const need = Math.min(hop.saves - GRID_SAFE_LOSS, hop.saves * (1 - GRID_SAFE_LOSS_SHARE));
     const lands = (name, anchor) => {
       const v = pullFor({ x: anchor.x - p.x, z: anchor.z - p.z });
       const land = fly(p, v, solid);
@@ -1297,7 +1310,7 @@ module.exports = function createGrapple(opts) {
       if (now - consideredAt < CONSIDER_MS) return null;
       consideredAt = now;
       const moving = Math.hypot(player.motionX(), player.motionZ()) > 0.05;
-      const guess = moving ? aheadOnWalk(nodes, here, Math.min(PREDICT_MAX, moveBps * AIM_AHEAD_S)) : null;
+      const guess = moving ? aheadOnWalk(nodes, here, Math.min(AIM_AHEAD_BLOCKS, moveBps * aimAheadS)) : null;
       if (guess) guess.y = walkFeet(guess, here, solid);
       const p = guess || here;
       gridSearch = { phase: "aim", nodes, p: { ...p }, from: { ...here }, ahead: flat(here, p), solid, spots: aimSpots(nodes, p), next: 0, cands: [], ci: 0, safe: [], ri: 0, why: {}, tol: {}, recheck: {}, ms: 0, aimMs: 0, startedAt: Date.now(), ticks: 0 };
@@ -1336,6 +1349,7 @@ module.exports = function createGrapple(opts) {
         } else if (c.si === c.steps.length) { s.safe.push(c); s.ci++; }
       }
       if (s.ci >= s.cands.length || s.safe.length >= GRID_KEEP) {
+        aimAheadS = Math.max(AIM_AHEAD_MIN_S, Math.min(AIM_AHEAD_MAX_S, aimAheadS + (s.ticks * 0.05 - aimAheadS) * AIM_AHEAD_BLEND));
         s.phase = "arrive";
         s.checkingAt = Date.now();
       }
@@ -1343,7 +1357,8 @@ module.exports = function createGrapple(opts) {
     // planned for a point ahead: let the walk bring us there (closest approach) before aiming again from where we are
     if (s.phase === "arrive" && s.safe.length && s.ahead > PREDICT_SAME) {
       const d = flat(here, s.p);
-      if (d > PREDICT_SAME && Date.now() - s.checkingAt < GRID_ARRIVE_MS && !(s.closest !== undefined && d > s.closest + 0.3)) {
+      s.toGo = d;
+      if (d > PREDICT_SAME && Date.now() - s.checkingAt < GRID_ARRIVE_MS + (s.ahead / WALK_BPS) * 1000 && !(s.closest !== undefined && d > s.closest + 0.3)) {
         s.closest = Math.min(s.closest === undefined ? d : s.closest, d);
         s.ms += Date.now() - t0;
         return undefined;
@@ -1352,7 +1367,7 @@ module.exports = function createGrapple(opts) {
     if (s.phase === "arrive") s.phase = "recheck";
     // each safe hop's spot aimed at again from wherever the walk has us by then, one at least a tick
     let did = 0;
-    while (s.phase === "recheck" && s.ri < s.safe.length && (!did || Date.now() < until)) {
+    while (s.phase === "recheck" && s.ri < s.safe.length && (!did || Date.now() < t0 + GRID_RECHECK_MS)) {
       did++;
       const c = s.safe[s.ri];
       if (!s.re) s.re = { aim: spotAimer(here, c.spot, nodes, solid, s.recheck), got: null, steps: null, si: 0 };
@@ -1804,7 +1819,7 @@ module.exports = function createGrapple(opts) {
     const rest = flying ? judgeAt(p, hookAhead(at, move, HOOK_TICKS_MAX, solid), hop.nodes, solid) : null;
     // an air reel's planned landing is the whole point: its hook settling later lands past it. a grid hop was proved
     // safe losing up to GRID_SAFE_LOSS, so its reel may lose that much too
-    const need = Math.max(SETTLE_SAVE_MIN, SETTLE_SAVE_SHARE * hop.plan.saves, rest ? rest.saves - EARLY_GIVE : 0, hop.plan.reel ? hop.plan.saves - (hop.plan.key === "grid" ? GRID_SAFE_LOSS : EARLY_GIVE) : 0);
+    const need = Math.max(SETTLE_SAVE_MIN, SETTLE_SAVE_SHARE * hop.plan.saves, rest ? rest.saves - EARLY_GIVE : 0, hop.plan.reel ? hop.plan.saves - (hop.plan.key === "grid" ? Math.max(GRID_SAFE_LOSS, hop.plan.saves * GRID_SAFE_LOSS_SHARE) : EARLY_GIVE) : 0);
     // a hook paused in the air may move on: its pull from a tick further on has to land as well
     if (!flying && hop.flyMove && !solidAt(at)) {
       const m = hop.flyMove, on = { x: at.x + m.x * AIR_RESUME_TICKS, y: at.y + m.y * AIR_RESUME_TICKS, z: at.z + m.z * AIR_RESUME_TICKS };
@@ -2013,6 +2028,9 @@ module.exports = function createGrapple(opts) {
   return {
     worthTaking,
     active: () => hop !== null,
+    // a hop under way or lined up: it's cast from the ground, so no jump is started (strides.js). jumping on while
+    // candidates are checked took hops from 17 in 26 trips to 1 in 5, with two falls (11-24 13:52-14:05)
+    wantsGround: () => !!(hop || held || search || (gridSearch && gridSearch.phase !== "aim" && !(gridSearch.phase === "arrive" && gridSearch.toGo > ARRIVE_GROUND) && (gridSearch.safe.length || gridSearch.ci < gridSearch.cands.length))),
 
     tick(nodes, p) {
       const now = Date.now();
@@ -2219,4 +2237,4 @@ module.exports.createSampler = function createSampler(log) {
     },
   };
 };
-
+module.exports.topIn = topIn;

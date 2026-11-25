@@ -101,7 +101,7 @@ function run(scenario) {
           emit(key, { type: "signal", title, bal: "dead", size: 20, killAt: now - 6000 });
         }
         // balshrink: someone killed him 10s before we got there; baldormantsig: he's dormant on arrival
-        if ((scenario === "balshrink" || scenario === "balshrinkloadout" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
+        if ((scenario === "balshrink" || scenario === "predigledge" || scenario === "balshrinkloadout" || scenario === "baldormantsig") && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
           fakeModule.balRead = true;
           emit(key, scenario !== "baldormantsig" ? { type: "signal", title, bal: "dead", size: 16, killAt: now - 10000 }
             : { type: "signal", title, bal: "dormant", killBy: now - 25000 });
@@ -160,6 +160,7 @@ function run(scenario) {
           const fail = boxFail || ((scenario === "fail" || scenario.startsWith("stall")) && key === "precursor" && !fakeModule.failedOnce);
           // a travel stall right at the area: trapped (31 out) or just short of the spot (1.2 out)
           const failWhy = scenario === "stall" ? "couldn't get to the robot: stopped getting closer (31.0 blocks away), no way out from here (no closer than 27 last time)"
+            : scenario === "stallspot" ? "Polinex Detector: Metal Detector Macro stood at (758.50, 66.00, 403.50) reading 20.5m for 15s, again"
             : scenario === "stallnear" ? "couldn't get to the robot: stopped getting closer (1.2 blocks away)"
             : scenario === "boxlate" ? "crystal box not found: robot (737, 110, 761), not loaded yet" : "the robot never took it";
           if (fail) fakeModule.failedOnce = true;
@@ -194,6 +195,27 @@ function run(scenario) {
     bal: fakeModule("bal", "Bal", 20),
     placer: fakeModule("placer", "Crystal Placer", 15),
   };
+  // predig / predigledge / divancut / goblincut: divan's hunt (the detector step) finds a tool every 6s
+  const DIG = /^(predig|predigledge|divancut|divanstale)$/.test(scenario);
+  const dig = { only: false, leave: null, tools: 0 };
+  if (DIG) {
+    let live = null;
+    modules.divan = { title: "Mines of Divan", enabled: () => !!live,
+      start() { live = { at: now, step: "travel", toolAt: 0 }; out.push(`FAKE divan start digOnly=${dig.only} tools=${dig.tools}`); emit("divan", { type: "begin", title: "Mines of Divan" }); emit("divan", { type: "step", title: "Mines of Divan", step: "travel" }); },
+      stop() { if (!live) return; live = null; emit("divan", { type: "end", title: "Mines of Divan", ok: false, reason: "toggled off" }); },
+      tick() {
+        if (!live) return;
+        const end = (ok, reason) => { live = null; emit("divan", { type: "end", title: "Mines of Divan", ok, reason }); };
+        const step = (x) => { live.step = x; live.at = now; emit("divan", { type: "step", title: "Mines of Divan", step: x }); };
+        if (live.step === "travel" && now - live.at >= 6000) { pos = { ...AREA.divan }; return step("detector"); }
+        if (live.step === "detector") {
+          if (dig.leave) { const why = dig.leave; dig.leave = null; return end(dig.only, `${why} (${dig.tools} tool(s) carried)`); }
+          if (now - live.at >= (scenario === "divancut" ? 25000 : 6000) * (live.n = live.n || 1)) { live.n++; dig.tools++; }
+          if (dig.tools >= 4) { if (dig.only) return end(true, "4 tool(s) dug ahead for the next run"); return step("toKeeper"); }
+        }
+        if (live.step === "toKeeper" && now - live.at >= 13000) { dig.tools = 0; end(true, "crystal claimed"); }
+      } };
+  }
   let warpUntil = 0;
   let dropped = false;
   // sell: polinex's auto sell helper picks the request up a second later and sells for 4s; sellnone: it never starts;
@@ -255,6 +277,7 @@ function run(scenario) {
     // profile: a click opens another player's profile 20s in, left open until closed
     screen: { title: () => (scenario === "profile" && now >= 1_020_000 && !profileClosed ? "§fJumpingPxl's Profile" : null), close: () => { profileClosed = true; out.push(`FAKE screen closed at ${((now - 1_000_000) / 1000).toFixed(1)}s`); } },
     modules,
+    divan: DIG ? { digOnly: (v) => { dig.only = v; }, leave: (w) => { if (w) out.push(`FAKE leave asked: ${w}`); dig.leave = w; }, carried: () => dig.tools } : undefined,
     balTimer: timer,
     sell,
     deposit,
@@ -269,10 +292,13 @@ function run(scenario) {
   if (scenario === "tab") tab = ["Crystals:", " Amethyst: ✔ Found", " Sapphire: ✖ Not Found", " Jade: ✔ Placed", " Amber: ✖ Not Found", " Topaz: ✖ Not Found"];
   if (scenario === "startjungle") pos = { x: 305, y: 100, z: 310 };
   // stuckbal: 4/5 found, only Bal left (the 11-23 video)
+  if (/^predig/.test(scenario)) tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
+  if (scenario === "divancut" || scenario === "divanstale") tab = WIDGET.map((l) => (/Topaz|Jade/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
+  if (scenario === "predig" || scenario === "divancut" || scenario === "divanstale") timer.onChat("Bal looks weak and tired and retreats into the lava...");
   if (scenario === "stuckbal") tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["stuckbal", "balnotrip", "baldormant", "balgrown", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["stuckbal", "balnotrip", "baldormant", "balgrown", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel", "predigledge"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();
@@ -301,6 +327,8 @@ function run(scenario) {
         gov.resume();
       }
     }
+    // divanstale: the hunt starts, then the timer reads a bal grown 50s ago
+    if (scenario === "divanstale" && !fakeModule.stale && modules.divan.enabled() && pos.x === AREA.divan.x) { fakeModule.stale = true; timer.restore({ state: "dead", killAt: now - 140000 }); }
     for (const m of Object.values(modules)) m.tick();
     while (chatQ.length) {
       const line = chatQ.shift();
@@ -431,6 +459,14 @@ function mount(lobbyTest) {
   let cancelled = 0;
   for (const h of hooks.chatSend || []) h("/nucstorage", { cancel: () => { cancelled++; } });
   for (const h of hooks.chatSend || []) h("/warp nucleus", { cancel: () => { cancelled++; } });
+  if (process.env.FORGET) {
+    const from = chats.length;
+    let took = 0;
+    for (const cmd of process.env.FORGET.split("|")) for (const h of hooks.chatSend || []) h(cmd, { cancel: () => { took++; } });
+    console.log(`forget cancelled: ${took}`);
+    for (const c of chats.slice(from)) console.log(`FORGET ${c}`);
+    for (const k of Object.keys(store).filter((x) => x.endsWith("keptRoutes"))) console.log(`left ${k}: ${JSON.parse(store[k]).length}`);
+  }
   console.log(`storage menu opens: ${panelOpens}, commands cancelled: ${cancelled}`);
   // settings sit on macro tabs ("Settings", "Areas/<area>"); a row shows on its tab while its condition holds
   const tabs = [...new Set(allSettings.map((x) => x.tabName).filter(Boolean))];

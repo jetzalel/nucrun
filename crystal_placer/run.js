@@ -69,6 +69,8 @@ const WALK_RETRIES = 1;
 // the rest goes straight to the inventory (user, 2026-10-20: stood at 513.4, 106, 551.9)
 const LOOT_SPOT = { x: 513.5, y: 106, z: 551.5 };
 const LOOT_FLOOR = { x: 513, y: 105, z: 551 };
+// everyone's macro warps onto that one block: any free one beside it does, the loot is in pickup range from there
+const LOOT_SPREAD = 1;
 const LOOT_ARRIVAL = 1.5;
 const LOOT_TIMEOUT_MS = 15000;
 const LOOT_LINGER_MS = 1200;
@@ -149,11 +151,13 @@ function boxLoaded(s) {
 // another player on a spot (11-19: a script user stood in us at a claim, the crosshair sat on them): spots under
 // someone aren't picked, and one standing in us at the click sends us to a free spot after a random beat
 const CROWD_TAKEN = 1.0;
+// a spot this clear of everyone first
+const CROWD_ROOM = 2;
 const CROWD_DY = 2;
-const CROWD_WAIT_MS = [600, 2400];
-const CROWD_MOVES = 2;
+const CROWD_WAIT_MS = [200, 600];
+const CROWD_MOVES = 3;
 const others = () => (typeof entity !== "undefined" && typeof entity.players === "function" ? Array.from(entity.players(12) || []) : []);
-const takenAt = (x, y, z, list = others()) => list.find((pl) => Math.hypot(pl.x - (x + 0.5), pl.z - (z + 0.5)) < CROWD_TAKEN && Math.abs(pl.y - (y + 1)) < CROWD_DY) || null;
+const takenAt = (x, y, z, list = others(), room = CROWD_TAKEN) => list.find((pl) => Math.hypot(pl.x - (x + 0.5), pl.z - (z + 0.5)) < room && Math.abs(pl.y - (y + 1)) < CROWD_DY) || null;
 
 function landingSpot(s, maxReach) {
   const near = others();
@@ -177,6 +181,10 @@ function landingSpot(s, maxReach) {
   return best;
 }
 
+// the roof is up to 60 off when its spot is picked
+const ROOF_SEE = 80;
+const roofOthers = (y) => (typeof entity !== "undefined" && typeof entity.players === "function" ? Array.from(entity.players(ROOF_SEE) || []) : []).filter((pl) => Math.abs(pl.y - (y + 1)) < CROWD_DY);
+
 // the top barrier row's edge nearest `from`, a random block along it (the rest nearest that one if it isn't open),
 // standing on the barrier with two blocks of air over it
 function roofSpot(s, from) {
@@ -187,11 +195,12 @@ function roofSpot(s, from) {
   const offs = [];
   for (let o = -ROOF_HALF; o <= ROOF_HALF; o++) offs.push(o);
   offs.sort((a, c) => Math.abs(a - pick) - Math.abs(c - pick));
-  for (const off of offs) {
+  const near = roofOthers(y);
+  for (const room of [CROWD_ROOM, CROWD_TAKEN]) for (const off of offs) {
     const x = cx + edge.nx * ROOF_HALF + (edge.nx ? 0 : off), z = cz + edge.nz * ROOF_HALF + (edge.nz ? 0 : off);
     if (world.blockAt(x, y, z) !== "minecraft:barrier") continue;
     if (world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) continue;
-    if (takenAt(x, y, z)) continue;
+    if (takenAt(x, y, z, near, room)) continue;
     const along = clamp(-off, -ROOF_CLAIM_IN, ROOF_CLAIM_IN);
     const claim = { x: x - edge.nx * ROOF_CLAIM_BACK + (edge.nx ? 0 : along), y, z: z - edge.nz * ROOF_CLAIM_BACK + (edge.nz ? 0 : along) };
     return { x, y, z, roof: true, edge: edge.name, off, picked: pick, claim, reach: 1.62 };
@@ -286,6 +295,7 @@ function logEntities(log) {
 
 module.exports = function createRunner(tracer, onEnd) {
   let run = null;
+  const stepper = walker.stepOff.createStepper();
   const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
   function say(msg) {
@@ -304,6 +314,7 @@ module.exports = function createRunner(tracer, onEnd) {
 
   function release() {
     if (run && run.trip) run.trip.stop();
+    stepper.stop();
     walker.ether.stop();
     walker.stop();
     rotation.generalStopRotation();
@@ -606,7 +617,16 @@ module.exports = function createRunner(tracer, onEnd) {
       const block = player.mouseOverBlock(), onIt = !!crosshair();
       // the crosshair reaching any of its box is enough, the turn needn't finish
       if (!onIt && !rotation.generalIsDone() && Date.now() - run.aimedAt < 1500) return;
-      const me = player.pos(), on = onIt ? null : others().find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TAKEN && Math.abs(pl.y - me.y) < CROWD_DY);
+      // stepping off someone: a click as soon as the crosshair is on its box
+      if (stepper.moving()) {
+        const went = onIt ? (stepper.stop(), "there") : stepper.tick();
+        if (went === "moving") return;
+        tracer.log("CROWD", `stepped to ${fmt(player.pos())}${onIt ? ", crosshair on its box" : went === "stuck" ? " (short of the free spot)" : ""}, look unchanged`);
+        run.aimedAt = Date.now();
+        run.aimStartAt = Date.now();
+      }
+      const me = player.pos(), around = onIt ? [] : others();
+      const on = onIt ? null : around.find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < CROWD_TAKEN && Math.abs(pl.y - me.y) < CROWD_DY) || walker.stepOff.playerInLine(world.eyePos(), walker.stepOff.lookDir(player.yaw(), player.pitch()), around);
       if (on) {
         if (!run.crowdSince) {
           run.crowdSince = Date.now();
@@ -615,9 +635,15 @@ module.exports = function createRunner(tracer, onEnd) {
         }
         if (Date.now() - run.crowdSince < run.crowdWait) return;
         run.crowdSince = 0;
-        run.aimedAt = 0;
         if ((run.crowdMoves || 0) >= CROWD_MOVES) return skip(`${on.name} keeps standing on our spot`);
         run.crowdMoves = (run.crowdMoves || 0) + 1;
+        const to = walker.stepOff.clearStep(around, (b) => world.blockAt(b.x, b.y, b.z) === "minecraft:barrier" && inSlotBox(b, s), { yaw: player.yaw(), pitch: player.pitch() });
+        if (to) {
+          stepper.start(to);
+          tracer.log("CROWD", `stepping off ${on.name}, look unchanged: ${fmt(me)} -> ${fmt(to)}`);
+          return;
+        }
+        run.aimedAt = 0;
         const roof = player.etherwarpSlot() >= 0 ? roofSpot(s, me) : null;
         run.spot = roof || floorSpot(s);
         if (!run.spot) return skip(`${on.name} is on our spot and no free one in reach of its box`);
@@ -658,15 +684,23 @@ module.exports = function createRunner(tracer, onEnd) {
         run.walk = null;
         if (player.etherwarpSlot() < 0) return lootWalk();
         run.lootWarp = true;
-        tracer.log("LOOT", `etherwarping to the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}`);
+        run.lootFloor = lootFloor();
+        tracer.log("LOOT", `etherwarping to (${run.lootFloor.x}, ${run.lootFloor.y}, ${run.lootFloor.z}) by the loot spot ${fmt(LOOT_SPOT)} from ${fmt(player.pos())}`);
         return;
       }
       const d = flatDist(player.pos(), LOOT_SPOT);
       if (run.lootWarp) {
-        if (walker.ether.pathfindTo(LOOT_FLOOR.x, LOOT_FLOOR.y, LOOT_FLOOR.z)) {
+        if (walker.ether.pathfindTo(run.lootFloor.x, run.lootFloor.y, run.lootFloor.z)) {
           walker.ether.stop();
-          run.lootWarp = false;
-          tracer.log("LOOT", `landed at ${fmt(player.pos())}`);
+        run.lootWarp = false;
+        // someone landed on it as we did: a step to another one, look unchanged
+        const p = player.pos(), on = takenAt(Math.floor(p.x), Math.floor(p.y) - 1, Math.floor(p.z));
+        const free = on ? lootFloor() : null;
+        if (free && walker.stepOff.lineOpen(p, { x: free.x + 0.5, y: p.y, z: free.z + 0.5 })) {
+          stepper.start({ x: free.x + 0.5, y: p.y, z: free.z + 0.5 }, 800);
+          tracer.log("CROWD", `${on.name} on our loot spot, stepping to ${free.x} ${free.z}`);
+        }
+        tracer.log("LOOT", `landed at ${fmt(player.pos())}`);
           return;
         }
         const failed = walker.ether.failed() || walker.ether.pathfindFailed();
@@ -682,10 +716,11 @@ module.exports = function createRunner(tracer, onEnd) {
         return lootWalk();
       }
       if (d <= LOOT_ARRIVAL) {
+        if (stepper.moving() && stepper.tick() === "moving" && run.lootAt) return;
         if (!run.lootAt) {
           run.lootAt = Date.now();
           walker.stop();
-          player.resetWASD();
+          if (!stepper.moving()) player.resetWASD();
           tracer.log("LOOT", `on the loot spot at ${fmt(player.pos())}`);
         }
         if (Date.now() - run.lootAt >= LOOT_LINGER_MS) endRun("loot picked up");
@@ -695,6 +730,21 @@ module.exports = function createRunner(tracer, onEnd) {
       if (elapsed() > LOOT_TIMEOUT_MS) endRun(`never reached the loot spot (${d.toFixed(1)} blocks away)`);
     },
   };
+
+  // a random free block on or beside the loot spot (the middle when everything's taken)
+  function lootFloor() {
+    const near = roofOthers(LOOT_FLOOR.y), open = [];
+    for (let dx = -LOOT_SPREAD; dx <= LOOT_SPREAD; dx++) for (let dz = -LOOT_SPREAD; dz <= LOOT_SPREAD; dz++) {
+      const x = LOOT_FLOOR.x + dx, z = LOOT_FLOOR.z + dz, y = LOOT_FLOOR.y;
+      if (!world.isSolid({ x, y, z }) || world.isSolid({ x, y: y + 1, z }) || world.isSolid({ x, y: y + 2, z })) continue;
+      const gap = near.reduce((m, pl) => Math.min(m, Math.hypot(pl.x - x - 0.5, pl.z - z - 0.5)), CROWD_ROOM);
+      open.push({ x, y, z, gap });
+    }
+    if (!open.length) return LOOT_FLOOR;
+    const most = Math.max(...open.map((o) => o.gap));
+    const best = open.filter((o) => o.gap >= Math.min(most, CROWD_TAKEN + 0.3));
+    return best[Math.floor(Math.random() * best.length)];
+  }
 
   function lootWalk() {
     const started = walk(LOOT_SPOT, { arrivalRange: LOOT_ARRIVAL - 0.5 });
@@ -711,6 +761,7 @@ module.exports = function createRunner(tracer, onEnd) {
       run.skippedNames.push(run.current);
     }
     tracer.log("WARN", `skipping ${label(s)}: ${why}`);
+    stepper.stop();
     walker.stop();
     player.resetWASD();
     enter("next");

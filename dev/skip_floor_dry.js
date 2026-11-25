@@ -45,8 +45,29 @@ global.player = {
 const tracer = { log: (k, m) => lines.push(`${k} ${m}`), start() {}, stop() {}, setRodOut() {}, pet: () => "Mole", riding: () => riding, rodOut: () => false };
 const stub = () => ({ begin() {}, step() {}, end() {} });
 const mod = { exports: {} };
-new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, (n) => (n === "./runstat" ? stub : {}));
+new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, (n) => (n === "./runstat" ? stub : n === "./walker" ? { stop() {}, ether: { stop() {} } } : {}));
 const skip = mod.exports(tracer, () => {});
+// corner: riding flush with the west wall at the north end (z 0.14, 11-23 m101DT); the armadillo slides along it the way
+// we look, 0.1 a tick, slower into the wall. cornerstuck: it never moves
+if (mode === "corner" || mode === "cornerstuck" || mode === "cornerok") {
+  let t = 1e6, W = false, yaw = 92;
+  Date.now = () => t;
+  riding = true;
+  Object.assign(P, { x: red.x + 0.145, y: red.y + 0.39, z: red.z + (mode === "cornerok" ? 0.55 : 0.14) });
+  Object.assign(global.player, { setKey: (k, on) => { if (k === "forward") W = on; }, yaw: () => yaw, heldItemSlot: () => 1, setHeldItemSlot() {}, vehicle: () => ({ id: 1 }) });
+  Object.assign(global.rotation, { generalRotateToYawPitch: (y) => { yaw = y; lines.push(`yaw ${y.toFixed(0)}`); }, generalIsDone: () => true });
+  Object.assign(global, { entity: { mouseOver: () => null } });
+  Object.assign(tracer, { tick() {}, petIs: () => true, chatSince: () => null });
+  skip.start({ orange, red }, "corner");
+  for (let i = 0; i < 200 && !lines.some((l) => /wedged/.test(l)); i++) {
+    t += 50;
+    skip.tick();
+    if (W && mode !== "cornerstuck") P.z = Math.min(red.z + 0.9, Math.max(red.z + 0.13, P.z + Math.cos((yaw * Math.PI) / 180) * 0.1));
+  }
+  for (const l of lines) if (/CORNER|yaw|too far/.test(l)) console.log(l);
+  if (says.length) console.log(`says: ${says.join(" | ")}`);
+  process.exit(0);
+}
 if (mode === "wall" || mode === "wallloose") {
   const wp = { orange, red };
   lines.push(`at orange inWall=${skip.inWall(wp)}`);
@@ -60,6 +81,19 @@ if (mode === "wall" || mode === "wallloose") {
   Object.assign(P, { x: red.x + 0.4, z: red.z + 0.6 });
   lines.push(`in red inWall=${skip.inWall(wp)}`);
   for (const l of lines) if (/inWall|RESUME|WARN/.test(l)) console.log(l);
+  console.log(`says: ${says.join(" | ")}`);
+  process.exit(0);
+}
+if (mode === "through") {
+  const wp = { orange, red };
+  lines.push(`at orange through=${skip.throughWall(wp)}`);
+  // 11-24 12:23: dropped on the landing tick
+  Object.assign(P, { x: red.x - 3.14, y: red.y - 2, z: red.z + 0.16 });
+  lines.push(`in the temple through=${skip.throughWall(wp)}`);
+  skip.resume(wp, "land");
+  Object.assign(P, { x: red.x + 60, y: red.y + 30, z: red.z });
+  lines.push(`away through=${skip.throughWall(wp)}`);
+  for (const l of lines) if (/through|RESUME|WARN/.test(l)) console.log(l);
   console.log(`says: ${says.join(" | ")}`);
   process.exit(0);
 }

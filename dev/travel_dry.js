@@ -22,6 +22,9 @@
 // 23:47: the fresh look got lost under the robot): it goes back onto the kept route and arrives
 // refused: warps cast from x < 40 are refused; replay: the same trip twice in one lobby; replaynear: the second 5 off
 // farjoin: like replay, but the second trip starts 20 to the side of the kept route (goblin's nucleus drop, 11-04)
+// steepzone: like bounds, the walk inside steps up 6 at once (11-25 temple: kept as a warp cast in the zone)
+// pocket: like far, the ground searched from the first leg's end goes nowhere; then the same trip again
+// tryway: like bounds, then the same trip told to try a way in at (300, 66) over the kept route, not loaded at first
 // entry: walk only switches on halfway (jungle's temple entry line); deadend: no planner finds anything
 // maze: like bounds, but every walk into the bomb zone winds 60 to the side first (the temple's maze), the only way in
 // doubleback: no etherwarp item; from x < 60, walks to points 60+ out go 40 out, back to 19, then on (a planned route that doubles back)
@@ -67,7 +70,14 @@
 // fallrepeat: four trips in one lobby; every walk that crosses x 40 drops the player 30 there (an edge by the nucleus
 // the follower cuts, 11-11 m76BG 31 times): the second fall keeps walks out of it, so later trips go round or warp
 // itbusy: goal 80 out by IT; a 1.8s query of ours holds the native side as the first IT starts
+// looktime: then again on the kept route's 5th use, kept at KEPT ms, every planner 1s slower
+// itlost: goal 80 out by IT, which stops for good after 2 teleports (FELL=1: and falls 20), then again
+// spur: like walkonly, then again with a 15 block dead end put into the kept walk (WALL=1: a wall across the short cut)
+// itmend: goal 80 out by IT, kept; replayed, after 2 teleports it hangs in the air 1.2s (MEND ticks), still turning, then
+// goes on by itself
+// itquiet: goal 80 out by IT; after 2 teleports it goes quiet in the air
 // nudgefall: like itpit; after the jump toward the landing we drop 20 into a pocket
+// nudgedown: like nudgefall, but the drop is the route's next hop going down
 // landmiss: three trips to 120 out; warps onto x 75..85 never land
 // itchainslow: goal 300 out by IT; the whole-trip chain ask takes 3s (cut at 1.5s), nothing else is slow
 // badgoal: goal 80 out whose landing the etherwarp planner calls not standable; walks only within 10
@@ -128,7 +138,7 @@ if (mode === "queen") structs.push(QUEEN);
 if (mode === "itden") structs.push({ name: "Goblin Queen", x: 86, y: FLOOR, z: 0 });
 if (mode === "exitkept") globalThis.__nucCoarse = { paths: [], tried: {}, job: null, tripAt: 0, driver: null, nextAt: 0, starts: [{ x: 0, y: FLOOR, z: 0 }] };
 if (mode === "ahead") { structs.push({ name: "Bal", x: 300, y: FLOOR, z: 20 }); globalThis.__nucCoarse = { paths: [], tried: {}, job: null, tripAt: 0, driver: null, nextAt: 0, starts: [{ x: 0, y: FLOOR, z: 0 }] }; }
-if (mode === "bounds" || mode === "maze" || mode === "prefix") structs.push(TEMPLE);
+if (["bounds", "maze", "prefix", "steepzone", "tryway"].includes(mode)) structs.push(TEMPLE);
 // skyblock.mana() is taken as live (polinex counts casts itself); MANA_LAG=1 reads it half a second behind like the bar
 if (process.env.BLATANT) globalThis.__nucBlatant = () => true;
 global.skyblock = { mana: () => (MANA_MODES.includes(mode) ? { current: process.env.MANA_LAG ? (manaShown.length ? manaShown[Math.max(0, manaShown.length - 10)] : manaNow) : manaNow, max: mode === "tight" || mode === "mana" ? 500 : 1382, overflow: 0, live: true } : null), location: () => "CRYSTAL_HOLLOWS", area: () => "", chStructures: () => structs.map((s) => ({ ...s, pos: { x: s.x, y: s.y, z: s.z }, bounds: s.bounds || null })), tablist: () => [],
@@ -137,7 +147,8 @@ global.skyblock = { mana: () => (MANA_MODES.includes(mode) ? { current: process.
 const bare = mode === "bare";
 const loaded = (x, z) => Math.hypot(x - P.x, z - P.z) <= (bare ? 10 : LOADED);
 const GONE = new Set();
-const solidAt = (x, y, z) => !GONE.has(`${x},${y},${z}`) && ((mode === "corner" && x === 40 && z === -1 && y >= FLOOR && y < FLOOR + 2) || mode.startsWith("deadend") ? y < FLOOR || (y < FLOOR + 3 && Math.hypot(x - P.x, z - P.z) > 4) : y < FLOOR || (((mode === "itopen" || mode === "itopenmiss") || mode === "itclimb") && x >= 38 && x <= 42 && z >= -3 && z <= 3 && y < FLOOR + 3) || (mode === "itclimb" && x >= 38 && x <= 42 && z >= 13 && z <= 17 && y < FLOOR + 5) || (mode === "itwalk" && x >= 59 && x <= 61 && z >= -2 && z <= 2 && y < FLOOR + 3) || ((mode === "itbent" || mode === "itbelow" || (mode === "itnear" || mode === "itnearown")) && ((x >= 24 && x <= 26 && z >= 6 && z <= 9) || (x >= 59 && x <= 61 && z >= -2 && z <= 2)) && y < FLOOR + 3));
+let spurWall = false;
+const solidAt = (x, y, z) => (spurWall && y >= FLOOR && y < FLOOR + 3 && z === 2 && x >= 20 && x < 80) || !GONE.has(`${x},${y},${z}`) && ((mode === "corner" && x === 40 && z === -1 && y >= FLOOR && y < FLOOR + 2) || mode.startsWith("deadend") ? y < FLOOR || (y < FLOOR + 3 && Math.hypot(x - P.x, z - P.z) > 4) : y < FLOOR || (((mode === "itopen" || mode === "itopenmiss") || mode === "itclimb") && x >= 38 && x <= 42 && z >= -3 && z <= 3 && y < FLOOR + 3) || (mode === "itclimb" && x >= 38 && x <= 42 && z >= 13 && z <= 17 && y < FLOOR + 5) || (mode === "itwalk" && x >= 59 && x <= 61 && z >= -2 && z <= 2 && y < FLOOR + 3) || ((mode === "itbent" || mode === "itbelow" || (mode === "itnear" || mode === "itnearown")) && ((x >= 24 && x <= 26 && z >= 6 && z <= 9) || (x >= 59 && x <= 61 && z >= -2 && z <= 2)) && y < FLOOR + 3));
 global.world = {
   blockAt: (x, y, z) => (!loaded(x, z) || (mode === "airland" && x === 39 && y === 59 && z === 0) ? "minecraft:void_air" : solidAt(x, y, z) ? "minecraft:stone" : "minecraft:air"),
   blockState: (p) => (!loaded(p.x, p.z) ? null : {}),
@@ -149,7 +160,7 @@ global.world = {
     window: (x0, y0, z0, sx, sy, sz) => { windows++; const out = new Array(sx * sy * sz); let i = 0; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) out[i++] = (bare || Math.hypot(x0 + x - P.x, z0 + z - P.z) <= 400) ? (solidAt(x0 + x, y0 + y, z0 + z) ? 1 : 0) : -1; return out; } }),
 };
 let loopLaps = 0, drifting = false;
-let fell = false, shortcutAsks = 0, falls = 0, prevX = 0, wallTicks = 0, backSteps = 0, walkGoalAsks = 0, approachWarps = 0;
+let fell = false, shortcutAsks = 0, falls = 0, prevX = 0, wallTicks = 0, backSteps = 0, walkGoalAsks = 0, approachWarps = 0, downTicks = 0;
 const lastWalk = [];
 let windows = 0, pocket = 0, pocketDone = false, trapped = false, trapDone = false;
 const keys = {};
@@ -161,13 +172,16 @@ let keysTo = null, motion = { x: 0, z: 0 }, lowestY = Infinity;
 const TRAPS = ["trap", "pocketwalks", "unstandable", "widetrap"];
 const inTrap = (S) => TRAPS.includes(mode) && trapped && !trapDone && (mode === "widetrap" ? S.x >= 53 && S.x <= 71 : Math.abs(S.x - 65) <= 6);
 global.scan = { codes: () => ({ air: 0, solid: 1, unknown: -1 }), isPassable: (c) => c === 0, isSolid: (c) => c === 1 };
-const IT_MODES = ["itchaincramp", "itchainmid", "itchain", "itchainfail", "itbelow", "itnear", "itnearown", "itcreep", "itclimb", "itwalk", "itbent", "itopen", "itopenmiss", "itstill", "itshort", "itgoal", "itblind", "itslowmiss", "itblindbad", "itfail", "itzone", "itmix", "itpit", "itfall", "itslow", "itlatestart", "itbusy", "nudgefall", "itden", "itchainslow"];
+const IT_MODES = ["itchaincramp", "itchainmid", "itchain", "itchainfail", "itbelow", "itnear", "itnearown", "itcreep", "itclimb", "itwalk", "itbent", "itopen", "itopenmiss", "itstill", "itshort", "itgoal", "itblind", "itslowmiss", "itblindbad", "itfail", "itzone", "itmix", "itpit", "itfall", "itslow", "itlatestart", "itbusy", "itquiet", "itmend", "itlost", "nudgefall", "nudgedown", "itden", "itchainslow"];
 const IT_RANGE = 12;
 let itLateAt = 0, itEarlyStops = 0, itStartWait = 0, badGoalAsks = 0, busyQ = null, landMissCasts = 0, chainAsks = 0;
+// STUCK=1 (with AGAIN): asked on the replay, IT casts nothing at all
+let itStuck = false;
+let yawNow = 0, itMend = 0, mendFrom = 0, mendAt = 0;
 let itTarget = null, itFailed = false, itCalls = 0, itTeleports = 0, itInZone = 0, itTick = 0, itPlans = 0;
 global.transmission = {
   range: () => (IT_MODES.includes(mode) ? IT_RANGE : 0),
-  travelTo(x, y, z) { itCalls++; if (mode === "itbusy" && itCalls === 1) { busyQ = query([], 1800); req("./pathq").submit({ owner: "bg", kind: "chainahead", maxMs: 5000, start: () => busyQ, onDone: () => {} }); } if (mode === "itstill" || mode === "itshort") { itTarget = null; return true; } itFailed = ((mode === "itfail" || mode === "itfall" || mode === "itchainfail") && itCalls === 1) || mode === "itblindbad"; if (mode === "itfall" && itCalls === 1) P.y -= 30; itTarget = itFailed ? null : mode === "itnearown" && itCalls === 1 ? { x: x + 6.5, y: y + 1, z: z + 0.5 } : (mode === "itpit" || mode === "nudgefall" || mode === "itopenmiss") && itCalls === 1 ? { x: x + 0.5, y, z: z + 2.5 } : { x: x + 0.5, y: y + 1, z: z + 0.5 }; return true; },
+  travelTo(x, y, z) { itCalls++; if (mode === "itbusy" && itCalls === 1) { busyQ = query([], 1800); req("./pathq").submit({ owner: "bg", kind: "chainahead", maxMs: 5000, start: () => busyQ, onDone: () => {} }); } if (mode === "itstill" || mode === "itshort") { itTarget = null; return true; } itFailed = ((mode === "itfail" || mode === "itfall" || mode === "itchainfail") && itCalls === 1) || mode === "itblindbad"; if (mode === "itfall" && itCalls === 1) P.y -= 30; itTarget = itFailed ? null : mode === "itnearown" && itCalls === 1 ? { x: x + 6.5, y: y + 1, z: z + 0.5 } : (mode === "itpit" || (mode === "nudgefall" || mode === "nudgedown") || mode === "itopenmiss") && itCalls === 1 ? { x: x + 0.5, y, z: z + 2.5 } : { x: x + 0.5, y: y + 1, z: z + 0.5 }; return true; },
   finished: () => !itTarget,
   failed: () => itFailed,
   stop() { if (itTarget && Math.hypot(itTarget.x - P.x, itTarget.z - P.z) < 0.5) itEarlyStops++; itTarget = null; itLateAt = 0; },
@@ -182,7 +196,7 @@ global.transmission = {
     if ((mode === "itbent" || (mode === "itnear" || mode === "itnearown") || mode === "itwalk" || mode === "itclimb") && target.x >= 79) return query(null, 100);
     // itmix/itpit predate whole-trip IT chains (11-18): no chain to the far goal, so they still test the per-hop swaps.
     // itchain/itchainfail are itmix with the chain offered (and its first travelTo giving up)
-    if ((mode === "itmix" || mode === "itpit" || mode === "nudgefall") && target.x >= 299) return query(null, 100);
+    if ((mode === "itmix" || mode === "itpit" || (mode === "nudgefall" || mode === "nudgedown")) && target.x >= 299) return query(null, 100);
     // itchainmid: three warps to a goal 120 out; no chain from the start, one from the first landing on
     if (mode === "itchainmid" && target.x >= 119 && (!from || from.x < 5)) return query(null, 100);
     // itchaincramp: the chain to the far goal teleports to x 200, then walks 10 steps (the cramped part), then on
@@ -204,7 +218,7 @@ let held = 0;
 const HOTBAR = [{ id: "ASPECT_OF_THE_END", name: "§9Warped Aspect of the End" }, { id: "DIAMOND_PICKAXE", name: "§aPickaxe" }];
 global.packet = { SERVERBOUND_USE_ITEM: "SERVERBOUND_USE_ITEM" };
 let sneakReleases = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, etherwarpSlot: () => (["walkonly", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { if (k === "sneak" && keys.sneak && !v) { sneakReleases++; if (process.env.DBG_SNEAK) console.log("SNEAKOFF", now, new Error().stack.split("\n").slice(2,5).join(" | ")); } keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
+global.player = { yaw: () => yawNow, pitch: () => 0, pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => !((mode === "itquiet" || mode === "itmend") && P.y !== FLOOR), etherwarpSlot: () => (["walkonly", "spur", "doubleback", "turnback", "overshoot", "shortnav"].includes(mode) ? -1 : 0), resetWASD() { keysTo = null; }, setKey(k, v) { if (k === "sneak" && keys.sneak && !v) { sneakReleases++; if (process.env.DBG_SNEAK) console.log("SNEAKOFF", now, new Error().stack.split("\n").slice(2,5).join(" | ")); } keys[k] = v; }, setKeysTo(x, y, z, sneak) { keysTo = { x, z, speed: sneak ? 0.065 : 0.22 }; }, motionX: () => motion.x, motionZ: () => motion.z,
   heldItemSlot: () => held, setHeldItemSlot(i) { held = i; return true; }, itemInfo: (i) => HOTBAR[i] || null };
 global.rotation = { generalStopRotation() {}, pathFindStopRotation() {}, generalRotateToVec() {} };
 let itOn = true, itSwitches = 0;
@@ -218,7 +232,9 @@ let inflight = 0, maxInflight = 0, queries = 0, frozeOnce = false, castBusy = nu
 const SLOW_NATIVE_MS = 3000;
 let slowFreezes = 0, slowFrom = 0;
 const nativeSlow = () => mode === "slownative" && slowFrom > 0 && now - slowFrom < SLOW_NATIVE_MS;
+let extraMs = 0;
 function query(result, delay, costs, err, raw) {
+  delay += extraMs;
   // an answer like "not standable" comes back at once however busy it is (15:53 live)
   if (nativeSlow()) delay = result ? Math.max(delay, 1600) : 0;
   // the real walk and etherwarp planners hand every node its support block; transmission steps come without one
@@ -252,6 +268,7 @@ global.nav = {
     if (mode === "badgoal" && Math.hypot(to.x - S.x, to.z - S.z) > 10) return query(null, 100);
     if (!walkable || !loaded(to.x, to.z) || Math.hypot(to.x - S.x, to.z - S.z) > (LEDGE_MODES.includes(mode) ? 10 : 110)) return query(null, 100);
     if (mode === "maze" && to.x >= 240 && S.x < 245) { const side = { x: S.x + 10, z: S.z + 60 }; return query([...line(S, side, 3, "WALK"), ...line(side, to, 3, "WALK").slice(1)], 100); }
+    if (mode === "steepzone" && to.x >= 250 && S.x < 290) return query(line(S, to, 3, "WALK").map((n, i) => (i && n.x > 262 && n.x < 289 ? { ...n, y: FLOOR + 6 * (289 - n.x) / 27 } : n)), 100);
     if (mode === "doubleback" && to.x - S.x > 60 && S.x < 60) { const past = { x: S.x + 40, z: S.z }, back = { x: S.x + 19, z: S.z + 1 }; return query([...line(S, past, 3, "WALK"), ...line(past, back, 3, "WALK").slice(1), ...line(back, to, 3, "WALK").slice(1)], 100); }
     if (mode === "winding" && Math.hypot(to.x - S.x, to.z - S.z) > 30) { const L = Math.hypot(to.x - S.x, to.z - S.z), mid = { x: (S.x + to.x) / 2, z: (S.z + to.z) / 2 + L * 0.8 }; return query([...line(S, mid, 3, "WALK"), ...line(mid, to, 3, "WALK").slice(1)], 100); }
     if (mode === "dive" && Math.hypot(to.x - S.x, to.z - S.z) > 30) { const pts = line(S, to, 3, "WALK"); return query(pts.map((n, i) => (i && i < pts.length - 1 ? { ...n, y: FLOOR - 18 } : n)), 100); }
@@ -281,7 +298,7 @@ let warpReq = null, warpCalls = 0, warpsInZone = 0, castInZone = 0, landedFirst 
 let walkOnlyNow = false;
 const inFitted = (p) => p.x >= FITTED.x0 && p.x <= FITTED.x1 && Math.abs(p.z) <= 50;
 const inBounds = (p) => p.x >= TEMPLE.bounds[0] && p.x <= TEMPLE.bounds[3] && Math.abs(p.z) <= 60;
-const inTempleZone = (p) => (mode === "zone" || mode === "approach" || mode === "lateapproach" || mode === "badapproach" || mode === "itzone" ? inFitted(p) : ["bounds", "maze", "prefix"].includes(mode) ? inBounds(p) : false);
+const inTempleZone = (p) => (mode === "zone" || mode === "approach" || mode === "lateapproach" || mode === "badapproach" || mode === "itzone" ? inFitted(p) : ["bounds", "maze", "prefix", "steepzone", "tryway"].includes(mode) ? inBounds(p) : false);
 let blatantCalls = 0, blatantFail = false;
 global.etherwarp = {
   findPathAsync: (from, to, opts) => {
@@ -393,18 +410,31 @@ function req(p) {
   new Function("module", "exports", "require", fs.readFileSync(path.join(dir, `${name}.js`), "utf8"))(m, m.exports, req);
   return m.exports;
 }
+if (mode === "pocket") {
+  const terrain = req("./terrain"), real = terrain.search;
+  terrain.search = (from, g, avoid, log) => {
+    const ledge = { x: 79.5, y: FLOOR, z: 0.5 };
+    const cut = from.x < 5 && !avoid(ledge) ? { nodes: Array.from({ length: 28 }, (_, i) => ({ x: i * 79.5 / 27, y: FLOOR, z: 0.5 })), reached: false, expanded: 1800, why: "out of time" } : null;
+    if (cut) return { step: () => cut, stop() {}, cancel() {} };
+    if (avoid(from) || Math.abs(from.x - 79.5) > 3 || Math.abs(from.z) > 3) return real(from, g, avoid, log);
+    const res = { nodes: [{ ...from }, { ...from, x: from.x + 1 }], reached: false, expanded: 257 };
+    return { step: () => res, stop() {}, cancel() {} };
+  };
+}
 const createTravel = req("./travel");
 if (mode === "hopheight") {
   const route = [{ x: 0, y: FLOOR, z: 0 }, { x: 10, y: FLOOR, z: 0 }];
   console.log(`elevated grapple landing is ${createTravel.offRoute3(route, { x: 5, y: FLOOR + 12, z: 0 }).toFixed(1)} off the old walk`);
   process.exit(0);
 }
-let goal = mode === "corner" || mode === "badgoal" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "itchainmid" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "itshort" ? { x: 3.5, y: FLOOR, z: 0.5 } : mode === "itstill" ? { x: 20.5, y: FLOOR, z: 0.5 } : (mode === "itopen" || mode === "itopenmiss") || mode === "itclimb" || mode === "itbelow" || mode === "itbent" || (mode === "itnear" || mode === "itnearown") || mode === "itwalk" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "bounce" ? { x: 60.5, y: FLOOR, z: 0.5 } : mode === "tight" || mode === "itgoal" || mode === "itblind" || mode === "itslowmiss" || mode === "itblindbad" || mode === "itfail" || mode === "itfall" || mode === "itslow" || mode === "itlatestart" || mode === "itbusy" || mode === "itden" || mode === "itcreep" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "offby1" || mode === "miss" || mode === "landmiss" || mode === "frozencast" || mode === "busycast" || mode === "slownative" || mode === "castspot" || mode === "short" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "ether" || mode === "native" || mode === "shortnav" || LEDGE_MODES.includes(mode) ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "refused" ? { x: 120.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
+let goal = mode === "corner" || mode === "badgoal" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "itchainmid" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "itshort" ? { x: 3.5, y: FLOOR, z: 0.5 } : mode === "itstill" ? { x: 20.5, y: FLOOR, z: 0.5 } : (mode === "itopen" || mode === "itopenmiss") || mode === "itclimb" || mode === "itbelow" || mode === "itbent" || (mode === "itnear" || mode === "itnearown") || mode === "itwalk" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "bounce" ? { x: 60.5, y: FLOOR, z: 0.5 } : mode === "tight" || mode === "itgoal" || mode === "itblind" || mode === "itslowmiss" || mode === "itblindbad" || mode === "itfail" || mode === "itfall" || mode === "itslow" || mode === "itlatestart" || mode === "itbusy" || mode === "itquiet" || mode === "itmend" || mode === "itlost" || mode === "itden" || mode === "itcreep" ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "offby1" || mode === "miss" || mode === "landmiss" || mode === "frozencast" || mode === "busycast" || mode === "slownative" || mode === "castspot" || mode === "short" ? { x: 120.5, y: FLOOR, z: 0.5 } : mode === "ether" || mode === "native" || mode === "shortnav" || LEDGE_MODES.includes(mode) ? { x: 80.5, y: FLOOR, z: 0.5 } : mode === "refused" ? { x: 120.5, y: FLOOR, z: 0.5 } : { x: 300.5, y: FLOOR, z: 0.5 };
 const logs = [];
 let closestToQueen = Infinity, usesIn = 0, droppedIn = 0, usesOut = 0, droppedOut = 0, heldTeleportInside = 0, itOffNearZone = 0;
 let landingIdx = 0;
 const FAR_LANDINGS = [{ x: 80, y: FLOOR - 1, z: 60 }, { x: 80, y: FLOOR - 1, z: 4 }];
 let tripAt = now;
+let tryingWay = false;
+const WAY = { x: 300, y: FLOOR - 1, z: 66 };
 function trip(label) {
   tripAt = now;
   // DEADEDGE: a dead end (backed out of before) sits on the edge spot the zone trip would aim for
@@ -424,10 +454,11 @@ function trip(label) {
     distance: () => Math.hypot(P.x - goal.x, P.z - goal.z),
     arrived: () => Math.hypot(P.x - goal.x, P.z - goal.z) <= (mode === "shortnav" ? 1.2 : 3),
     noEtherwarp: mode === "entry" ? () => walkOnlyNow : mode === "corner" || mode === "cornerold" ? () => true : undefined,
-    noWarpZone: ["zone", "approach", "lateapproach", "badapproach", "bounds", "maze", "prefix", "itzone"].includes(mode) ? FITTED : undefined,
+    noWarpZone: ["zone", "approach", "lateapproach", "badapproach", "bounds", "maze", "prefix", "steepzone", "tryway", "itzone"].includes(mode) ? FITTED : undefined,
     // PROVEN=1: the module has walked in from this way quickly before (jungle's kept ways in): never banned
-    approach: mode === "approach" || mode === "badapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62, proven: !!process.env.PROVEN }) : mode === "lateapproach" ? () => (now - tripAt > 3000 ? { x: Math.floor(goal.x), y: FLOOR - 1, z: 62 } : null) : undefined,
-    approachPoint: mode === "lateapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62 }) : undefined,
+    approach: mode === "tryway" ? () => (tryingWay && loaded(WAY.x, WAY.z) ? { ...WAY, proven: true } : null) : mode === "approach" || mode === "badapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62, proven: !!process.env.PROVEN }) : mode === "lateapproach" ? () => (now - tripAt > 3000 ? { x: Math.floor(goal.x), y: FLOOR - 1, z: 62 } : null) : undefined,
+    tryWay: mode === "tryway" ? () => (label === "tryway" ? null : (tryingWay = { ms: Number(process.env.WAYMS || 2000) })) : undefined,
+    approachPoint: mode === "tryway" ? () => (tryingWay ? WAY : null) : mode === "lateapproach" ? () => ({ x: Math.floor(goal.x), y: FLOOR - 1, z: 62 }) : undefined,
   });
   t.begin();
   let res = "moving";
@@ -441,6 +472,8 @@ function trip(label) {
     if (mode === "fall" && !fell && navPath && P.x >= 40) { fell = true; P.y = FLOOR - 30; }
     // nudgefall: like itpit, and the jump toward the landing drops us 20 into a pocket (11-19 22:03 bal)
     if (mode === "nudgefall" && !fell && logs.some((l) => / nudge done/.test(l))) { fell = true; P.y = FLOOR - 20; }
+    // nudgedown: the hop cast after the jump takes us 20 down on purpose (11-24 m119BR goblin)
+    if (mode === "nudgedown" && !fell) { const n = logs.findIndex((l) => / nudge done/.test(l)); if (n >= 0 && logs.slice(n).some((l) => / ROUTE (instant transmission (onto|instead)|warp onto)/.test(l)) && ++downTicks > 6) { fell = true; P.y = FLOOR - 20; } }
     if (mode === "fallrepeat" && navPath && P.y === FLOOR && prevX < 39.5 && P.x >= 39.5 && Math.abs(P.z) < 1.5) { falls++; P.y = FLOOR - 30; }
     if (mode === "backwalk" && navPath && P.x < prevX - 0.3) backSteps++;
     if (mode === "wallrepeat" && P.y === FLOOR && prevX <= 39.5 && P.x > 39.5 && Math.abs(P.z) < 1.5) { P.x = 39.5; wallTicks++; }
@@ -468,7 +501,14 @@ function trip(label) {
     // itlatestart: polinex's first piece teleports only after 1.2s (planning + turning, 11-19 p95 0.84s, tail past 1s)
     // itbusy: a query of ours (1.8s) holds the native side as the first IT starts; polinex routes it once that's done
     const itStartHeld = (mode === "itlatestart" && itCalls === 1 && ++itStartWait < 24) || (mode === "itbusy" && itCalls === 1 && !!busyQ && busyQ.status() === "pending");
-    if (itTarget && !itStartHeld && !(mode === "itslow" && itCalls === 1) && ++itTick % 5 === 0) {
+    // itquiet: polinex stops casting in the air after the second teleport of the first ask, and we fall
+    const quiet = mode === "itquiet" && itCalls === 1 && itTeleports >= 2;
+    const mending = mode === "itmend" && mendFrom && itCalls === mendFrom && itTeleports === mendAt && ++itMend < Number(process.env.MEND || 24);
+    if (mending) yawNow += 2;
+    if (quiet || mending) P.y -= 0.6;
+    const lostIt = mode === "itlost" && itCalls === 1 && itTeleports >= 2;
+    if (lostIt && process.env.FELL && P.y > FLOOR - 20) P.y -= 1;
+    if (itTarget && !itStuck && !quiet && !mending && !lostIt && !itStartHeld && !(mode === "itslow" && itCalls === 1) && ++itTick % 5 === 0) {
       const d = Math.hypot(itTarget.x - P.x, itTarget.z - P.z), st = Math.min(d, mode === "itcreep" ? 6 : IT_RANGE);
       if (d > 1e-6) { P.x += (itTarget.x - P.x) / d * st; P.z += (itTarget.z - P.z) / d * st; P.y = itTarget.y; itTeleports++; if (inTempleZone(P)) itInZone++; }
       // ITLATE: polinex calls it finished 10 ticks after landing
@@ -636,7 +676,10 @@ if (mode === "itblind" && process.env.AGAIN) {
   P.x = 0; P.y = FLOOR; P.z = 0;
   queries = 0; warpCalls = 0; follows = 0;
   now += 5000;
+  itStuck = !!process.env.STUCK;
+  const asked = itCalls;
   trip("itblind again");
+  if (itStuck) console.log(`stuck IT asked ${itCalls - asked}x`);
 }
 if (mode === "itblindbad") {
   P.x = 0; P.y = FLOOR; P.z = 0;
@@ -644,7 +687,35 @@ if (mode === "itblindbad") {
   now += 20000;
   trip("itblindbad again");
 }
-if (mode === "replay" || mode === "replaynear" || mode === "farjoin" || mode === "stallkept" || mode === "offclosing") {
+if (mode === "looktime") {
+  globalThis.__nucRoutes.routes[0].uses = 4;
+  globalThis.__nucRoutes.routes[0].ms = Number(process.env.KEPT || 26000);
+  P.x = 0; P.y = FLOOR; P.z = 0;
+  now += 5000;
+  extraMs = 1000;
+  trip("looktime again");
+}
+if (mode === "itlost") {
+  P.x = 0; P.y = FLOOR; P.z = 0;
+  now += 20000;
+  trip("itlost again");
+}
+if (mode === "itmend") {
+  P.x = 0; P.y = FLOOR; P.z = 0;
+  now += 5000;
+  mendFrom = itCalls + 1; mendAt = itTeleports + 2;
+  trip("itmend again");
+}
+if (mode === "spur") {
+  const r = globalThis.__nucRoutes.routes[0], w = (x, z) => ({ x: x + 0.5, y: FLOOR, z: z + 0.5, block: { x, y: FLOOR - 1, z }, type: "WALK" });
+  r.nodes = [w(0, 0), w(20, 0), w(40, 0), w(60, 0), w(44, 4), w(44, 10), ...[64, 84, 104, 124, 144, 164, 184, 204, 224, 244, 264, 284, 297].map((x) => w(x, 4))];
+  r.ms = 1000;
+  P.x = 0; P.y = FLOOR; P.z = 0;
+  now += 5000;
+  spurWall = !!process.env.WALL;
+  trip("spur again");
+}
+if (mode === "pocket" || mode === "steepzone" || mode === "tryway" || mode === "replay" || mode === "replaynear" || mode === "farjoin" || mode === "stallkept" || mode === "offclosing") {
   // back to the start, same lobby (replaynear: bal's stand moved 5)
   P.x = 0; P.y = FLOOR; P.z = mode === "farjoin" ? -20 : 0;
   if (mode === "replaynear") goal = { ...goal, z: goal.z + 5 };
@@ -657,7 +728,7 @@ if (mode === "replay" || mode === "replaynear" || mode === "farjoin" || mode ===
   trip("replay again");
   console.log(`second trip took ${((now - before) / 1000).toFixed(1)}s`);
 }
-if (["zone", "approach", "bounds", "maze", "prefix", "itzone"].includes(mode)) console.log(`first warp landed at x=${landedFirst}, landings inside: ${warpsInZone}, casts inside: ${castInZone}, uses dropped inside ${droppedIn}/${usesIn} outside ${droppedOut}/${usesOut}, teleport item held inside: ${heldTeleportInside}, instant transmission on inside: ${itOffNearZone}, on at the end: ${itOn}, switches: ${itSwitches}`);
+if (["zone", "approach", "bounds", "maze", "prefix", "steepzone", "tryway", "itzone"].includes(mode)) console.log(`first warp landed at x=${landedFirst}, landings inside: ${warpsInZone}, casts inside: ${castInZone}, uses dropped inside ${droppedIn}/${usesIn} outside ${droppedOut}/${usesOut}, teleport item held inside: ${heldTeleportInside}, instant transmission on inside: ${itOffNearZone}, on at the end: ${itOn}, switches: ${itSwitches}`);
 if (mode === "zigzag") console.log(`etherwarp questions: ${shortcutAsks}`);
 if (IT_MODES.includes(mode)) console.log(`instant transmission: ${itPlans} planned, ${itCalls} travelTo, ${itTeleports} teleports, ${itInZone} landed in the zone; etherwarp casts ${warpCalls}`);
 if (mode === "badgoal") console.log(`goal landing asked ${badGoalAsks}x`);

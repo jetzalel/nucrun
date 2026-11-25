@@ -99,6 +99,21 @@ const opts = { log: (k, m) => logs.push(`${k} ${m}`), item: { label: "Goblin Egg
 let g = createItemGrab(opts);
 g.begin();
 let res;
+// helper: auto soulflow's bazaar opens under the fetch, which is dropped; helperflick: player notifier, gone in 0.2s
+if (/^helper/.test(which)) {
+  let busy = true;
+  globalThis.__nucHelper = () => busy;
+  inventory.isOpen = () => busy;
+  const n = commands.length;
+  for (let i = 0; i < 4; i++) { now += 50; g.tick(); }
+  logs.push(`HELD ${commands.length - n} command(s) while the helper was up`);
+  if (which === "helper") {
+    g.stop();
+    console.log(logs.join("\n"));
+    process.exit(0);
+  }
+  busy = false;
+}
 if (which === "resume") {
   // the run is dropped mid-buy (a helper paused the macro), then started again
   for (let i = 0; i < 100 && !buyDone; i++) { now += 50; g.tick(); }

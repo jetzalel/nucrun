@@ -7,6 +7,7 @@ const createTravel = require("./travel");
 const createRunStats = require("./runstat");
 const { createLoadoutSwap } = require("./loadout");
 const crystal = require("./crystal");
+const { stepOff } = require("./walker");
 
 // stand on the cage roof's edge row closest to bal, any block from -5 to +5 along it (user's lobby: anchor 692 41 673,
 // +z edge 687..697 54 678): shooting across the roof, the topaz crystal on it eats arrows
@@ -675,6 +676,7 @@ function loadoutStep(target, next, onDone) {
     loadout.reset();
     releaseControls();
     run.ld = true;
+    run.ldSince = Date.now();
   }
   const res = loadout.tick(target);
   if (!res) return;
@@ -728,18 +730,57 @@ const LEDGE_STEPS = ["settle", "fightLoadout", "fightConfirm", "wait", "grow", "
 const LEDGE_DROP = 1.5;
 const LEDGE_WANDER = 3;
 const LEDGE_FALLS = 4;
+const LD_FINISH_MS = 5000;
 function offLedge() {
   const p = player.pos();
   const feet = String(world.blockAt(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) || "");
   if (/lava/.test(feet)) return "in lava";
   if (p.y < run.stand.y - LEDGE_DROP) return `${(run.stand.y - p.y).toFixed(1)} below the ledge`;
   const flat = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
-  if (flat > LEDGE_WANDER) return `${flat.toFixed(1)} off the ledge`;
+  // on the way across the roof to another stand
+  if (flat > LEDGE_WANDER && !(run.side && roofIn(p) > -ROOF_LIP)) return `${flat.toFixed(1)} off the ledge`;
   return null;
+}
+
+// another menu open (the arrow refill's, or yours): hold still in place until a moment after it closes. a module drop
+// would start the fight over
+const MENU_AGAIN_MS = [250, 600];
+const menuUp = () => !!(globalThis.__nucMenu && globalThis.__nucMenu());
+function menuHold() {
+  const now = Date.now();
+  if (menuUp()) {
+    run.menuUntil = now + rand(MENU_AGAIN_MS[0], MENU_AGAIN_MS[1]);
+    if (!run.menuAt) {
+      run.menuAt = now;
+      log("MENU", `a menu is open during ${run.step}: holding still`);
+      if (run.defending) standDown("a menu is open");
+      bobStop();
+      yogHold(false);
+      hold(false);
+      if (run.trip) run.trip.stop();
+      if (run.outStep) run.outStep.stop();
+      if (run.claimStep && run.claimStep.stepper) run.claimStep.stepper.stop();
+      if (run.climb) run.climbs--;
+      stopDriftWalk();
+      releaseControls();
+      Object.assign(run, { trip: null, outStep: null, claimStep: null, climb: null, aim: null, lookAt: 0 });
+    }
+  } else if (!run.menuAt) return false;
+  if (now < run.menuUntil) {
+    if (run.stepTicks % 5 === 1) trackBal();
+    return true;
+  }
+  log("MENU", `closed, carrying on after ${((now - run.menuAt) / 1000).toFixed(1)}s`);
+  run.stepAt += now - run.menuAt;
+  if (run.side) run.side.at += now - run.menuAt;
+  run.menuAt = 0;
+  return false;
 }
 
 function checkLedge() {
   if (!LEDGE_STEPS.includes(run.step)) return false;
+  // the swap's menu is open or about to be: it finishes first (11-22, 11-23, 11-24: routes started under it)
+  if (run.ld && Date.now() - run.ldSince < LD_FINISH_MS) return false;
   const why = offLedge();
   if (!why) return false;
   run.ledgeFalls = (run.ledgeFalls || 0) + 1;
@@ -753,8 +794,98 @@ function checkLedge() {
   return true;
 }
 
+// a move along the roof on the keys alone (off a player, to a clear shot), yaw and pitch left to the step's own aim;
+// travel only when it gets stuck
+const SIDE_MS = 6000;
+// a body still has the roof under it this far past its outer row's edge
+const ROOF_LIP = 0.3;
+// no sneaking this far in from the rim, with this much of the way left
+const ROOF_INSIDE = 1.2;
+const SIDE_SNEAK = 2;
+// how far in from the roof's rim a point is (under 0: out past it)
+const roofIn = (p) => STAND_EDGE + 0.5 - Math.max(Math.abs(p.x - cage.x - 0.5), Math.abs(p.z - cage.z - 0.5));
+function sideTo(spot, resume) {
+  const p = player.pos();
+  Object.assign(run, spot);
+  if (!(Math.abs(p.y - run.stand.y) < 0.6 && roofIn(p) > -ROOF_LIP && standable(run.landing))) {
+    toTravel(resume);
+    return false;
+  }
+  if (run.step === "settle") {
+    run.stepAt = Date.now();
+    return true;
+  }
+  Object.assign(run, { side: { at: Date.now(), resume }, drifting: true });
+  return true;
+}
+
+// true while a claim has to wait for it
+function sideTick() {
+  if (!run.side) return false;
+  if (Math.hypot(player.x() - run.stand.x, player.z() - run.stand.z) <= SETTLE_DIST) {
+    run.side = null;
+    stopDriftWalk();
+    return false;
+  }
+  if (Date.now() - run.side.at > SIDE_MS) {
+    const resume = run.side.resume;
+    run.side = null;
+    stopDriftWalk();
+    log("CROWD", `not at ${fmt(run.stand)} after ${SIDE_MS / 1000}s on the keys: travelling there`);
+    toTravel(resume);
+    return true;
+  }
+  run.drifting = true;
+  const p = player.pos();
+  const sneak = roofIn(p) < ROOF_INSIDE || Math.hypot(p.x - run.stand.x, p.z - run.stand.z) < SIDE_SNEAK;
+  if (!sneak) player.setKey("sneak", false);
+  player.setKeysTo(run.stand.x, run.stand.y, run.stand.z, sneak);
+  return true;
+}
+
 const FIGHT_DRIFT = 0.8;
+// someone in the claim's way: a short beat, then a step to where the same look still meets the cage
+const CLAIM_CROWD_MS = [150, 400];
+const CLAIM_MOVES = 4;
+function claimCrowd(block) {
+  const on = block && crystal.inBox(cageBox(), block.x, block.y, block.z) && crystal.blockOut(block) <= crystal.CLICK_OUT;
+  const st = run.claimStep;
+  if (st && st.stepper) {
+    const res = on ? (st.stepper.stop(), "there") : st.stepper.tick();
+    if (res === "moving") return true;
+    log("CROWD", `stepped to ${fmt(player.pos())}${on ? ", crosshair on the cage" : ""}, look unchanged`);
+    run.claimStep = { moves: st.moves };
+    run.lookAt = Date.now() - 100;
+    return false;
+  }
+  if (on || !rotation.generalIsDone() || Date.now() - run.lookAt < 100) return false;
+  const around = roofPlayers().filter((pl) => Math.hypot(pl.x - player.x(), pl.z - player.z()) < 6);
+  const look = crystal.lookNow();
+  const who = stepOff.playerInLine(world.eyePos(), stepOff.lookDir(look.yaw, look.pitch), around);
+  if (!who) {
+    if (st) st.since = 0;
+    return false;
+  }
+  const s = st || (run.claimStep = { moves: 0 });
+  if (!s.since) Object.assign(s, { since: Date.now(), wait: rand(CLAIM_CROWD_MS[0], CLAIM_CROWD_MS[1]) });
+  if (Date.now() - s.since < s.wait) return true;
+  s.since = 0;
+  if (s.moves >= CLAIM_MOVES) return false;
+  s.moves++;
+  const to = stepOff.clearStep(around, (q) => crystal.inBox(cageBox(), q.x, q.y, q.z) && world.blockAt(q.x, q.y, q.z) === "minecraft:barrier", look);
+  if (!to) {
+    log("CROWD", `${who.name} in the claim's way and no step clears it with this look: aiming again`);
+    run.lookAt = 0;
+    return true;
+  }
+  s.stepper = stepOff.createStepper();
+  s.stepper.start(to);
+  log("CROWD", `${who.name} in the claim's way: stepping ${fmt(player.pos())} -> ${fmt(to)}, look unchanged`);
+  return true;
+}
+
 function keepToStand() {
+  if (run.side) return;
   const p = player.pos();
   const d = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
   if (!run.drifting) {
@@ -774,13 +905,15 @@ function stopDriftWalk() {
 
 function toTravel(resume) {
   run.resumeStep = resume;
+  if (run.ld) loadout.reset();
+  run.ld = null;
   hold(false);
   releaseControls();
   if (run.cloak && run.cloak.seq) {
     if (run.cloak.seq.back >= 0) player.setHeldItemSlot(run.cloak.seq.back);
     run.cloak.seq = null;
   }
-  Object.assign(run, { aim: null, lookAt: 0, drop: null });
+  Object.assign(run, { aim: null, lookAt: 0, drop: null, side: null });
   enter("travel");
 }
 
@@ -880,7 +1013,7 @@ function spreadSpot(spot, avoid, before = []) {
         if (avoid && Math.hypot(c.x - avoid.x, c.z - avoid.z) < CROWD_TAKEN) break;
         if (khazadSpots.some((p) => Math.hypot(c.x - p.x, c.z - p.z) < 1 && b.y + 1 >= p.y - 0.5)) break;
         // down the hole only as low as where we know the sidebar changed (11-23 22:30: one block up was Khazad-dûm again)
-        if (spot.pit && run.goodY !== undefined && b.y + 1 > run.goodY + 0.1) continue;
+        if ((spot.pit || spot.dormant) && run.goodY !== undefined && b.y + 1 > run.goodY + 0.1) continue;
         if (before.some((p) => Math.hypot(c.x - p.x, c.z - p.z) < 0.9)) break;
         if (!others.some((pl) => Math.hypot(pl.x - c.x, pl.z - c.z) < CROWD_TAKEN)) cands.push({ b, d });
         break;
@@ -894,7 +1027,7 @@ function spreadSpot(spot, avoid, before = []) {
 function outsideCrowd() {
   if (run.stepTicks % 5 !== 0) return false;
   const now = Date.now(), me = player.pos();
-  const inHole = run.outside.pit;
+  const inHole = run.outside.pit || run.outside.dormant;
   if (inHole && run.holeStay) return false;
   const on = Array.from(entity.players(CROWD_DY + 2)).find((pl) => Math.hypot(pl.x - me.x, pl.z - me.z) < (inHole ? HOLE_CLOSE : CROWD_TOO_CLOSE) && Math.abs(pl.y - me.y) < CROWD_DY);
   if (!on) {
@@ -920,14 +1053,22 @@ function outsideCrowd() {
   }
   log("CROWD", `moving off ${on.name} while waiting out his spawn: ${fmt(me)} -> ${fmt(next)}`);
   if (run.trip) run.trip.stop();
-  Object.assign(run, { outside: next, outsideThereAt: 0, trip: null });
+  const to = { x: next.x, y: me.y, z: next.z };
+  if (Math.abs(next.y - me.y) < 0.6 && Math.hypot(to.x - me.x, to.z - me.z) <= stepOff.FAR && stepOff.lineOpen(me, to)) {
+    run.outStep = stepOff.createStepper();
+    run.outStep.start(to);
+    Object.assign(run, { outside: next, trip: null });
+  } else Object.assign(run, { outside: next, outsideThereAt: 0, trip: null });
   return true;
 }
 
-// the dug hole under his spawn isn't used (user 11-12): 43s in it with his cube dormant and no spawn, then he came up
-// within a second of leaving it
 function waitSpot() {
   return outsideSpot && !outsideSpot.dropped ? outsideSpot : null;
+}
+// his dormant cube waited out down the hole (user 11-24), the far spot only without one: that's ~65 off, his cube unloads
+// and 4 of 11 waits there on 11-24 ended blind. one found to be inside Khazad-dûm isn't used again
+function dormantSpot() {
+  return hole && !badHoles.has(holeKey(hole)) ? { ...hole, out: true, dormant: true, ref: hole } : waitSpot();
 }
 
 const NPC_NAME = /^[a-z0-9]{10}$/;
@@ -985,10 +1126,15 @@ function pitReason(tag) {
   return null;
 }
 
+// the trip's own state, for a spot down the hole or out of Khazad-dûm
+const freshTrip = () => ({ rest: null, holeFace: null, holeSpots: [], goodSpot: null, goodY: undefined, triedBack: false, holeStay: false, bob: null, bobOff: false, bobCrossed: 0, outCrowdSince: 0, outOfKhazadAt: 0 });
+
 function goOutside(cube, picked) {
-  const spot = spreadSpot(picked);
   hold(false);
   releaseControls();
+  run.holeTrip = null;
+  Object.assign(run, freshTrip());
+  const spot = spreadSpot(picked);
   Object.assign(run, { aim: null, lookAt: 0, ledgeAt: 0, outside: spot, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
   log("OUTSIDE", `Bal dormant (hp ${cube.health}): waiting out his spawn ${spot.hole ? "in the hole under his spawn" : "outside Khazad-dûm"} at ${fmt(spot)}${spot.moved ? ` (spread from ${fmt(picked)})` : ""}, ${spot.d.toFixed(0)} from his spawn`);
   enter("outside");
@@ -1005,11 +1151,20 @@ function goPit(why) {
     : { x: balSpawn.x, y: balSpawn.y, z: balSpawn.z, landing: { x: Math.floor(balSpawn.x), y: Math.floor(balSpawn.y) - 1, z: Math.floor(balSpawn.z) }, pit: true, d: 0, noSpread: true };
   const spread = spot.noSpread ? spot : spreadSpot(spot);
   pit.trips++;
-  Object.assign(run, { aim: null, lookAt: 0, rest: null, holeFace: null, holeSpots: [], goodSpot: null, goodY: undefined, triedBack: false, holeStay: false, outCrowdSince: 0, ledgeAt: 0, outside: spread, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0, outOfKhazadAt: 0 });
+  Object.assign(run, { aim: null, lookAt: 0, ...freshTrip(), ledgeAt: 0, outside: spread, outsideAt: Date.now(), outsideSeenAt: Date.now(), outsideThereAt: 0 });
   run.holeTrip = { why, from: holePlayers().length, stay: rand(PIT_STAY_MS[0], PIT_STAY_MS[1]), sign: null, signAt: 0, hp: null, leaveAt: 0, unsureAt: 0 };
   const where = !out ? "no way out of Khazad-dûm known, standing on his spawn" : out.hole ? "going down the hole under his spawn, out of Khazad-dûm" : "leaving Khazad-dûm";
   log("OUTSIDE", `${why}: a dud spawn, ${where} at ${fmt(spread)}${spread.moved ? ` (spread from ${fmt(spot)})` : ""}, ${spread.d.toFixed(0)} from his spawn (trip ${pit.trips})`);
   enter("outside");
+}
+
+// his dormant cube gone while we wait down the hole: no need to leave, the wait for a sign goes on from here
+function dormantGone() {
+  pit.trips++;
+  Object.assign(run, { outside: { ...run.outside, pit: true, dormant: false } });
+  if (run.goodSpot) run.goodSpot = { ...run.goodSpot, pit: true, dormant: false };
+  run.holeTrip = { why: "his dormant cube went", from: holePlayers().length, stay: Date.now() - run.outOfKhazadAt + rand(PIT_STAY_MS[0], PIT_STAY_MS[1]), sign: null, signAt: 0, hp: null, leaveAt: 0, unsureAt: 0 };
+  log("OUTSIDE", `his dormant cube is gone (${((Date.now() - run.outsideSeenAt) / 1000).toFixed(1)}s): staying down the hole for a sign of him (trip ${pit.trips})`);
 }
 
 function backIn(why, forget) {
@@ -1017,6 +1172,10 @@ function backIn(why, forget) {
   run.trip = null;
   if (forget && run.outside.hole) badHoles.add(holeKey(run.outside.ref || run.outside));
   else if (forget) (run.outside.ref || run.outside).dropped = true;
+  bobStop();
+  if (run.outStep) run.outStep.stop();
+  run.outStep = null;
+  if (run.bobCrossed) log("BOB", `${run.bobCrossed} crossing(s) this trip`);
   if (run.outside.pit) pitEnded(why, forget);
   log("OUTSIDE", `back to the ledge after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s: ${why}${forget ? ", spot dropped" : ""}`);
   toTravel("wait");
@@ -1041,6 +1200,9 @@ function standDown(why) {
 // true while shooting back, so the outside wait's own looking stays out of it
 function defendOutside() {
   const hp = player.health();
+  // our own fall back down the hole, no mob did it
+  const b = run.bob;
+  if (b && (b.phase === "air" || (b.phase === "land" && b.how !== "jump" && Date.now() - b.landAt < BOB_FALL_HURT_MS))) run.lastHp = hp;
   if (run.lastHp !== undefined && hp < run.lastHp - 0.01) {
     run.hurtAt = Date.now();
     const t = defendTarget();
@@ -1065,6 +1227,165 @@ function defendOutside() {
   if (!holdBow()) return true;
   aimAt(entity.visiblePointOn(t.id) || { x: t.x, y: t.y + 0.9, z: t.z });
   hold(rotation.generalIsDone() || Date.now() - run.defendAt > 400);
+  return true;
+}
+
+// out of Khazad-dûm down the hole, the dud only clears by going back in and out (user 11-24): a jump up over the line
+// and down again, over and over; where a jump is too short, instant transmission straight up and the fall back down
+const BOB_FIRST_MS = [800, 1800];
+// after a crossing, and after a jump the sidebar never showed
+const BOB_REST_MS = [1000, 2200];
+const BOB_RETRY_MS = [300, 700];
+const BOB_JUMP_TRIES = 3;
+// 13:05: up and back twice, the sidebar never said so, his cube came anyway
+const BOB_IT_TRIES = 6;
+const BOB_STRAYS = 2;
+// the sidebar can be a second behind
+const BOB_SEE_MS = 1200;
+const BOB_OUT_MS = 4000;
+const BOB_AIM_MS = 900;
+const BOB_CAST_MS = 900;
+const BOB_AIR_MS = 4000;
+const BOB_UP = 3;
+const BOB_PITCH = -89;
+// a 12 block fall takes ~4 of 40 (11-24: 13 took 5)
+const BOB_HP = 25;
+// its damage can come a few ticks after the landing
+const BOB_FALL_HURT_MS = 600;
+// blocks a jump never got over the line from this lobby (13:05: a 2 high ceiling over one, y 48 jumps fine beside it)
+const bobDeep = new Set();
+
+function bobStop() {
+  if (!run || !run.bob) return;
+  run.bobCrossed = run.bob.crossed;
+  player.setKey("jump", false);
+  if (run.bob.phase === "aim" || run.bob.phase === "cast" || run.bob.phase === "air") rotation.generalStopRotation();
+  run.bob = null;
+}
+
+function bobRest(range, seen) {
+  player.setKey("jump", false);
+  Object.assign(run.bob, { phase: "rest", at: Date.now(), next: Date.now() + rand(range[0], range[1]), seen: seen || 0 });
+}
+
+// true while it has the controls (off the ground, aiming up, or the sidebar still catching up)
+function bobTick() {
+  if (!run.outside.hole || !(run.outside.pit || run.outside.dormant) || !run.outOfKhazadAt || (run.holeTrip && run.holeTrip.sign) || run.bobOff) {
+    bobStop();
+    return false;
+  }
+  const now = Date.now(), p = player.pos(), ground = player.onGround(), khazad = inKhazad();
+  const b = run.bob || (run.bob = { phase: "rest", at: now, next: now + rand(BOB_FIRST_MS[0], BOB_FIRST_MS[1]), jumps: 0, its: 0, crossed: run.bobCrossed || 0, strays: 0 });
+  const off = (why) => {
+    log("BOB", `${why}: staying put this trip (${b.crossed} crossing(s))`);
+    bobStop();
+    run.bobOff = true;
+    return false;
+  };
+  if (b.phase !== "rest" && khazad && !b.seen) b.seen = now;
+  if (b.phase === "rest") {
+    if (now < b.next || !ground || khazad || player.inLava()) return false;
+    const floor = Math.round(p.y);
+    const spot = `${Math.floor(p.x)},${floor},${Math.floor(p.z)}`;
+    const it = bobDeep.has(spot);
+    if (it && player.health() < BOB_HP) return false;
+    Object.assign(b, { from: p, floor, spot, at: now, seen: 0, up: false });
+    if (it) {
+      const slot = player.etherwarpSlot();
+      if (slot < 0) return off("a jump doesn't reach Khazad-dûm from here and there's no teleport item in the hotbar");
+      if (!holeColumn({ x: Math.floor(p.x), y: floor - 1, z: Math.floor(p.z) })) return off(`a jump doesn't reach Khazad-dûm from here and it isn't open above ${fmt(p)}`);
+      b.phase = "aim";
+      player.setHeldItemSlot(slot);
+      rotation.generalRotateToYawPitch(player.yaw() + rand(-2, 2), BOB_PITCH - rand(0, 0.8));
+      return true;
+    }
+    b.phase = "jump";
+    player.setKey("jump", true);
+    return true;
+  }
+  if (now - b.at > BOB_AIR_MS + BOB_OUT_MS) return off("never settled back down");
+  if (b.phase === "jump") {
+    if (p.y > b.from.y + 0.3) b.up = true;
+    if (b.up) player.setKey("jump", false);
+    if (b.up && ground) return bobLand(b, p, khazad, "jump");
+    if (!b.up && now - b.at > BOB_SEE_MS) {
+      b.jumps = BOB_JUMP_TRIES;
+      return bobLand(b, p, khazad, "jump");
+    }
+    return true;
+  }
+  if (b.phase === "aim") {
+    const slot = player.etherwarpSlot();
+    if (slot < 0) return off("the teleport item left the hotbar");
+    if (player.heldItemSlot() !== slot) player.setHeldItemSlot(slot);
+    const steady = player.heldItemSlot() === slot && player.pitch() <= BOB_PITCH + 2 && rotation.generalIsDone();
+    if (steady) {
+      player.setKey("sneak", false);
+      if (player.rightClick()) Object.assign(b, { phase: "cast", castAt: now });
+    } else if (now - b.at > BOB_AIM_MS * 2) {
+      b.its++;
+      if (b.its >= BOB_IT_TRIES) return off("couldn't look straight up");
+      bobRest(BOB_RETRY_MS);
+    }
+    return true;
+  }
+  if (b.phase === "cast") {
+    if (p.y > b.from.y + BOB_UP) {
+      b.phase = "air";
+      b.up = true;
+    } else if (now - b.castAt > BOB_CAST_MS) return bobLand(b, p, khazad, "instant transmission");
+    return true;
+  }
+  if (b.phase === "air") {
+    if (ground) return bobLand(b, p, khazad, "instant transmission");
+    return true;
+  }
+  // landed: the sidebar still has to show it
+  if (b.phase === "land") {
+    if (!b.seen && now - b.landAt < BOB_SEE_MS) return true;
+    if (b.seen && khazad) {
+      if (now - b.landAt < BOB_OUT_MS) return true;
+      bobRest(BOB_REST_MS);
+      return false;
+    }
+    if (b.seen) {
+      b.crossed++;
+      b.jumps = b.how === "jump" ? 0 : b.jumps;
+      b.its = 0;
+      log("BOB", `${b.how} #${b.crossed}: Khazad-dûm ${((b.seen - b.at) / 1000).toFixed(1)}s in, out again ${((now - b.landAt) / 1000).toFixed(1)}s after landing at ${fmt(p)}`);
+      bobRest(BOB_REST_MS);
+      return false;
+    }
+    if (b.how === "jump") {
+      b.jumps++;
+      if (b.jumps >= BOB_JUMP_TRIES) {
+        bobDeep.add(b.spot);
+        log("BOB", `${b.up ? `${BOB_JUMP_TRIES} jumps from y ${b.floor} and the sidebar never said Khazad-dûm` : `can't jump at ${fmt(p)}`}: instant transmission up from here`);
+      }
+    } else {
+      log("BOB", `up by ${b.how} and back at ${fmt(p)}, the sidebar never said Khazad-dûm`);
+      if (++b.its >= BOB_IT_TRIES) return off(b.up ? "up there the sidebar never said Khazad-dûm either" : "instant transmission up didn't go anywhere");
+    }
+    bobRest(BOB_RETRY_MS);
+    return false;
+  }
+  return false;
+}
+
+function bobLand(b, p, khazad, how) {
+  player.setKey("jump", false);
+  Object.assign(b, { phase: "land", landAt: Date.now(), how });
+  const stray = Math.hypot(p.x - b.from.x, p.z - b.from.z) > 1.5 || p.y > b.from.y + 1.5 || p.y < b.from.y - 1.5;
+  if (!stray) return true;
+  if (khazad && b.up) b.crossed++;
+  log("BOB", `${how} came down at ${fmt(p)}, not ${fmt(b.from)}: back to the hole`);
+  if (++b.strays >= BOB_STRAYS) {
+    run.bobOff = true;
+    log("BOB", "missed the hole twice: staying put this trip");
+  }
+  const back = run.goodSpot || run.outside;
+  bobRest(BOB_REST_MS);
+  Object.assign(run, { outside: back, outsideThereAt: 0, trip: null });
   return true;
 }
 
@@ -1188,9 +1509,8 @@ function crowdCheck() {
     return false;
   }
   const from = fmt(run.stand);
-  Object.assign(run, spot);
-  log("CROWD", `moving off ${on.name}: ${from} -> ${fmt(run.stand)} (off ${run.off}) on the ${run.edge.name} edge`);
-  toTravel(run.step === "settle" ? run.settleNext || afterLedge() : run.step === "fight" ? "fight" : "wait");
+  const kept = sideTo(spot, run.step === "settle" ? run.settleNext || afterLedge() : run.step === "fight" ? "fight" : "wait");
+  log("CROWD", `moving off ${on.name}: ${from} -> ${fmt(run.stand)} (off ${run.off}) on the ${run.edge.name} edge${kept ? ", look unchanged" : ""}`);
   return true;
 }
 
@@ -1205,6 +1525,7 @@ function ledgeRow() {
 // arrival counts 1.2 out, but the stand is half a block in from the roof's edge: 11-05 11:04 and 11:09 the kept
 // route ended at z +0.6, the walk's drift carried us off and into the lava under it. sneak onto the middle first
 const SETTLE_DIST = 0.25;
+const SETTLE_STILL = 0.03;
 const SETTLE_MS = 2000;
 function settleThen(next) {
   run.settleNext = next;
@@ -1249,18 +1570,19 @@ const randomOff = () => Math.floor(rand(-STAND_HALF_WIDTH, STAND_HALF_WIDTH + 1)
 function shiftCheck(cube) {
   const best = edgeToward(cube);
   const now = Date.now();
-  if (best === run.edge || run.drop || edgeOut(best, cube) - edgeOut(run.edge, cube) < SHIFT_MARGIN || now - (run.shiftedAt || 0) < SHIFT_COOLDOWN_MS) {
+  if (run.side || best === run.edge || run.drop || edgeOut(best, cube) - edgeOut(run.edge, cube) < SHIFT_MARGIN || now - (run.shiftedAt || 0) < SHIFT_COOLDOWN_MS) {
     run.shiftSince = 0;
     return false;
   }
   if (!run.shiftSince) run.shiftSince = now;
   if (now - run.shiftSince < SHIFT_HOLD_MS) return false;
   const from = run.edge.name;
-  Object.assign(run, freeSpot(best, randomOff()), { shiftedAt: now, shiftSince: 0 });
-  log("SHIFT", `Bal at ${fmt(cube)} is off the ${best.name} edge, moving there from ${from}: stand ${fmt(run.stand)}, claim ${run.claim.x} ${run.claim.y} ${run.claim.z}`);
-  // back into the fight, not the wait: a death during the walk still reads as a drop from his fight hp
-  toTravel("fight");
-  return true;
+  Object.assign(run, { shiftedAt: now, shiftSince: 0 });
+  // across the roof on the keys, aim and fire stay on him (user 11-24)
+  const kept = sideTo(freeSpot(best, randomOff()), "fight");
+  log("SHIFT", `Bal at ${fmt(cube)} is off the ${best.name} edge, moving there from ${from}: stand ${fmt(run.stand)}, claim ${run.claim.x} ${run.claim.y} ${run.claim.z}${kept ? ", on the keys, still aiming at him" : ""}`);
+  // else back into the fight, not the wait: a death during the walk still reads as a drop from his fight hp
+  return !kept;
 }
 
 // firing with no hits landing on him: aim at a visible point, then if he's out of sight move along the ledge. only
@@ -1292,10 +1614,10 @@ function noHitCheck(cube) {
   }
   run.noHitMoved = true;
   const off = run.off + (run.off >= 0 ? -NO_HIT_STEP : NO_HIT_STEP);
-  Object.assign(run, freeSpot(run.edge, Math.max(-STAND_HALF_WIDTH, Math.min(STAND_HALF_WIDTH, off))), { visibleAim: false, noHitAt: 0, holdSince: 0 });
-  log("FIGHT", `still no damage on him and he's out of sight from here: moving along the ${run.edge.name} edge to ${fmt(run.stand)}`);
-  toTravel("fight");
-  return true;
+  Object.assign(run, { visibleAim: false, noHitAt: 0, holdSince: 0 });
+  const kept = sideTo(freeSpot(run.edge, Math.max(-STAND_HALF_WIDTH, Math.min(STAND_HALF_WIDTH, off))), "fight");
+  log("FIGHT", `still no damage on him and he's out of sight from here: moving along the ${run.edge.name} edge to ${fmt(run.stand)}${kept ? ", on the keys" : ""}`);
+  return !kept;
 }
 
 function diedAfterRestart(cube, dying) {
@@ -1386,10 +1708,13 @@ function finish(ok, reason) {
   if (!ok && recover(reason)) return;
   if (run.step === "fight") fightSummary(ok ? "run done" : `run ended: ${reason}`);
   if (run.ld) loadout.reset();
-  if (run.ld && inventory.isOpen()) inventory.close();
+  if (run.ld && inventory.isOpen() && !(globalThis.__nucHelper && globalThis.__nucHelper())) inventory.close();
   cloakOff();
   instantRot.restore("Bal run ended");
   if (run.trip) run.trip.stop();
+  bobStop();
+  if (run.claimStep && run.claimStep.stepper) run.claimStep.stepper.stop();
+  if (run.outStep) run.outStep.stop();
   if (run.holding) hold(false);
   releaseControls();
   player.setKey("sprint", false);
@@ -1472,6 +1797,8 @@ function enter(step) {
   const waiting = (x) => x === "wait" || x === "grow";
   if (run.yog && !(waiting(run.step) && waiting(step))) yogStop(`then ${step}`);
   if (run.step === "fight" && step !== "fight") fightSummary(`then ${step}`);
+  if (run.claimStep && run.claimStep.stepper) run.claimStep.stepper.stop();
+  run.claimStep = null;
   if (run.defending && step !== "outside") standDown("leaving the outside wait");
   if (run.drifting) stopDriftWalk();
   stats.step(step);
@@ -1960,10 +2287,10 @@ function lineBlockedCheck(why, cube) {
     return false;
   }
   const from = fmt(run.stand), otherEdge = spot.edge !== run.edge;
-  Object.assign(run, spot, { lineBlockedSince: 0, shiftedAt: otherEdge ? now : run.shiftedAt });
-  log("FIGHT", `no clear shot from ${from} (${why}): moving to ${fmt(run.stand)} on the ${run.edge.name} edge, clear from there`);
-  toTravel("fight");
-  return true;
+  Object.assign(run, { lineBlockedSince: 0, shiftedAt: otherEdge ? now : run.shiftedAt });
+  const kept = sideTo(spot, "fight");
+  log("FIGHT", `no clear shot from ${from} (${why}): moving to ${fmt(run.stand)} on the ${run.edge.name} edge, clear from there${kept ? ", on the keys" : ""}`);
+  return !kept;
 }
 
 function fightTick() {
@@ -2196,7 +2523,15 @@ const STEPS = {
     const p = player.pos();
     const d = Math.hypot(p.x - run.stand.x, p.z - run.stand.z);
     const timedOut = elapsed() > SETTLE_MS;
-    if ((d <= SETTLE_DIST && player.onGround()) || timedOut) {
+    const moved = Math.hypot(player.motionX(), player.motionZ());
+    const there = d <= SETTLE_DIST && player.onGround();
+    // still sliding from the walk in: off the keys but sneaking, or the slide carries us over the edge
+    if (there && moved > SETTLE_STILL && !timedOut) {
+      player.resetWASD();
+      player.setKey("sneak", true);
+      return;
+    }
+    if (there || timedOut) {
       player.resetWASD();
       player.setKey("sneak", false);
       log("TRAVEL", `${timedOut ? "gave up settling" : "settled"} ${d.toFixed(2)} from the stand's middle at ${fmt(p)} in ${(elapsed() / 1000).toFixed(2)}s`);
@@ -2255,7 +2590,7 @@ const STEPS = {
       const bigEnough = sizeOf(cube.health) >= Math.min(START_SIZE, fullSize);
       let dying = run.snapAt && Date.now() - run.snapAt < SNAP_HOLD_MS;
       if (diedAfterRestart(cube, dying)) return toClaim();
-      const spot = run.step === "wait" && !run.outsideGaveUp && hpIsSize(cube) && cube.health < DORMANT_HP ? waitSpot() : null;
+      const spot = run.step === "wait" && !run.outsideGaveUp && hpIsSize(cube) && cube.health < DORMANT_HP ? dormantSpot() : null;
       if (spot) return goOutside(cube, spot);
       if (!hpIsSize(cube)) {
         if (dying && tauntSince(run.snapAt)) {
@@ -2313,6 +2648,7 @@ const STEPS = {
 
   outside() {
     if (run.cloak) run.cloak.wanted = false;
+    let bobbing = false;
     if (!run.outsideThereAt) {
       if (!run.trip) {
         const spot = run.outside;
@@ -2339,12 +2675,20 @@ const STEPS = {
         log("OUTSIDE", `there after ${((Date.now() - run.outsideAt) / 1000).toFixed(1)}s at ${fmt(player.pos())}`);
       }
     }
+    if (run.outStep) {
+      const went = run.outStep.tick();
+      if (went !== "moving") run.outStep = null;
+      if (went === "there") run.outsideThereAt = Date.now();
+      if (went === "stuck") Object.assign(run, { outsideThereAt: 0, trip: null });
+    }
     if (run.outsideThereAt) {
       const defending = defendOutside();
       if (!run || run.step !== "outside") return;
-      if (!defending && run.outside.pit) holeLook();
+      if (defending) bobStop();
+      else if (!run.outStep && bobTick()) bobbing = true;
+      else if ((run.outside.pit || run.outside.dormant) && run.outsideThereAt) holeLook();
     }
-    if (run.outsideThereAt && outsideCrowd()) return;
+    if (run.outsideThereAt && !bobbing && !run.outStep && outsideCrowd()) return;
     if (run.stepTicks % 5 !== 1 && !attrChanged) return;
     const { tag, cube } = trackBal();
     if (cube) run.outsideSeenAt = Date.now();
@@ -2359,7 +2703,7 @@ const STEPS = {
       run.outsideGaveUp = true;
       return backIn(`no spawn in ${OUTSIDE_MAX_MS / 1000}s, waiting on the ledge from now on`, false);
     }
-    if (!run.outsideThereAt) return;
+    if (!run.outsideThereAt || bobbing || run.outStep) return;
     if (run.outside.out) {
       if (!inKhazad()) {
         if (!run.outOfKhazadAt) {
@@ -2368,6 +2712,10 @@ const STEPS = {
           run.goodSpot = { ...run.outside };
           run.triedBack = false;
           log("OUTSIDE", `out of Khazad-dûm at ${fmt(player.pos())}, waiting for a sign of him (sidebar: ${Array.from(skyblock.scoreboard()).map((l) => util.stripColor(String(l)).trim()).filter(Boolean).slice(0, 8).join(" | ")})`);
+        }
+        if (run.outside.dormant) {
+          if (Date.now() - run.outsideSeenAt > OUTSIDE_BLIND_MS) dormantGone();
+          return;
         }
         const t = run.holeTrip, stayed = Date.now() - run.outOfKhazadAt;
         if (stayed < t.stay) return;
@@ -2382,7 +2730,7 @@ const STEPS = {
       if (Date.now() - run.outsideThereAt > OUTSIDE_CHECK_MS) {
         khazadSpots.push({ x: player.x(), y: player.y(), z: player.z() });
         // a spot beside the way out, not the way out itself: back to the one that worked, or its own, once each
-        const own = run.outside.ref || null, back = run.goodSpot || (run.outside.moved && own ? { ...own, pit: run.outside.pit, out: true, ref: own } : null);
+        const own = run.outside.ref || null, back = run.goodSpot || (run.outside.moved && own ? { ...own, pit: run.outside.pit, dormant: run.outside.dormant, out: true, ref: own } : null);
         if (back && !run.triedBack) {
           run.triedBack = true;
           if (run.trip) run.trip.stop();
@@ -2537,6 +2885,7 @@ const STEPS = {
     }
     const b = run.claim;
     const block = player.mouseOverBlock();
+    if (claimCrowd(block)) return;
     // only a click with the crosshair on the box gets a reply: every "on nothing" click went unanswered
     const settled = Date.now() - run.lookAt >= 100 && (rotation.generalIsDone() || Date.now() - run.lookAt >= CLAIM_LOOK_MS);
     const onIt = block && crystal.inBox(cageBox(), block.x, block.y, block.z) && world.blockAt(block.x, block.y, block.z) === "minecraft:barrier" && (settled || crystal.blockOut(block) <= crystal.CLICK_OUT);
@@ -2626,6 +2975,7 @@ on("worldLoad", () => {
   dig = [];
   digSaid = false;
   badHoles.clear();
+  bobDeep.clear();
   khazadSpots.length = 0;
   notBal.clear();
   resetPit("new lobby");
@@ -2658,9 +3008,18 @@ on("tick", () => {
   if (!run) return;
   run.stepTicks++;
   if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
+  // the swap drives its own menu and moves nothing meanwhile
+  if (run.ld && menuUp()) return STEPS[run.step]();
+  if (menuHold()) return;
+  if (!run) return;
   if (checkLedge()) return;
   if (!run) return;
-  if (crowdCheck()) return;
+  if (run.side && run.step !== "travel") {
+    if (!["wait", "grow", "fight", "claim"].includes(run.step)) run.side = null;
+    else sideTick();
+    if (!run) return;
+  }
+  if (!run.side && crowdCheck()) return;
   cloakTick();
   if (!run) return;
   if (run.step === "fight") fightSample();

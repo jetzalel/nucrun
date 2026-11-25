@@ -55,6 +55,12 @@ const CORNER_FRAC_Z = 0.6;
 // steer at a point on the west wall just inside that cutoff (user: aim closer, keep the trigger): the run aimed at
 // 0.5 ended at 0.479, so aiming right at the trigger shortens the path without ending past it
 const CORNER_AIM_Z = 0.58;
+// and not up the north end: the setback at the swap carried 7 of 8 wedges under 0.32 a block too far north (11-23 m101DT),
+// 0 of 68 at 0.44-0.6. flush there, slide back south along the wall first; still there after a while it's taken as it is
+const CORNER_MIN_Z = 0.4;
+const CORNER_SOUTH_Z = 0.44;
+const CORNER_SOUTH_YAW = 55;
+const CORNER_SOUTH_MS = 1200;
 // riding height on the red floor; a run on a broken temple "wedged" 2.8 blocks up mid-jump and carried on
 const RIDE_ABOVE_FLOOR = 0.39;
 const RIDE_Y_TOLERANCE = 0.2;
@@ -81,6 +87,9 @@ const PUSH_TIMEOUT_MS = 12000;
 // have been seen down to -0.736 and at -0.757 one tick before moving on, so -0.76 separates them
 const IN_WALL_DEEP = 3;
 const IN_WALL_DY = 2.5;
+// the ledge under the hole and the crystal floor, the crystal ~10.6 west and 9 down
+const THROUGH_DOWN = -10;
+const THROUGH_NEAR = 13;
 const PUSH_END_REL_X = -0.76;
 const PUSH_END_CONFIRM_TICKS = 2;
 // the wall mount's armadillo can come out in red and carry us back east (11-20: 5 of 5 push fails, rel x 0.26-0.6,
@@ -137,6 +146,8 @@ const CORNER_FLUSH_TICKS = 20;
 const UNSTICK_TICKS = 30;
 const UNSTICK_HOLD_TICKS = 6;
 const UNSTICK_YAW = 215;
+const UNSTICK_AFTER_YAW = 150;
+const CORNER_NORTH_YAW = 168;
 const UNSTICK_MAX = 2;
 // stuck past every unstick: give up here, not at 25s
 const CORNER_GIVE_UP_TICKS = 60;
@@ -477,7 +488,7 @@ module.exports = function createSkip(tracer, onEnd) {
     player.setKey("jump", false);
     tracer.log("PUSH", `the wall mount put us back in red at ${relRed(p)}, wedging again (${run.rewedges}/${REWEDGE_MAX})`);
     Object.assign(run, {
-      heading: undefined, sliding: false, slideStartYaw: undefined, stalledOnce: false, still: 0, stillPos: null,
+      heading: undefined, sliding: false, slideStartYaw: undefined, stalledOnce: false, still: 0, stillPos: null, stillX: 0, lastX: undefined, southAt: 0, southDone: false, souths: 0,
       unstick: 0, unsticks: 0, farFloorStalls: 0, moleAt: 0, preReeled: false, reelAfterMount: false, pushedOut: 0, atEnd: 0,
     });
     enter("corner");
@@ -619,6 +630,8 @@ module.exports = function createSkip(tracer, onEnd) {
       if (run.unstick > 0) {
         if (--run.unstick === 0) {
           Object.assign(run, { sliding: false, slideStartYaw: undefined, stalledOnce: false, stall: 0, still: 0, stillPos: null });
+          // still flush: leaning on from the back-off's 215 slid us off east (11-24 14:33, 9.7s)
+          if (inRed && frac(p.x) <= CORNER_FRAC) setHeading(UNSTICK_AFTER_YAW, "corner again");
           tracer.log("CORNER", `backed off to ${relRed(p)}, steering at the corner again`);
         }
         return;
@@ -626,9 +639,30 @@ module.exports = function createSkip(tracer, onEnd) {
       // its own count: the turning-west stall below resets run.stall every few ticks
       run.still = run.stillPos && flatDist(p, run.stillPos) < STALL_MOVE ? (run.still || 0) + 1 : 0;
       run.stillPos = p;
+      // against the wall while still sliding along it: x alone (14:47: 0.236 for 2s, slid past the mark and back)
+      run.stillX = run.lastX !== undefined && Math.abs(p.x - run.lastX) < STALL_MOVE ? (run.stillX || 0) + 1 : 0;
+      run.lastX = p.x;
       const stalled = run.still;
       const onFloor = Math.abs(p.y - run.standPoint.y - RIDE_ABOVE_FLOOR) <= WEDGE_Y_TOLERANCE;
-      if (inRed && onFloor && frac(p.z) <= CORNER_FRAC_Z && (frac(p.x) <= CORNER_FRAC || (frac(p.x) <= CORNER_FLUSH_FRAC && stalled >= CORNER_FLUSH_TICKS))) {
+      const flushNow = inRed && frac(p.x) <= CORNER_FLUSH_FRAC;
+      if (run.southAt && (frac(p.z) >= CORNER_SOUTH_Z || !inRed || Date.now() - run.southAt > CORNER_SOUTH_MS)) {
+        tracer.log("CORNER", `${frac(p.z) >= CORNER_MIN_Z ? "slid back south" : "still at the north end"} at ${relRed(p)} after ${((Date.now() - run.southAt) / 1000).toFixed(2)}s`);
+        run.southDone = run.southDone || frac(p.z) < CORNER_MIN_Z;
+        run.southAt = 0;
+        Object.assign(run, { still: 0, stillPos: null, stall: 0, sliding: false, slideStartYaw: undefined });
+        run.heading = CORNER_MIN_YAW;
+        look(run.heading, rand(54, 57), "west again");
+      }
+      if (run.southAt) return;
+      if (flushNow && onFloor && frac(p.z) < CORNER_MIN_Z && !run.southDone && (run.souths || 0) < 3) {
+        run.souths = (run.souths || 0) + 1;
+        run.southAt = Date.now();
+        // under CORNER_MIN_YAW on purpose: west-south-west, along the wall we're flush with
+        run.heading = CORNER_SOUTH_YAW;
+        look(run.heading, rand(54, 57), `corner too far north at ${relRed(p)}, sliding back south`);
+        return;
+      }
+      if (inRed && onFloor && frac(p.z) <= CORNER_FRAC_Z && (frac(p.z) >= CORNER_MIN_Z || run.southDone || (run.souths || 0) >= 3) && (frac(p.x) <= CORNER_FRAC || (frac(p.x) <= CORNER_FLUSH_FRAC && Math.max(stalled, run.stillX) >= CORNER_FLUSH_TICKS))) {
         tracer.log("CORNER", `wedged at ${relRed(p)} frac=(${frac(p.x).toFixed(3)}, ${frac(p.z).toFixed(3)})${frac(p.x) > CORNER_FRAC ? `, flush (still ${stalled} ticks)` : ""}, recorded run had (0.139, 0.141)`);
         return enter("face");
       }
@@ -669,6 +703,11 @@ module.exports = function createSkip(tracer, onEnd) {
         run.farFloorStalls = from <= CORNER_FAR_MIN_YAW + 1 ? (run.farFloorStalls || 0) + 1 : 0;
         const far = frac(p.z) > CORNER_FAR_Z && run.farFloorStalls < 3;
         run.stall = 0;
+        // flush with the west wall short of red: west only pushes into it (15:08: 5s at z 2.1, yaw 170 -> 92)
+        if (frac(p.x) <= CORNER_FRAC && Math.floor(p.x) === run.red.x && p.z >= run.red.z + 1) {
+          if (from < CORNER_NORTH_YAW) setHeading(CORNER_NORTH_YAW, `corner stalled flush at ${relRed(p)}, north along the wall`);
+          return;
+        }
         headWest(Math.max(far ? CORNER_FAR_MIN_YAW : CORNER_MIN_YAW, from - CORNER_TURN_STEP + rand(-1, 1)), `corner stalled at ${relRed(p)}, turning west`);
       } else if (!run.stalledOnce && run.stepTicks % 4 === 1 && p.z > run.cornerPoint.z + 0.05) {
         headWest(normYaw(Math.atan2(-(run.cornerPoint.x - p.x), run.cornerPoint.z - p.z) * 180 / Math.PI), "corner steer");
@@ -929,9 +968,18 @@ module.exports = function createSkip(tracer, onEnd) {
       return tracer.riding() ? "riding" : "loose";
     },
 
+    // through the wall and into the temple already, near the crystal with no way back but a warp out (11-24 12:23: a
+    // helper dropped the skip on its landing tick, the retry spent 44s trying to warp to orange, then did it all again)
+    throughWall(wp) {
+      const p = player.pos(), c = { x: wp.red.x + CRYSTAL_OFFSET.x, z: wp.red.z + CRYSTAL_OFFSET.z };
+      const dy = p.y - wp.red.y;
+      return p.x < wp.red.x - 1 && dy <= 1 && dy >= THROUGH_DOWN && flatDist(p, c) <= THROUGH_NEAR && flatDist(p, { x: wp.red.x, z: wp.red.z }) <= THROUGH_NEAR
+        && !this.inWall(wp) && !tracer.riding();
+    },
+
     // still mounted in there: straight on with the push
-    resume(wp) {
-      this.start(wp, "push");
+    resume(wp, from = "push") {
+      this.start(wp, from);
     },
 
     start(wp, from) {
@@ -979,7 +1027,16 @@ module.exports = function createSkip(tracer, onEnd) {
       }
       tracer.log("SETUP", `stand=${JSON.stringify(run.standPoint)} corner=${JSON.stringify(run.cornerPoint)} rodSlot=${rodSlot} `
         + `distToOrange=${flatDist(player.pos(), wp.orange).toFixed(2)}`);
-      if (rodSlot < 0) return finish(false, "no fishing rod in the hotbar");
+      if (rodSlot < 0 && from !== "land") return finish(false, "no fishing rod in the hotbar");
+      if (from === "corner") {
+        stats.begin();
+        return enter("corner");
+      }
+      if (from === "land") {
+        tracer.log("RESUME", `through the wall already at ${relRed(player.pos())}, on to the crystal`);
+        stats.begin();
+        return enter("land");
+      }
       if (from === "push") {
         tracer.log("RESUME", `still mounted in the wall at ${relRed(player.pos())}, pushing on`);
         stats.begin();

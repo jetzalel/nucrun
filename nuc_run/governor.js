@@ -57,7 +57,7 @@ const BAL_RETHINK_STEPS = /^(travel|wait|grow|outside)$/;
 // up, or his respawn shake comes before we'd get there (at least this early): bal goes next, someone else may
 // kill him while we're elsewhere
 const BAL_LEAD_MS = 5000;
-// Bal Priority Window (user 11-22): between modules, bal goes next when he's fightable within this long of us getting
+// between modules, bal goes next when he's fightable within this long of us getting
 // there, and isn't gone to (other crystals first) when he's further off than that. never cuts a running module short
 const BAL_WINDOW_S = 10;
 const MAX_ATTEMPTS = 2;
@@ -81,6 +81,8 @@ const GOBLIN_KICK_MOVE = 12;
 const WARP_UNHEARD_MS = 3000;
 const WARP_REFUSED_WAIT_MS = 2000;
 const RETRY_WARP_DIST = 60;
+// divan's detector macro stuck on a spot: the same spot sticks it again (11-25 00:56)
+const SPOT_STALL = /stood at \(/;
 const TRAVEL_STALL = /stopped getting closer \(([\d.]+) blocks away\)/;
 const STALL_NEAR = 5;
 const OUT_OF_HOLLOWS_MS = 3000;
@@ -106,6 +108,18 @@ const AREAS = {
 };
 // the claim spot can be this far off the scanner point an area's task ends at (precursor's crystal, bal's ledge)
 const AREA_END_NEAR = 60;
+// tools dug ahead while only bal is left (user 11-24: 24 of 103 runs waited ~27s on him with nothing else to do), and
+// divan's hunt left for him between treasures. to be at his ledge this long before he's fightable
+const BAL_DIG_LEAD_S = 6;
+const BAL_NEAR_LEG_S = 12;
+const BAL_STALE_S = 5;
+const PREDIG_MIN_S = 15;
+// a hunt and its hand-ins still to come, per tool and after the last (11-23/24 logs), and what leaving has to beat
+const TOOL_S = 9;
+const KEEPERS_S = 13;
+const DIVAN_LEAVE_MIN_S = 20;
+const DIVAN_LEAVE_MS = 8000;
+const LOADOUT_TRIP_S = 5;
 const TASK_KEYS = ["jungle", "precursor", "goblin", "divan", "bal"];
 // the jungle temple's no-teleport zone reaches about this far from the scanner point
 const JUNGLE_ZONE = 40;
@@ -271,6 +285,7 @@ module.exports = function createGovernor(env) {
     const lastEnd = g.lastDone && areaOf(g.lastDone).end;
     const fromKey = !fromLoot && lastEnd && dist(env.pos(), lastEnd) < AREA_END_NEAR ? g.lastDone : null;
     g.lastDone = null;
+    if (predig(keys, fromKey)) return;
     // just set bal aside: planned the way the leave was weighed (bal by his respawn), or the plan can pick him again
     const aside = !!g.balAside;
     g.balAside = false;
@@ -298,6 +313,133 @@ module.exports = function createGovernor(env) {
     leaveFor(l.warp && !model.nucWarpLocked ? "warp" : "start");
   }
 
+  // when he can be fought, there in `legS`: his next time round when others have likely killed him by then
+  function balAt(legS) {
+    const w = env.balTimer.missWindow && env.balTimer.missWindow();
+    if (!w || Date.now() + legS * 1000 <= w.missAt) return env.balTimer.fightableAt();
+    const cycle = w.nextAt - env.balTimer.fightableAt();
+    let at = w.nextAt;
+    while (cycle > 0 && at < Date.now()) at += cycle;
+    return at;
+  }
+
+  // s until he's grown and the way to him from here, or null when nothing's known of him
+  function balClock() {
+    const st = env.balTimer.state();
+    if (st !== "dead" && st !== "up") return null;
+    const now = Date.now();
+    const here = dist(env.pos(), areaOf("divan").end) < AREA_END_NEAR ? "divan" : null;
+    const back = chooseLeg(model, env.pos(), areaOf("bal").start, "bal", here).seconds;
+    const w = env.balTimer.missWindow && env.balTimer.missWindow();
+    const left = (balAt(back) - now) / 1000;
+    // grown a while ago with nothing heard since: no reason to drop anything (14:26:29: the contested window ran out
+    // mid hunt, divan was left with 0 tools for a bal due 78s ago, dormant when we got there)
+    const late = st === "up" ? env.balTimer.upForS() - env.balTimer.growS() : (now - env.balTimer.fightableAt()) / 1000;
+    return { left, back, stale: late > BAL_STALE_S, go: left <= back + BAL_DIG_LEAD_S, missed: !!w && now + back * 1000 > w.missAt };
+  }
+
+  // only bal left and a while off: the time there'd be for the next run's tools, or null
+  function predigPlan(keys, fromKey) {
+    if (!env.divan || g.predigTried || keys.length !== 1 || keys[0] !== "bal" || !/^(dead|up)$/.test(env.balTimer.state())) return null;
+    const have = env.divan.carried();
+    if (have === null || have >= 4) return null;
+    const a = areaOf("divan"), left = (balAt(chooseLeg(model, env.pos(), areaOf("bal").start, "bal", fromKey).seconds) - Date.now()) / 1000;
+    const must = g.forceWarp || inJungleZone();
+    const leg = chooseLeg(model, env.pos(), a.start, "divan", fromKey);
+    const warp = !model.nucWarpLocked && (must || leg.warp), there = must ? leg.viaNuc : leg.seconds;
+    const back = chooseLeg(model, a.end, areaOf("bal").start, "bal", "divan").seconds;
+    // the fight loadout comes off first and goes on again
+    const dig = left - there - back - BAL_DIG_LEAD_S - (g.balLoadoutBack ? LOADOUT_TRIP_S : 0);
+    return dig >= PREDIG_MIN_S ? { have, left, warp, there, back, dig } : null;
+  }
+
+  function predig(keys, fromKey) {
+    const p = predigPlan(keys, fromKey);
+    if (!p) return false;
+    const { have, left, warp, there, back, dig } = p;
+    log("PREDIG", `only bal left, fightable in ~${left.toFixed(0)}s: ~${dig.toFixed(0)}s to dig tools for the next run (there ~${there.toFixed(0)}s, back ~${back.toFixed(0)}s, ${have} carried)`);
+    env.divan.digOnly(true);
+    Object.assign(g, { task: "divan", predig: { have, at: Date.now(), until: Date.now() + (there + dig) * 1000, asked: 0 }, predigTried: true, lastStep: null, planTotalS: 0, planAt: Date.now(), legFrom: null, legDirect: false, forceWarp: false, lastDone: null });
+    leaveFor(warp ? "warp" : "start");
+    return true;
+  }
+
+  function endPredig(why) {
+    const n = env.divan.carried();
+    log("PREDIG", `over after ${((Date.now() - g.predig.at) / 1000).toFixed(0)}s: ${why}; ${g.predig.have} -> ${n} tool(s) carried`);
+    clearDivanAsk();
+    g.task = null;
+    g.lastDone = "divan";
+    enter("plan");
+  }
+
+  function clearDivanAsk() {
+    if (!env.divan) return;
+    env.divan.leave(null);
+    env.divan.digOnly(false);
+    g.predig = null;
+    g.divanAsked = 0;
+  }
+
+  function predigTick(mod) {
+    const p = g.predig;
+    if (g.result) {
+      const r = g.result;
+      g.result = null;
+      return endPredig(r.reason);
+    }
+    if (!mod.enabled() && g.live === 0) {
+      if (!g.silentAt) g.silentAt = Date.now();
+      if (Date.now() - g.silentAt > SILENT_END_MS) {
+        g.silentAt = 0;
+        endPredig("stopped without a result");
+      }
+      return;
+    }
+    g.silentAt = 0;
+    const c = balClock();
+    // stale: nothing heard of him since, so the hunt goes on for the time it was given (15:02: ended after 2s, 0 tools)
+    if (!p.asked && (!c || (c.stale ? Date.now() >= p.until : c.go))) {
+      p.asked = Date.now();
+      env.divan.leave(c ? `Bal is fightable in ~${Math.max(0, c.left).toFixed(0)}s` : "nothing known of Bal any more");
+    }
+    if (p.asked && Date.now() - p.asked > DIVAN_LEAVE_MS) {
+      g.expectAbort = true;
+      mod.stop("the tool hunt didn't let go");
+      endPredig("the tool hunt didn't let go");
+    }
+  }
+
+  // divan's tool hunt, or goblin between the king and the den (the stench lasts 10 min, user): left for him when he'd
+  // otherwise stand grown. once each a run
+  function leaveForBal(key, mod) {
+    if (g.leftFor && g.leftFor[key]) return false;
+    if (!needed().includes("bal")) return false;
+    if (key === "divan") {
+      if (!env.divan || g.lastStep !== "detector") return false;
+      const c = balClock(), have = env.divan.carried();
+      if (!c || !c.go || c.missed || c.stale || have === null || have >= 4) return false;
+      const rest = (4 - have) * TOOL_S + KEEPERS_S;
+      if (rest - Math.max(0, c.left - c.back) < DIVAN_LEAVE_MIN_S) return false;
+      g.leftFor = { ...g.leftFor, divan: true };
+      g.divanAsked = Date.now();
+      log("BAL", `fightable in ~${Math.max(0, c.left).toFixed(0)}s, ~${c.back.toFixed(0)}s away: leaving the tool hunt (~${rest.toFixed(0)}s to go, ${have} carried) for him`);
+      env.divan.leave(`Bal is fightable in ~${Math.max(0, c.left).toFixed(0)}s`);
+      return false;
+    }
+    if (key !== "goblin" || !/^(findDen|chooseRoute)$/.test(g.lastStep || "") || !g.arrivedAt) return false;
+    const c = balClock();
+    if (!c || !c.go || c.missed || c.stale) return false;
+    g.leftFor = { ...g.leftFor, goblin: true };
+    log("BAL", `fightable in ~${Math.max(0, c.left).toFixed(0)}s, ~${c.back.toFixed(0)}s away: to him before the Goblin Queen, the stench stays on`);
+    g.expectAbort = true;
+    mod.stop("Bal first, the stench stays on");
+    g.task = null;
+    g.lastDone = null;
+    enter("plan");
+    return true;
+  }
+
   // bal set aside (or failed) after his fight loadout went on: 18:17 it stayed on through jungle, precursor and
   // goblin. swap back before going anywhere but bal
   function leaveFor(state) {
@@ -323,12 +465,7 @@ module.exports = function createGovernor(env) {
     return Math.max(0, AREAS[key].exitWaitS - (Date.now() - at) / 1000);
   }
 
-  function balWindowMs() {
-    const v = env.balWindowS ? Number(env.balWindowS()) : BAL_WINDOW_S;
-    return (Number.isFinite(v) && v >= 0 ? v : BAL_WINDOW_S) * 1000;
-  }
-
-  // priority: the plan between modules, with the Bal Priority Window (bal first once he's in it, never next before)
+  // priority: the plan between modules, with the window (bal first once he's in it, never next before)
   function planFrom(keys, forceWarp, balFirst = false, balByRespawn = false, directFirst = false, fromKey = null, priority = false) {
     const tasks = keys.map((k) => {
       const a = areaOf(k);
@@ -346,12 +483,12 @@ module.exports = function createGovernor(env) {
     const fightableInMs = env.balTimer.fightableAt() - Date.now();
     const goneBeforeWeArrive = !!bal && bal.missAtS !== undefined && balLegMs / 1000 > bal.missAtS;
     const known = env.balTimer.state() === "up" || env.balTimer.state() === "dead";
-    const inWindow = known && fightableInMs <= balLegMs + balWindowMs();
+    const inWindow = known && fightableInMs <= balLegMs + BAL_WINDOW_S * 1000;
     const balSoon = !goneBeforeWeArrive && (priority ? inWindow : balByRespawn ? env.balTimer.due(Math.max(BAL_LEAD_MS, balLegMs))
       : env.balTimer.state() === "up" || (env.balTimer.state() === "dead" && fightableInMs <= balLegMs + BAL_LEAD_MS));
     // further off than the window with something else to do: not next (31 trips 16:00-22:00 went, waited ~25s or left)
     const balNotFirst = priority && !!bal && known && !balSoon && !balFirst;
-    if (priority && bal) g.balWhy = known ? (balSoon ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: within the ${balWindowMs() / 1000}s window, bal first` : balNotFirst ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: past the ${balWindowMs() / 1000}s window, not next` : "") : "";
+    if (priority && bal) g.balWhy = known ? (balSoon ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: within the ${BAL_WINDOW_S}s window, bal first` : balNotFirst ? `fightable in ~${Math.max(0, fightableInMs / 1000).toFixed(0)}s, there in ~${(balLegMs / 1000).toFixed(0)}s: past the ${BAL_WINDOW_S}s window, not next` : "") : "";
     return plan({ model, pos: env.pos(), forceWarp, directFirst, tasks, balFirst: !!bal && (balFirst || balSoon), balNotFirst, fromKey, exitWaitS: fromKey ? kickLeftS(fromKey) : 0 });
   }
 
@@ -372,7 +509,10 @@ module.exports = function createGovernor(env) {
     const go = planFrom(keys, inJungleZone(), false, true, false, here);
     const left = Math.max(0, (env.balTimer.fightableAt() - Date.now()) / 1000);
     // seen, grown or nearly, and we're at his ledge: 11-23 20:23 a grown bal was left over "likely killed"
-    if (here && g.balSeenUp && env.balTimer.state() === "up" && left <= BAL_NEAR_S) {
+    // on the way as well (14:05:36: 3s into the trip, grown in 2s, left as "likely killed": he lived another 51s, then a
+    // 61s wait for him)
+    const near = here || chooseLeg(model, env.pos(), areaOf("bal").start, "bal", null).seconds <= BAL_NEAR_LEG_S;
+    if (near && g.balSeenUp && env.balTimer.state() === "up" && left <= BAL_NEAR_S) {
       if (!g.balStayLogged) log("BAL", `fightable in ~${left.toFixed(0)}s and seen growing: staying (${env.balTimer.describe()})`);
       g.balStayLogged = true;
       return false;
@@ -449,6 +589,7 @@ module.exports = function createGovernor(env) {
 
   function stop(ok, reason) {
     if (!g) return;
+    clearDivanAsk();
     cycleLine("partial");
     const live = g.task && env.modules[g.task] && env.modules[g.task].enabled();
     if (g.state === "store") env.deposit.stop();
@@ -479,7 +620,7 @@ module.exports = function createGovernor(env) {
       // travel stalled: trying again from the spot it stalled in failed every time (05:15 divan, 00:08 goblin), from
       // the nucleus it worked every time (bal 10:41 + 15:10, divan 15:06 + 15:21)
       const stall = TRAVEL_STALL.exec(reason);
-      g.forceWarp = (stall && Number(stall[1]) > STALL_NEAR) || Math.min(dist(env.pos(), a.start), dist(env.pos(), a.end)) > RETRY_WARP_DIST;
+      g.forceWarp = SPOT_STALL.test(reason) || (stall && Number(stall[1]) > STALL_NEAR) || Math.min(dist(env.pos(), a.start), dist(env.pos(), a.end)) > RETRY_WARP_DIST;
       log("RETRY", `${key} failed (${reason}), ${g.forceWarp ? "warping to the nucleus to retry" : "retrying from here"}`);
     }
     g.task = null;
@@ -825,9 +966,18 @@ module.exports = function createGovernor(env) {
     running() {
       const key = g.task;
       const mod = env.modules[key];
+      if (g.predig) return predigTick(mod);
       if (g.result) {
         const r = g.result;
         g.result = null;
+        const asked = key === "divan" && g.divanAsked;
+        if (asked) clearDivanAsk();
+        if (!r.ok && asked && /^Bal is fightable/.test(r.reason)) {
+          log("BAL", `divan left for him: ${r.reason}`);
+          g.task = null;
+          g.lastDone = "divan";
+          return enter("plan");
+        }
         if (!r.ok) return failed(r.reason);
         log("DONE", `${key}: ${r.reason}`);
         g.taskS[key] = (Date.now() - g.taskAt) / 1000;
@@ -844,10 +994,20 @@ module.exports = function createGovernor(env) {
           return failed(`${key} stopped without a result (it said why in chat)`);
         }
       } else g.silentAt = 0;
+      if (leaveForBal(key, mod)) return;
       if (legStuck(key, mod)) return;
       // on the way to bal or waiting on him with other crystals left: every reading of him (and the no-reading
       // fallback) replans. never mid loadout swap: its menu may be open, the reading waits for the wait step
       const balFightOn = g.balFought && env.balTimer.state() === "up";
+      // nothing else left: the wait goes into the next run's tools
+      if (key === "bal" && !balFightOn && g.balRead && BAL_RETHINK_STEPS.test(g.lastStep || "") && predigPlan(needed(), balHere())) {
+        log("PREDIG", "leaving his ledge for it");
+        g.expectAbort = true;
+        mod.stop("digging the next run's tools while he's away");
+        g.lastDone = balHere();
+        g.task = null;
+        return enter("plan");
+      }
       if (key === "bal" && !balFightOn && BAL_RETHINK_STEPS.test(g.lastStep || "") && needed().some((k) => k !== "bal")) {
         const dudMs = g.balFirstWaitAt ? Date.now() - g.balFirstWaitAt : 0;
         const tripped = g.lastStep === "wait" && g.balTrips >= BAL_DUD_TRIPS && dudMs > BAL_DUD_MIN_MS;
@@ -906,6 +1066,8 @@ module.exports = function createGovernor(env) {
     g.deaths = {};
     g.lateTried = {};
     g.stuckWarped = {};
+    g.leftFor = {};
+    g.predigTried = false;
     g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
@@ -966,6 +1128,7 @@ module.exports = function createGovernor(env) {
         live: 0, result: null, expectAbort: false, warpTries: 0, runs: 0, runStartedAt: Date.now(), runTasks: undefined, taskS: {}, planTotalS: 0, planAt: 0, loopAt: 0, balPrevStep: null, balWaitAt: 0, silentAt: 0,
         deaths: {}, lateTried: {}, stuckWarped: {}, sinceBetween: 0, sellDue: false, claimedAt: {}, foundLineAt: 0, warpAt: 0, warpHeardAt: 0, warpError: null, warpWaitUntil: 0, outAt: 0, cyc: newCycle() };
       log("BEGIN", `model: speed ${model.speed.toFixed(1)} b/s, leg overhead ${model.overheadS}s, nucleus warp ${model.nucWarpS.toFixed(1)}s, work ${JSON.stringify(model.workS)}`);
+      clearDivanAsk();
       enter("plan");
     },
 
@@ -975,6 +1138,7 @@ module.exports = function createGovernor(env) {
     interrupt(reason) {
       if (!g) return;
       if (reason === "died" && g.task && g.task !== "placer") g.deaths[g.task] = (g.deaths[g.task] || 0) + 1;
+      if (env.divan) clearDivanAsk();
       log("PAUSE", `${reason}${g.task ? `, dropping ${g.task}` : ""}`);
       if (g.task && env.modules[g.task] && env.modules[g.task].enabled()) {
         g.expectAbort = true;
@@ -1021,6 +1185,8 @@ module.exports = function createGovernor(env) {
     onRunEvent,
     onChat,
     running: () => !!g,
+    // the module that may be moving us now
+    moving: () => (g && !g.paused && g.task && env.modules[g.task] && env.modules[g.task].enabled() ? { task: g.task, step: g.lastStep } : null),
 
     hud() {
       if (!g) return null;

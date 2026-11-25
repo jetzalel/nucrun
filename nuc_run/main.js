@@ -21,7 +21,6 @@ function toggleNucRun() {
 const showPanel = BooleanSetting("HUD Panel", "Show the run panel (crystals left, Bal, run times) while Nuc Run is running. Move it in the HUD editor", true);
 const sessionLimit = BooleanSetting("Session Limit", "Stop the macro after a set time of running: it finishes the loop it's on (all five placed), then stops with a summary in chat and a desktop notification", false);
 const sessionHours = DecimalSliderSetting("Session Hours", "How long a session runs before Session Limit stops it, in hours", 0.5, 12, 2, 0.25);
-const balWindow = SliderSetting("Bal Priority Window", "Between modules (never cutting one short): Bal goes next once he's fightable within this many seconds of getting there, and isn't gone to before that while other crystals are left", 0, 60, 10, 1);
 const debugLog = BooleanSetting("Debug Log", "Write a full debug record of each run to latest.log as [DBG] lines: chat in and out, screens, held item, teleports, macro state, a snapshot each second. Cut one run out with node dev/debuglog.js. /nucmark <note> marks a moment", true);
 const detailedTrace = BooleanSetting("Detailed Trace", "Log every tick's position, blocks and packets to latest.log (for debugging a run). Run events are always logged", false);
 const traceMusic = BooleanSetting("Trace Music", "Also log the area music's sound packets in the Detailed Trace (about 30 lines a second in the Jungle Temple)", false);
@@ -98,6 +97,7 @@ function failsafeRunning() {
 }
 // divan asked for its detector macro again: set once the hand-back's wait passed with no panic or failsafe
 let detectorGo = false;
+let stopAsked = null;
 function handingOff() {
   return handoff === true || (!!handoff && handoff.running());
 }
@@ -133,6 +133,9 @@ function storeFor(ns) {
     // divan wants its detector macro back on after it switched itself off: same wait and panic/failsafe checks as
     // starting Nuc Run again, then "go"; "wait" meanwhile, "no" when there's nothing to wait on (hunt ourselves)
     detectorAgain: () => handback.wantDetector(),
+    // it ended paused or on a failsafe: the whole run stops, nothing turns it or Nuc Run back on. anyway: also with Nuc
+    // Run already running again (a pause ended by you starting it isn't stopped)
+    detectorStop: (why, anyway) => { stopAsked = { why, anyway }; },
     detectorGate: () => {
       if (detectorGo) {
         detectorGo = false;
@@ -147,6 +150,7 @@ const SHARED = ["travel", "zones", "pathq", "routemem", "terrain", "locate", "ru
 const PACKED = require("./packed");
 const handles = {};
 const SECTIONS = { jungle: "Jungle Temple", precursor: "Precursor City", goblin: "Goblin Holdout", divan: "Mines of Divan", bal: "Bal", placer: "Crystal Placer" };
+const routeMems = {};
 const movedSettings = [];
 const runEvents = [];
 
@@ -196,7 +200,36 @@ function mount(prefix, key) {
     return m.exports;
   }
   req("main");
+  routeMems[key] = req("routemem");
 }
+
+// a menu or your inventory, not chat, the esc menu or a mod's own screen (hypixel isn't told of those). the class name
+// may be obfuscated, the title isn't
+const MENU_CLASS = /Container|InventoryScreen|SignEdit|Advancements/;
+const MENU_TITLE = /^(Crafting|Advancements|Edit Sign Message)$/;
+let menuShown = false;
+on("guiOpen", (name, title) => { menuShown = MENU_CLASS.test(String(name)) || MENU_TITLE.test(util.stripColor(String(title || ""))); });
+on("guiClose", () => { menuShown = false; });
+globalThis.__nucMenu = () => player.isGuiOpen() && (menuShown || inventory.isOpen());
+const menuGate = require("./menugate")({
+  up: () => globalThis.__nucMenu(),
+  at: () => (handingOff() ? null : governor.moving()),
+  busy: () => helperRunning(),
+  interrupt(why) {
+    wasPaused = true;
+    governor.interrupt(why);
+  },
+  close() {
+    log("MENU", "open for 60s with the run held: closing it");
+    script.chat("§6Nuc Run: §eclosed a menu left open for 60s");
+    inventory.close();
+  },
+});
+// ahead of the modules' own ticks (they're mounted below)
+on("tick", () => {
+  if (governor.running()) menuGate.tick();
+  else menuGate.reset();
+});
 
 mount("jungle", "jungle");
 mount("precursor", "precursor");
@@ -231,10 +264,12 @@ const modules = {
   placer: { title: "Crystal Placer", ...toggleModule("Crystal Placer") },
 };
 
+const divanAsk = () => globalThis.__nucDivan || (globalThis.__nucDivan = { digOnly: false, leave: null, carried: null });
+
 const balStore = storeFor("baltimer");
 const balTimer = createBalTimer(log, { store: balStore });
 
-for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, sellSacks, storeItems, refillArrows, balWindow, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
+for (const setting of [showPanel, blatantEther, noInstantRot, betweenEvery, storageEdit, autoSell, sellSacks, storeItems, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic]) setting.tab("Settings");
 traceMusic.visibleWhen(detailedTrace);
 sessionHours.visibleWhen(sessionLimit);
 noInstantRot.visibleWhen(blatantEther);
@@ -257,7 +292,7 @@ const mac = macro.create({
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
-  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, sellSacks, storeItems, storageEdit, refillArrows, balWindow, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
+  settings: [showPanel, blatantEther, noInstantRot, betweenEvery, autoSell, sellSacks, storeItems, storageEdit, refillArrows, stopOnAlloy, sessionLimit, sessionHours, debugLog, detailedTrace, traceMusic, ...movedSettings.map((m) => m.setting), ...helperSlotDefs],
   // profit.js credits bal shards itself, off chat
   profit: { sacks: false, inventory: false, shards: false },
 });
@@ -368,6 +403,9 @@ function sacksForSell(selling) {
 // set when the helper that took over is the sell the governor asked for; any other helper pauses the run
 let sellHelper = false;
 const helperRunning = () => /helper/i.test(mac.currentState() || "");
+// the fetches hold still and leave the open menu alone meanwhile. not a pause by itself: polinex's player notifier
+// shows as a helper for under 0.25s, often
+globalThis.__nucHelper = () => helperRunning() && !sellHelper;
 mac.addHelper("autoSell", () => sellWanted, true);
 mac.onHelperEnd(() => {
   sellWanted = false;
@@ -432,9 +470,22 @@ on("chatSend", (text, event) => {
 });
 // dead ends and refusals are learned per lobby and only cleared by a world load; a bad hop can teach one that then
 // makes every later trip walk around it (11-11 jungle)
+// the saved routes go too, or only one area's: /nucforget divan
+const FORGET_AREAS = [["jungle", /^(jungle|temple)/], ["precursor", /^(precursor|robot)/], ["goblin", /^(goblin|king)/], ["divan", /^(divan|mines)/], ["bal", /^bal$/], ["placer", /^(placer|place|crystals?)$/]];
 on("chatSend", (text, event) => {
-  if (!/^\/?nucforget\s*$/i.test(String(text || "").trim())) return;
+  const said = /^\/?nucforget(?:\s+(.*?))?\s*$/i.exec(String(text || "").trim());
+  if (!said) return;
   event.cancel();
+  const asked = String(said[1] || "").toLowerCase();
+  if (asked && asked !== "all") {
+    const area = FORGET_AREAS.find(([, re]) => re.test(asked));
+    if (!area) return script.chat(`§6Nuc Run: §cno area called "${asked}". §f/nucforget, or /nucforget ${FORGET_AREAS.map(([k]) => k).join(", ")}`);
+    const n = routeMems[area[0]].forgetMine();
+    log("PLAN", `/nucforget ${area[0]}: ${n} route(s)`);
+    return script.chat(`§6Nuc Run: §fforgot ${n} saved route${n === 1 ? "" : "s"} for ${SECTIONS[area[0]]}`);
+  }
+  const counts = FORGET_AREAS.map(([k]) => [k, routeMems[k].forgetMine()]).filter(([, n]) => n);
+  const total = counts.reduce((sum, [, n]) => sum + n, 0);
   const z = globalThis.__nucZones;
   const dead = z && z.dead ? z.dead.length : 0;
   const refused = z && z.refused ? z.refused.length : 0;
@@ -442,7 +493,9 @@ on("chatSend", (text, event) => {
     if (z.dead) z.dead.length = 0;
     if (z.refused) z.refused.length = 0;
   }
-  script.chat(`§6Nuc Run: §fforgot ${dead} dead end(s) and ${refused} refused teleport spot(s) for this lobby`);
+  if (globalThis.__nucExits) globalThis.__nucExits.length = 0;
+  log("PLAN", `/nucforget: ${total} route(s), ${dead} dead end(s), ${refused} refused spot(s)`);
+  script.chat(`§6Nuc Run: §fforgot ${total} saved route${total === 1 ? "" : "s"}${total ? ` (${counts.map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}, ${dead} dead end(s) and ${refused} refused teleport spot(s)`);
 });
 const deposit = createDeposit({ log, rows: () => stateRows(depositSaved()), since: () => macroStartedAt });
 // bal's fight loadout left on when the governor moves on without him (same helper bal's loadout.js drives)
@@ -562,7 +615,6 @@ governor = createGovernor({
   store: govStore,
   modules,
   balTimer,
-  balWindowS: () => balWindow.value,
   betweenEvery: () => betweenEvery.value,
   sell: {
     on: () => autoSell.value,
@@ -592,6 +644,12 @@ governor = createGovernor({
     } catch (e) { /* no in-game notifications */ }
   },
   loadout: balLoadoutBack,
+  // divan's side is in mines_of_divan/run.js
+  divan: {
+    digOnly: (v) => { divanAsk().digOnly = !!v; },
+    leave: (why) => { divanAsk().leave = why || null; },
+    carried: () => (divanAsk().carried ? divanAsk().carried() : null),
+  },
   helperItem,
   freeSlots: () => inventory.freeSlots(),
   onStop: (ok, reason) => {
@@ -893,6 +951,14 @@ on("tick", () => {
     detectorGo = false;
     if (result !== "resumed" && governor.running() && !(ref && ref.isRunning())) handback.ended(result, Date.now());
   }
+  if (stopAsked) {
+    const { why, anyway } = stopAsked;
+    stopAsked = null;
+    if (governor.running() && (anyway || !(ref && ref.isRunning()))) {
+      handback.cancel();
+      governor.stop(why);
+    }
+  }
   if (handback.waiting()) {
     if (failsafeRunning()) handback.failsafe(Date.now());
     if (!governor.running() || (ref && ref.isRunning())) handback.cancel();
@@ -917,7 +983,7 @@ on("tick", () => {
   // the auto sell helper is a pause the governor asked for; others (auto soulflow) need the run off the menus they drive
   otherHelperTicks = helper && !sellHelper ? otherHelperTicks + 1 : 0;
   const otherHelper = otherHelperTicks >= HELPER_PAUSE_TICKS;
-  const paused = otherHelper || (!!ref && ref.isPaused() && !helper);
+  const paused = otherHelper || menuGate.held() || (!!ref && ref.isPaused() && !helper);
   if (paused && !wasPaused) governor.interrupt(otherHelper ? `polinex helper running (${mac.currentState()})` : "macro paused (failsafe or break)");
   if (!paused && wasPaused) governor.resume();
   wasPaused = paused;

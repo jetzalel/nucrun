@@ -37,7 +37,7 @@ const DETECTOR_GIVEN = /take this metal detector/i;
 // "You found Scavenged Diamond Axe with your Metal Detector!" (also gemstones / powder)
 const TREASURE_FOUND = /you found .+ with your metal detector/i;
 const CRYSTAL_CLAIMED = /crystal found/i;
-const CRYSTAL_ALREADY = /already placed this crystal/i;
+const CRYSTAL_ALREADY = /already (obtained|placed) this crystal/i;
 const CRYSTAL_REFUSED = /haven'?t earned this crystal/i;
 
 // travel to the mines, same planner/bridge/walk split as the precursor and goblin runs
@@ -127,8 +127,15 @@ const NATIVE_RESUME_MAX = 3;
 // by a treasure is a restart too, and the budget is bigger
 const NATIVE_RESTARTS = 5;
 const NATIVE_RESTART_MIN_MS = 3000;
-const FAILSAFE_LINE = /disabling current macro|failsafe|\[cerberus\]|incorrect etherwarp/i;
-const FAILSAFE_RECENT_MS = 5000;
+// the client's own lines, not a player saying the word or cerberus naming one
+const FAILSAFE_LINE = /^(?!.*mentioned a ).*(\[(cerberus|polinex)\].*(failsafe|detected|incorrect|unable)|disabling current macro)/i;
+// 11-25 00:55: turned back on 20s after an etherwarp failsafe
+const FAILSAFE_RECENT_MS = 30000;
+// a warp it can't make from a spot is planned again from there every time (11-25 00:55, two runs of it): off the spot
+// first, and a second stall there ends the run for the governor's retry from the nucleus
+const MOVE_OFF_MIN = 4;
+const MOVE_OFF_MAX = 9;
+const SAME_SPOT = 3;
 const NATIVE_MACRO = "Metal Detector Macro";
 const AFTER_FIND_MS = [300, 500];
 const EMPTY_READS = 6;
@@ -181,6 +188,8 @@ const CLIMB_ETHER_DY = 8;
 const IT_LEG_SLOW_MS = 3500;
 // a keeper's floor block with something solid this far above it is under his alcove's roof, hard to aim onto from afar
 const COVER_UP = 8;
+// the keeper whose floor an IT leg's landing is on
+const IT_DROP_KEEPER = 6;
 const COVERED_COST = 6;
 const WARP_QUICK_FAIL_MS = 1500;
 const REPOSITION = 5;
@@ -305,6 +314,29 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const emptyStorages = new Set();
   let emptySince = null;
   let handedIn = { centre: null, types: new Set(), at: 0 };
+  // the governor's side of it (one script context): digOnly: dig the next run's tools and stop, no keepers; leave: why to
+  // stop between treasures, keeping what's dug; carried(): tools on us
+  const ASKED = globalThis.__nucDivan || (globalThis.__nucDivan = { digOnly: false, leave: null, carried: null });
+  ASKED.carried = () => TYPES.filter((t) => findItem(ITEMS[t]).anywhere > 0).length;
+
+  // steps it can stop at as they stand; the detector macro is handed back first
+  const LEAVE_STEPS = ["travel", "detector", "hunt"];
+  function askedToLeave() {
+    if (!ASKED.leave) return false;
+    if (run.native) {
+      if (!run.native.handBack && !nativePaused()) Object.assign(run.native, { handBack: true, left: true, why: ASKED.leave });
+      return false;
+    }
+    if (!LEAVE_STEPS.includes(run.step) || run.nativeAgain) return false;
+    leaveNow();
+    return true;
+  }
+  function leaveNow() {
+    const why = ASKED.leave || "asked to leave", have = carried().length;
+    ASKED.leave = null;
+    run.noRetry = true;
+    finish(ASKED.digOnly, `${why} (${have} tool(s) carried)`);
+  }
   let traps = { centre: null, spots: [] };
   let itBad = { centre: null, keys: new Set() };
 
@@ -323,8 +355,14 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   const trappedHere = (p) => lobbyTraps().some((t) => Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z) <= TRAP_RANGE);
 
+  function forgetHanded() {
+    handedIn = { centre: null, types: new Set(), at: 0 };
+  }
+
   function markDone(type) {
     run.done[type] = true;
+    run.remembered.delete(type);
+    if (tracer.jadeUsedAt() > handedIn.at) forgetHanded();
     if (!handedIn.centre || flatDist(handedIn.centre, run.center) > HANDED_SAME_CENTRE) handedIn = { centre: run.center, types: new Set(), at: 0 };
     handedIn.types.add(type);
     handedIn.at = Date.now();
@@ -346,7 +384,22 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
 
   function crystalClaimed() {
     run.crystalDone = true;
-    handedIn = { centre: null, types: new Set(), at: 0 };
+    forgetHanded();
+  }
+
+  // refused with keepers only remembered as done (11-22 bug report: claimed by hand, so the next runs never dug)
+  function huntAgain(why) {
+    if (!run.remembered.size) return false;
+    say(`§e"${why}": forgetting the earlier hand-ins (${[...run.remembered].join(", ")}), getting the tools`);
+    for (const t of run.remembered) run.done[t] = false;
+    run.remembered.clear();
+    forgetHanded();
+    stopWarps();
+    releaseControls();
+    Object.assign(run, { allDone: false, allCarried: false, keeper: null, keeperMode: null, claimMode: null, claimSpot: null, claimPlan: null, clicker: null, roofFailed: false, warp: null, walk: null });
+    if (options && options.fromStorage() && TYPES.some((t) => !run.done[t] && !findItem(ITEMS[t]).anywhere)) enter("fetch");
+    else decide();
+    return true;
   }
 
   function say(msg) {
@@ -418,7 +471,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (run.fetch) run.fetch.stop();
     if (run.ld) {
       loadout.reset();
-      if (inventory.isOpen()) inventory.close();
+      if (inventory.isOpen() && !(globalThis.__nucHelper && globalThis.__nucHelper())) inventory.close();
     }
     if (run.travel) run.travel.stop();
     releaseControls();
@@ -747,6 +800,58 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
   }
 
+  // a key press or a failsafe pauses it for 30s; what's paused isn't stalled, and one that ends paused was meant to
+  function nativePaused() {
+    try {
+      const ref = macro.get(NATIVE_MACRO);
+      return !!ref && !!ref.isPaused && ref.isPaused();
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function moveOffCasts() {
+    const p = player.pos(), fx = Math.floor(p.x), fy = Math.floor(p.y + 0.01), fz = Math.floor(p.z), out = [];
+    for (let dx = -MOVE_OFF_MAX; dx <= MOVE_OFF_MAX; dx++) for (let dz = -MOVE_OFF_MAX; dz <= MOVE_OFF_MAX; dz++) {
+      const d = Math.hypot(dx, dz);
+      if (d < MOVE_OFF_MIN || d > MOVE_OFF_MAX) continue;
+      for (const dy of [0, -1, 1, -2, 2]) {
+        const x = fx + dx, y = fy + dy, z = fz + dz;
+        if (!warpable(x, y - 1, z)) continue;
+        if (etherwarp.canReach && !etherwarp.canReach(x, y - 1, z)) continue;
+        out.push({ x, y: y - 1, z, d: d + Math.abs(dy) + Math.random() * 2 });
+        break;
+      }
+    }
+    return out.sort((a, b) => a.d - b.d).slice(0, ESCAPE_TRIES);
+  }
+
+  // true while stepping off the spot it stalled on
+  function moveOffTick() {
+    const m = run.moveOff;
+    if (!m) return false;
+    if (globalThis.__nucMenu && globalThis.__nucMenu()) return true;
+    if (!m.started) {
+      m.started = true;
+      const casts = player.etherwarpSlot() < 0 ? [] : moveOffCasts();
+      m.from = player.pos();
+      if (casts.length) {
+        releaseControls();
+        stopWarps();
+        run.stepOff = { casts, i: 0, until: Date.now() + ESCAPE_CAST_MS, from: m.from };
+        tracer.log("NATIVE", `off ${fmt(m.from)} first, onto ${casts.map(fmtB).join(", then ")}`);
+      }
+    }
+    if (run.stepOff && stepOffTick()) return true;
+    run.moveOff = null;
+    if (d3(player.pos(), m.from) >= SAME_SPOT) {
+      tracer.log("NATIVE", `now at ${fmt(player.pos())}`);
+      return false;
+    }
+    noHunt(`${NATIVE_MACRO} ${m.why}, and there was no getting off that spot`);
+    return true;
+  }
+
   function nativeMacro() {
     if (typeof macro === "undefined" || !macro.takeover) return { why: "this Polinex build has no macro.takeover" };
     if (macro.get(NATIVE_MACRO)) return { name: NATIVE_MACRO };
@@ -781,6 +886,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     const have = carried();
     const owed = TYPES.filter((t) => !run.done[t]);
     // keepers only once every owed item is carried, then one etherwarp round of hand-ins
+    if (ASKED.digOnly && have.length === owed.length) return finish(true, `${have.length} tool(s) dug ahead for the next run`);
     if (have.length && have.length === owed.length) {
       run.allCarried = true;
       // nearest owed keeper first
@@ -792,7 +898,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     }
     // one keeper left, his item not on us and him close by: he may have it already (11-14: handed in by hand while Nuc
     // Run was off, so its reply was never read, and the run went hunting a Diamond Axe he had)
-    if (!have.length && owed.length === 1 && !run.asked) {
+    if (!ASKED.digOnly && !have.length && owed.length === 1 && !run.asked) {
       const spot = solver.keeperSpot(run.center, owed[0]);
       if (spot && flatDist(player.pos(), spot) <= ASK_RANGE) {
         run.asked = true;
@@ -1054,6 +1160,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       if (move.ok === null && Date.now() - move.sentAt >= 2000) move.ok = false;
       if (run.detectorMove.ok === null) return;
+      if (Date.now() - move.sentAt < 4000 && globalThis.__nucMenu && globalThis.__nucMenu()) return;
       if (!run.detectorMove.ok || detector().hotbar < 0) return finish(false, "move the Metal Detector into your hotbar");
       run.detectorMove = null;
       if (run.detectorMoveNext === "setOff") setOff();
@@ -1079,6 +1186,8 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
           }
           if (gate !== "go") tracer.log("NATIVE", "the hand-back said no, but Polinex Detector is on: turning the detector macro back on");
         }
+        if (moveOffTick()) return;
+        if (!run) return;
         if (!inDivanArea()) {
           if (!run.sidebarWaitAt) {
             run.sidebarWaitAt = Date.now();
@@ -1126,6 +1235,17 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         n.handBack = true;
         n.why = "all owed items carried";
       }
+      const paused = n.t.running() && !n.handBack && nativePaused();
+      if (paused) {
+        if (!n.pausedAt) tracer.log("NATIVE", `${n.name} is paused (you, or a failsafe): waiting for it`);
+        n.pausedAt = Date.now();
+        n.still = null;
+        return;
+      }
+      if (n.t.running() && n.pausedAt) {
+        tracer.log("NATIVE", `${n.name} resumed`);
+        n.pausedAt = 0;
+      }
       if (!n.handBack && Date.now() - n.startedAt > NATIVE_TIMEOUT_MS) {
         n.handBack = true;
         n.why = `not done after ${NATIVE_TIMEOUT_MS / 1000}s`;
@@ -1144,13 +1264,29 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       run.native = null;
       releaseControls();
       tracer.log("NATIVE", `${n.name} ended: ${result || "?"}${n.why ? ` (${n.why})` : ""}, ${have.length}/${owed.length} owed items carried`);
-      if (have.length && have.length === owed.length) return decide();
+      if (have.length && have.length === owed.length) {
+        // only the keepers left: not worth leaving for
+        ASKED.leave = null;
+        return decide();
+      }
+      if (n.pausedAt && result !== "resumed") {
+        if (options.detectorStop) options.detectorStop("the detector macro was paused and not resumed", false);
+        run.noRetry = true;
+        return finish(false, `${n.name} was paused and not resumed`);
+      }
+      if (n.left) return leaveNow();
       // it switched itself off part way: on again from here, up to NATIVE_RESTARTS times
       const ran = Date.now() - n.startedAt;
       const failsafe = tracer.chatSince(Date.now() - FAILSAFE_RECENT_MS, FAILSAFE_LINE) || failsafeActive();
       // with Polinex Detector on a stall by a treasure is turned back on too (our hunt would have dug it)
       const again = !n.handBack || (n.stalled && nativeOnly());
       if (again && result !== "start failed" && !failsafe && ran >= NATIVE_RESTART_MIN_MS && (run.nativeRestarts || 0) < NATIVE_RESTARTS) {
+        if (n.stalled) {
+          run.stuckSpots = run.stuckSpots || [];
+          if (run.stuckSpots.some((q) => d3(q, p) < SAME_SPOT)) return noHunt(`${n.name} ${n.why}, again`);
+          run.stuckSpots.push({ x: p.x, y: p.y, z: p.z });
+          run.moveOff = { why: n.why };
+        }
         run.nativeRestarts = (run.nativeRestarts || 0) + 1;
         const how = n.stalled ? "stood still by a treasure" : "switched itself off";
         tracer.log("NATIVE", `${n.name} ${how} (${result || "?"}) after ${(ran / 1000).toFixed(1)}s with ${have.length}/${owed.length} items: turning it back on (${run.nativeRestarts}/${NATIVE_RESTARTS})`);
@@ -1164,6 +1300,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
         return;
       }
       if (failsafe && !n.handBack) tracer.log("NATIVE", `${n.name} stopped (${result || "?"}) right after a failsafe: not turning it back on`);
+      if (failsafe && options.detectorStop && again) options.detectorStop("the detector macro stopped after a failsafe", true);
       if (failsafe && nativeOnly()) return noHunt(`${n.name} stopped (${result || "?"}) right after a failsafe`);
       // it never got going: our own hunt rather than a failed run (and a skipped divan after the retry)
       if (result === "start failed") return noHunt(`${n.name} wouldn't start (sidebar "${areaLine() || "nothing"}")`);
@@ -1665,8 +1802,12 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       }
       if (Date.now() < run.nextClick) return;
       const refused = run.claimedAt && tracer.chatSince(run.claimedAt, CRYSTAL_REFUSED);
-      if (refused && Date.now() - run.claimedAt > CLAIM_PATIENCE_MS) return finish(false, `crystal not earned ("${refused.text}"), a keeper hand-in didn't count`);
-      if (run.clicks >= CLAIM_CLICKS) return finish(false, `clicked the crystal ${run.clicks}x, no claim message (check chat)`);
+      if (refused && Date.now() - run.claimedAt > CLAIM_PATIENCE_MS) {
+        if (huntAgain(refused.text)) return;
+        return finish(false, `crystal not earned ("${refused.text}"), a keeper hand-in didn't count`);
+      }
+      // a refusal has its own limit, the patience above: the last hand-in can take seconds to count
+      if (!refused && run.clicks >= CLAIM_CLICKS) return finish(false, `clicked the crystal ${run.clicks}x, no claim message (check chat)`);
       const res = run.clicker.tick();
       if (!res) return;
       run.clicker.reset();
@@ -2149,6 +2290,11 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   function itLegFailed(w, why, t) {
     transmission.stop();
     if (t) lobbyItBad().add(blockKey(t));
+    // another block of the same keeper's floor drops us too (11-24: lapis (798, 87, 481), then (798, 87, 480))
+    if (t && /^dropped/.test(why)) {
+      const type = TYPES.find((k) => flatDist(solver.keeperSpot(run.center, k), { x: t.x + 0.5, z: t.z + 0.5 }) <= IT_DROP_KEEPER);
+      if (type) lobbyItBad().add(`keeper ${type}`);
+    }
     tracer.log("WARN", `instant transmission ${why} at ${fmt(player.pos())} after ${Date.now() - w.started}ms, etherwarp planner instead${t ? `; ${fmtB(t)} not aimed for again this lobby` : ""}`);
     w.it = false;
     w.started = 0;
@@ -2185,7 +2331,9 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     // leg that once fell back to the planner stays IT (user 11-22)
     const viaPlanner = !keeperLeg || climb;
     const kept = viaPlanner && walker.ether.remembered && walker.ether.remembered(support.x, support.y, support.z);
-    run.warp = { started: 0, it: !climb && !kept && !blatant() && transmission.range() > 0, blatant: !kept && blatant() && typeof etherwarp.blatantTo === "function" };
+    const dropper = keeperLeg && TYPES.find((k) => lobbyItBad().has(`keeper ${k}`) && flatDist(solver.keeperSpot(run.center, k), { x: support.x + 0.5, z: support.z + 0.5 }) <= IT_DROP_KEEPER);
+    if (dropper && !climb) tracer.log("WARP", `the Keeper of ${dropper}'s floor dropped an instant transmission this lobby: etherwarp`);
+    run.warp = { started: 0, it: !climb && !dropper && !kept && !blatant() && transmission.range() > 0, blatant: !kept && blatant() && typeof etherwarp.blatantTo === "function" };
     if (climb && transmission.range() > 0 && !blatant()) tracer.log("WARP", `${(support.y + 1 - player.pos().y).toFixed(0)} up to ${fmtB(support)}: etherwarp for the climb, not instant transmission`);
     return true;
   }
@@ -2382,14 +2530,19 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       tracer.log("SETUP", `centre=${JSON.stringify(center)} detectorSlot=${det.hotbar} detectorAnywhere=${det.anywhere} carrying=[${items.join(",")}] `
         + `from ${fmt(player.pos())}`);
       run = {
-        step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
+        step: null, center, travel: null, landings: [], landingIdx: 0, done: {}, remembered: new Set(), allDone: false, allCarried: false, crystalDone: false, treasures: 0, keeperMode: null, claimMode: null, warp: null, warpTarget: null,
         keeper: null, keeperEntity: null, purpose: null, walkingToEntity: false, climb: null, tries: 0, clickedAt: 0, aimedAt: 0, walkAt: 0,
         detectorSlot: det.hotbar, h: null, fetch: null, box: null, claimSpot: null, clicker: null, roofFailed: false, claim: null, lookAt: 0,
         claimedAt: 0, clicks: 0, nextClick: 0, startedAt: Date.now(), returnScanMs: Date.now(), sidebarOff: false,
         floorReading: null, readFloorY: Infinity, badFloorY: -Infinity, groundY: null, groundSince: 0,
       };
-      if (handedIn.centre && flatDist(handedIn.centre, center) <= HANDED_SAME_CENTRE && Date.now() - handedIn.at < HANDED_KEEP_MS && handedIn.types.size) {
+      if (handedIn.centre && tracer.jadeUsedAt() > handedIn.at) {
+        tracer.log("SETUP", `the jade crystal was claimed or placed since: forgetting the hand-ins (${[...handedIn.types].join(", ")})`);
+        forgetHanded();
+      }
+      if (!ASKED.digOnly && handedIn.centre && flatDist(handedIn.centre, center) <= HANDED_SAME_CENTRE && Date.now() - handedIn.at < HANDED_KEEP_MS && handedIn.types.size) {
         for (const t of handedIn.types) run.done[t] = true;
+        run.remembered = new Set(handedIn.types);
         tracer.log("SETUP", `already handed in this lobby: ${[...handedIn.types].join(", ")}`);
       }
       stats.begin();
@@ -2418,6 +2571,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
       if (player.health() < MIN_HEALTH) return finish(false, `health down to ${player.health().toFixed(1)}`);
       learnFloor();
       noticeReturns();
+      if (askedToLeave()) return;
       STEPS[run.step]();
     },
   };

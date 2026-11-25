@@ -31,6 +31,12 @@ function parseStorages(text, warn) {
   return list;
 }
 
+// another polinex helper (auto soulflow) has the menus: in nuc run only
+// a menu of ours still closing as it ends: nothing moves before it has
+const CLOSING_MS = 2000;
+const closing = (at) => Date.now() - at < CLOSING_MS && !!(globalThis.__nucMenu && globalThis.__nucMenu());
+const helperBusy = () => !!(globalThis.__nucHelper && globalThis.__nucHelper());
+
 function inInventory(match) {
   for (let slot = 0; slot < 36; slot++) if (matches(match, player.itemInfo(slot))) return true;
   return false;
@@ -45,7 +51,7 @@ function createStorageGrab(opts) {
   const current = () => opts.storages[g.index];
 
   function closeGui() {
-    if (inventory.isOpen()) inventory.close();
+    if (inventory.isOpen() && !helperBusy()) inventory.close();
   }
 
   function wait(minMs, maxMs) {
@@ -105,6 +111,7 @@ function createStorageGrab(opts) {
     closeGui();
     const missing = wanted().map((it) => it.label);
     const unread = g.unread ? `${g.unread} storage(s) couldn't be read` : "not in any storage";
+    g.endedAt = Date.now();
     g.result = { missing, taken: g.taken.slice(), why: why || (missing.length ? unread : ""), emptied: g.emptied.slice() };
     opts.log("STORAGE", `done: took ${g.taken.length ? g.taken.join(", ") : "nothing"}`
       + (missing.length ? `, missing ${missing.join(", ")} (${g.result.why})` : ""));
@@ -184,15 +191,16 @@ function createStorageGrab(opts) {
     // null while it works, then { missing: [labels], taken: [labels], why, emptied: ["ec 5", ...] }
     tick() {
       if (!g) return null;
+      if (!g.result && helperBusy()) return null;
       if (!g.result && Date.now() - g.startedAt > GRAB_TIMEOUT_MS) end("timed out");
-      if (g.result) return g.result;
+      if (g.result) return closing(g.endedAt) ? null : g.result;
       if (Date.now() < g.nextAt) return null;
       step();
       return g.result;
     },
 
     stop() {
-      if (g && !g.result) closeGui();
+      if (g && !g.result && g.index < opts.storages.length && isTargetOpen()) closeGui();
       g = null;
     },
   };

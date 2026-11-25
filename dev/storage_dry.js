@@ -93,6 +93,16 @@ const ITEMS = [
 const grab = createStorageGrab({ log: (k, m) => logs.push(`${k} ${m}`), storages: list, items: ITEMS });
 grab.begin();
 let res = null;
+// helper: auto soulflow takes over while a storage is open, and the fetch is dropped
+if (which === "helper") {
+  for (let i = 0; i < 200 && !open; i++) { now += 50; if (opening && now >= opening.at) { open = opening.c; opening = null; } grab.tick(); }
+  globalThis.__nucHelper = () => true;
+  for (let i = 0; i < 5; i++) { now += 50; grab.tick(); }
+  open = "bp 1";
+  grab.stop();
+  console.log(`helper's menu open after the drop: ${!!open}`);
+  process.exit(0);
+}
 for (let i = 0; i < 2000 && !res; i++) {
   now += 50;
   if (opening && now >= opening.at) { open = opening.c; opening = null; }

@@ -45,6 +45,7 @@ let yaw = 0, pitch = 0;
 let other = null;
 function crosshairBlock() {
   if (process.env.CROWD && !other && P.y >= 120) other = { name: "dtSanta", x: P.x + 0.1, y: P.y, z: P.z };
+  if (process.env.CROWD === "follow" && other) Object.assign(other, { x: P.x + 0.1, z: P.z });
   if (other && Math.hypot(other.x - P.x, other.z - P.z) < 1) return null;
   const eye = { x: P.x, y: P.y + 1.62, z: P.z };
   const yr = yaw * Math.PI / 180, pr = pitch * Math.PI / 180;
@@ -73,7 +74,7 @@ const FLOOR = far ? 106 : 109;
 const inPit = (x, z) => SLOTS.some(([, sx, sz]) => Math.abs(x - sx) <= 5 && Math.abs(z - sz) <= 5);
 const blockAt = (x, y, z) => { x = Math.floor(x); y = Math.floor(y); z = Math.floor(z); return slotOfBarrier(x, y, z) && !(process.env.LATEBOX && now - 1e6 - 5000 < +process.env.LATEBOX) ? "minecraft:barrier" : y < FLOOR && !inPit(x, z) ? "minecraft:stone" : "minecraft:air"; };
 global.world = { blockAt, blockState: () => ({}), isSolid: (p) => blockAt(p.x, p.y, p.z) !== "minecraft:air", eyePos: () => ({ x: P.x, y: P.y + 1.62, z: P.z }) };
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, etherwarpSlot: () => (process.env.NO_ETHER ? -1 : 0),
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => true, health: () => 40, resetWASD() {}, setKeysTo: (x, y, z) => { const d = Math.hypot(x - P.x, z - P.z), s = Math.min(0.2, d); if (d) { P.x += (x - P.x) / d * s; P.z += (z - P.z) / d * s; } }, etherwarpSlot: () => (process.env.NO_ETHER ? -1 : 0),
   rightClick: () => { chatLater.push({ at: now + 100, text: "(right click)" }); return true; }, leftClick: click, heldItemName: () => "", mouseOverBlock: () => crosshairBlock(), heldItemSlot: () => heldSlot, setHeldItemSlot: (i) => { heldSlot = i; return true; },
   itemInfo: (i) => (i === 0 ? { name: "Heroic Aspect of the Void", id: "ASPECT_OF_THE_VOID" } : null), yaw: () => yaw, pitch: () => pitch, motionX: () => 0, motionZ: () => 0, isKeyDown: () => false };
 const near = () => ents.map((e) => ({ ...e, name: Math.hypot(e.x - P.x, e.z - P.z) <= 15 && e.label ? e.label : "Armor Stand", customName: null, player: false, dist: Math.hypot(e.x - P.x, e.z - P.z), equipment: [] }));

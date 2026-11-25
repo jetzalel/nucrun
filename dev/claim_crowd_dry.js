@@ -11,6 +11,7 @@ global.on = () => {};
 let now = 1e6;
 Date.now = () => now;
 const logs = [];
+let spin = 0;
 const inBox = (x, y, z) => x >= 0 && x <= 10 && y >= 61 && y <= 73 && z >= 0 && z <= 10;
 global.world = {
   isSolid: (p) => p.y < 60 || inBox(p.x, p.y, p.z),
@@ -20,16 +21,16 @@ global.world = {
 };
 const me = { x: 12.5, y: 60, z: 5.5 };
 const other = { name: "dtSanta", x: 12.6, y: 60, z: 5.45 };
-let lastAim = null, walk = null, clicks = 0;
+let look = { yaw: 90, pitch: 5 }, lastAim = null, walk = null, clicks = 0;
 const crowding = () => Math.hypot(other.x - me.x, other.z - me.z) < 1;
 global.player = {
   pos: () => ({ ...me }), x: () => me.x, y: () => me.y, z: () => me.z, onGround: () => true, motionY: () => 0,
-  predictStop: () => ({ ...me }), isKeyDown: () => false, setKey() {}, jump() {}, resetWASD() {},
+  predictStop: () => ({ ...me }), isKeyDown: () => false, setKey() {}, setKeysTo: (x, y, z) => { const d = Math.hypot(x - me.x, z - me.z), q = Math.min(0.2, d); if (d) { me.x += (x - me.x) / d * q; me.z += (z - me.z) / d * q; } }, jump() {}, resetWASD() {},
   mouseOverBlock: () => (!crowding() && lastAim && inBox(lastAim.x, lastAim.y, lastAim.z) ? lastAim : null),
   leftClick: () => { clicks++; return true; },
 };
 global.entity = { players: () => [other] };
-global.rotation = { generalRotateToVec: (x, y, z) => { lastAim = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {} };
+global.rotation = { generalRotateToVec: (x, y, z) => { spin++; look = { yaw: Math.atan2(-(x - me.x), z - me.z) * 180 / Math.PI, pitch: -Math.atan2(y - me.y - 1.62, Math.hypot(x - me.x, z - me.z)) * 180 / Math.PI }; lastAim = { x: Math.floor(x), y: Math.floor(y), z: Math.floor(z) }; }, generalRotateToYawPitch() {}, generalIsDone: () => true, generalStopRotation() {} };
 global.nav = {
   walkTo: (t) => { walk = { to: { ...t }, ticks: 8 }; return true; },
   finished: () => !walk,
@@ -39,8 +40,8 @@ global.nav = {
 if (mode === "turn" || mode === "early") other.x = 99;
 if (mode === "early") global.rotation.generalIsDone = () => false;
 // looking west (yaw 90) and a bit down at the box's near face
-global.player.yaw = () => 90;
-global.player.pitch = () => 5;
+global.player.yaw = () => look.yaw;
+global.player.pitch = () => look.pitch;
 const crystal = require(path.join(dir, "crystal.js"));
 const box = { min: { x: 0, y: 61, z: 0 }, max: { x: 10, y: 73, z: 10 }, from: "barriers" };
 if (mode === "far") {
@@ -67,9 +68,9 @@ let res = null;
 for (let i = 0; i < 400 && !res; i++) {
   now += 50;
   if (walk && --walk.ticks <= 0) { Object.assign(me, { x: walk.to.x, z: walk.to.z }); walk = null; }
-  if (mode === "leaves" && now - 1e6 > 500) Object.assign(other, { x: 20.5, z: 9.5 });
+  if (mode === "leaves" && now - 1e6 > 200) Object.assign(other, { x: 20.5, z: 9.5 });
   if (mode === "follows" && !walk) Object.assign(other, { x: me.x + 0.1, z: me.z });
   res = clicker.tick();
 }
 for (const l of logs) console.log(l);
-console.log(`${mode}: ${res ? (res.clicked ? `clicked (${res.block.x},${res.block.y},${res.block.z}) from ${me.x.toFixed(1)} ${me.z.toFixed(1)}` : `no click: ${res.why}`) : "still working"} after ${((now - 1e6) / 1000).toFixed(2)}s, clicks ${clicks}`);
+console.log(`${mode}: ${res ? (res.clicked ? `clicked (${res.block.x},${res.block.y},${res.block.z}) from ${me.x.toFixed(1)} ${me.z.toFixed(1)}` : `no click: ${res.why}`) : "still working"} after ${((now - 1e6) / 1000).toFixed(2)}s, clicks ${clicks}, turns ${spin}`);

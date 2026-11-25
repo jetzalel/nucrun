@@ -51,7 +51,7 @@ const REAIM_MS = 400;
 // may be moving off too), then walk to the nearest free spot. as bal's ledge does (11-17)
 const CROWD_TAKEN = 1.0;
 const CROWD_DY = 2;
-const CROWD_WAIT_MS = [600, 2400];
+const CROWD_WAIT_MS = [250, 700];
 const CROWD_STEP_MAX = 5;
 // far enough from them that their hitbox is out of the crosshair's line
 const CROWD_CLEAR = 1.5;
@@ -444,6 +444,12 @@ const blockOut = (b) => {
 };
 const lookNow = () => ({ yaw: player.yaw(), pitch: player.pitch() });
 
+let stepOff = null;
+function steps() {
+  if (!stepOff) stepOff = require("./walker").stepOff;
+  return stepOff;
+}
+
 function createClaimClick({ log, box, react = () => rand(0, 60) }) {
   let pick = null, clicks = 0, readyAt = 0, lookAt = 0, startedAt = 0, reaimAt = 0, jumpAt = 0, jumpTicks = 0, jumpFromY = 0, jumps = 0;
   let crowd = null, moves = 0;
@@ -451,6 +457,14 @@ function createClaimClick({ log, box, react = () => rand(0, 60) }) {
   // the tick's answer (null while it works, or { clicked: false, why } when there's nowhere to go)
   function crowded() {
     const me = player.pos();
+    if (crowd && crowd.stepper) {
+      const res = crowd.stepper.tick();
+      if (res === "moving") return null;
+      log("CROWD", `${res === "there" ? "on" : "stopped short of"} the free spot at ${fmt(me)}, same look`);
+      crowd = null;
+      startedAt = lookAt = Date.now();
+      return null;
+    }
     if (crowd && crowd.walking) {
       const arrived = Math.hypot(me.x - crowd.to.x, me.z - crowd.to.z) <= 0.4 && player.onGround();
       if (!arrived && (typeof nav.finished !== "function" || !nav.finished()) && Date.now() - crowd.walkAt < CROWD_WALK_MS) return null;
@@ -462,7 +476,8 @@ function createClaimClick({ log, box, react = () => rand(0, 60) }) {
       startedAt = Date.now();
       return null;
     }
-    const on = standingOn(me, otherPlayers(4));
+    const around = otherPlayers(5), look = lookNow();
+    const on = standingOn(me, around) || steps().playerInLine(world.eyePos(), steps().lookDir(look.yaw, look.pitch), around);
     if (!on) {
       if (crowd) log("CROWD", "nobody on our spot any more, staying");
       crowd = null;
@@ -474,6 +489,15 @@ function createClaimClick({ log, box, react = () => rand(0, 60) }) {
     }
     if (Date.now() - crowd.since < crowd.wait) return null;
     if (moves >= CROWD_MOVES) return { clicked: false, why: `${on.name} keeps standing on our claim spot (moved off ${moves}x)` };
+    // moved on the keys with the look as it is; a walk that turns us only when there's no such spot
+    const to = rotation.generalIsDone() ? steps().clearStep(around, (b) => inBox(box, b.x, b.y, b.z) && isBarrier(b.x, b.y, b.z), look) : null;
+    if (to) {
+      moves++;
+      crowd.stepper = steps().createStepper();
+      crowd.stepper.start(to);
+      log("CROWD", `stepping off ${on.name}, look unchanged: ${fmt(me)} -> ${fmt(to)}`);
+      return null;
+    }
     const plan = planSpots(box, { from: me, walkPrice: false });
     const free = plan.spots.find((sp) => !sp.roof && !sp.jump && Math.hypot(sp.feet.x - on.x, sp.feet.z - on.z) >= CROWD_CLEAR && Math.hypot(sp.feet.x - me.x, sp.feet.z - me.z) <= CROWD_STEP_MAX && Math.abs(sp.feet.y - me.y) <= 1);
     if (!free) return { clicked: false, why: `${on.name} is on our claim spot and no free one within ${CROWD_STEP_MAX}` };
@@ -517,10 +541,14 @@ function createClaimClick({ log, box, react = () => rand(0, 60) }) {
     return true;
   }
   return {
-    reset() { pick = null; readyAt = 0; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; crowd = null; },
+    reset() { if (crowd && crowd.stepper) crowd.stepper.stop(); pick = null; readyAt = 0; lookAt = 0; startedAt = 0; jumpAt = 0; jumps = 0; crowd = null; },
     tick() {
       if (!startedAt) startedAt = Date.now();
-      if (crowd || (pick && !onBox())) {
+      if (crowd && crowd.stepper && near()) {
+        crowd.stepper.stop();
+        crowd = null;
+      }
+      if (crowd || (pick && !onBox() && (rotation.generalIsDone() || standingOn(player.pos(), otherPlayers(4))))) {
         const c = crowded();
         if (c !== undefined) return c;
       }

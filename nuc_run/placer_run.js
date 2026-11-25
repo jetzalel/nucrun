@@ -314,6 +314,11 @@ module.exports = function createRunner(tracer, onEnd) {
     tracer.log("NOREPLY", `${s.name} #${run.tries}: block ${c.block.x} ${c.block.y} ${c.block.z} ${c.blockOut.toFixed(2)} out, box ${c.out.toFixed(2)} out, ${c.turning ? "mid turn" : "turn done"} ${c.sinceAim}ms after the aim, ${c.sinceLand}ms after landing, look ${c.yaw.toFixed(1)}/${c.pitch.toFixed(1)}, ${c.ground ? "on ground" : "in the air"}, label "${s.text || "none"}", first chat since: ${heard ? `"${heard.text}"` : "none"}`);
   }
 
+  // the governor: from here on only the loot is left (11-25 15:25: dropped in the loot step, it placed again and failed)
+  function tellAllIn() {
+    if (run.placed.length + run.already.length === CRYSTALS.length) stats.signal({ allIn: true });
+  }
+
   function release() {
     if (run && run.trip) run.trip.stop();
     stepper.stop();
@@ -424,7 +429,7 @@ module.exports = function createRunner(tracer, onEnd) {
       run.trip.stop();
       run.trip = null;
       if (res !== "arrived") return finish(false, `couldn't get to the nucleus: ${res}`);
-      enter("find");
+      enter(run.allIn ? "loot" : "find");
     },
 
     // the boxes are fixed, so this only reads whatever labels have loaded
@@ -441,6 +446,7 @@ module.exports = function createRunner(tracer, onEnd) {
         const name = run.slots[k].name, state = tab[name];
         if (state === "placed") {
           run.already.push(name);
+          tellAllIn();
           tracer.log("SLOT", `${name}: tab list says placed, skipping`);
           return false;
         }
@@ -569,6 +575,7 @@ module.exports = function createRunner(tracer, onEnd) {
         const placed = tracer.chatSince(run.clickedAt, PLACED);
         if (placed) {
           run.placed.push(s.name);
+          tellAllIn();
           tracer.log("PLACE", `${s.name} placed after ${run.tries} click(s): "${placed.text}"`);
           run.nextAt = Date.now() + tailed(...AFTER_PLACE_MS);
           return enter("pause");
@@ -576,6 +583,7 @@ module.exports = function createRunner(tracer, onEnd) {
         const already = tracer.chatSince(run.clickedAt, ALREADY);
         if (already) {
           run.already.push(s.name);
+          tellAllIn();
           tracer.log("PLACE", `${s.name} was already placed: "${already.text}"`);
           return enter("next");
         }
@@ -817,7 +825,14 @@ module.exports = function createRunner(tracer, onEnd) {
       run = { step: null, stepAt: 0, stepTicks: 0, trip: null, slots: {}, todo: [], current: null, tries: 0, clickedAt: 0, aimedAt: 0, nextAt: 0, walk: null,
         placed: [], already: [], skipped: [], skippedNames: [], uncollected: [], secondPass: false, dir: 1, lastAngle: null, labelWaitAt: 0, heldBefore: player.heldItemSlot(), startedAt: Date.now() };
       stats.begin();
+      const lootOnly = !!(globalThis.__nucPlacer && globalThis.__nucPlacer.lootOnly);
+      if (globalThis.__nucPlacer) globalThis.__nucPlacer.lootOnly = false;
+      if (lootOnly) Object.assign(run, { allIn: true, summary: `${CRYSTALS.length}/${CRYSTALS.length} placed` });
       tracer.log("SETUP", `${d.toFixed(1)} blocks from the nucleus at ${fmt(player.pos())}`);
+      if (lootOnly && d <= NEAR_NUCLEUS) {
+        tracer.log("LOOT", "all five already placed, only the loot left");
+        return enter("loot");
+      }
       enter(d <= NEAR_NUCLEUS ? "find" : "travel");
     },
 

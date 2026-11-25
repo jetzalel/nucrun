@@ -248,7 +248,9 @@ function query(result, delay, costs, err, raw) {
   return { status() { settle(); return state; }, result: () => result, costs: () => costs || null, error: () => err || null, cancel() { if (state === "pending") inflight--; state = "cancelled"; } };
 }
 const LEDGE_OK = 4;
+// NEARGOAL=1 (ledge): we start 3.5 from the goal and no walk reaches it
 const LEDGE_MODES = ["ledge", "farlanding"];
+if (process.env.NEARGOAL) P.x = 76.8;
 const ledgeMiss = (to) => LEDGE_MODES.includes(mode) && Math.hypot(to.x + 0.5 - goal.x, to.z + 0.5 - goal.z) < 12 && !(Math.floor(to.x) === Math.floor(goal.x) && Math.floor(to.z) === Math.floor(goal.z) + LEDGE_OK);
 const walkable = !mode.startsWith("deadend") && !["native", "manawait", "itmix", "itclimb", "itopen", "itopenmiss", "itstill", "itbent", "itnear", "itnearown", "itbelow", "itchain", "itchainfail", "itchainmid", "itchaincramp"].includes(mode);
 const start = (from) => (from ? { x: from.x + 0.5, y: from.y + 1, z: from.z + 0.5 } : P);
@@ -266,7 +268,7 @@ global.nav = {
     if (inTrap(S) && to.x > S.x + 1 && mode !== "trap") { const L = Math.hypot(to.x - S.x, to.z - S.z), mid = { x: (S.x + to.x) / 2, z: S.z + L * 2.5 }; return query([...line(S, mid, 3, "WALK"), ...line(mid, to, 3, "WALK").slice(1)], 100); }
     if (inTrap(S) && to.x > S.x + 1) return query(null, 100);
     if (mode === "badgoal" && Math.hypot(to.x - S.x, to.z - S.z) > 10) return query(null, 100);
-    if (!walkable || !loaded(to.x, to.z) || Math.hypot(to.x - S.x, to.z - S.z) > (LEDGE_MODES.includes(mode) ? 10 : 110)) return query(null, 100);
+    if (process.env.NEARGOAL || !walkable || !loaded(to.x, to.z) || Math.hypot(to.x - S.x, to.z - S.z) > (LEDGE_MODES.includes(mode) ? 10 : 110)) return query(null, 100);
     if (mode === "maze" && to.x >= 240 && S.x < 245) { const side = { x: S.x + 10, z: S.z + 60 }; return query([...line(S, side, 3, "WALK"), ...line(side, to, 3, "WALK").slice(1)], 100); }
     if (mode === "steepzone" && to.x >= 250 && S.x < 290) return query(line(S, to, 3, "WALK").map((n, i) => (i && n.x > 262 && n.x < 289 ? { ...n, y: FLOOR + 6 * (289 - n.x) / 27 } : n)), 100);
     if (mode === "doubleback" && to.x - S.x > 60 && S.x < 60) { const past = { x: S.x + 40, z: S.z }, back = { x: S.x + 19, z: S.z + 1 }; return query([...line(S, past, 3, "WALK"), ...line(past, back, 3, "WALK").slice(1), ...line(back, to, 3, "WALK").slice(1)], 100); }

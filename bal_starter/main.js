@@ -795,6 +795,7 @@ function checkLedge() {
 // a move along the roof on the keys alone (off a player, to a clear shot), yaw and pitch left to the step's own aim;
 // travel only when it gets stuck
 const SIDE_MS = 6000;
+const SLIDE_MS = 1000;
 // a body still has the roof under it this far past its outer row's edge
 const ROOF_LIP = 0.3;
 // no sneaking this far in from the rim, with this much of the way left
@@ -817,10 +818,21 @@ function sideTo(spot, resume) {
   return true;
 }
 
+// the keys let go but sneak held till we've stopped: sneaking is ~5 b/s here, and 11-25 16:01 letting go of it on the
+// stand slid us 0.5 on, over the roof's corner
+function stillSliding(since) {
+  if (Math.hypot(player.motionX(), player.motionZ()) <= SETTLE_STILL || Date.now() - since > SLIDE_MS) return false;
+  player.resetWASD();
+  player.setKey("sneak", true);
+  return true;
+}
+
 // true while a claim has to wait for it
 function sideTick() {
   if (!run.side) return false;
-  if (Math.hypot(player.x() - run.stand.x, player.z() - run.stand.z) <= SETTLE_DIST) {
+  if (run.side.there || Math.hypot(player.x() - run.stand.x, player.z() - run.stand.z) <= SETTLE_DIST) {
+    if (!run.side.there) run.side.there = Date.now();
+    if (stillSliding(run.side.there)) return true;
     run.side = null;
     stopDriftWalk();
     return false;
@@ -891,12 +903,15 @@ function keepToStand() {
     run.drifting = true;
     log("FIGHT", `pushed ${d.toFixed(1)} off the stand to ${fmt(p)}: walking back while shooting`);
   }
-  if (d > SETTLE_DIST) return player.setKeysTo(run.stand.x, run.stand.y, run.stand.z, true);
+  if (d > SETTLE_DIST && !run.driftThere) return player.setKeysTo(run.stand.x, run.stand.y, run.stand.z, true);
+  if (!run.driftThere) run.driftThere = Date.now();
+  if (stillSliding(run.driftThere)) return;
   stopDriftWalk();
 }
 
 function stopDriftWalk() {
   run.drifting = false;
+  run.driftThere = 0;
   player.resetWASD();
   player.setKey("sneak", false);
 }
@@ -1525,6 +1540,8 @@ function ledgeRow() {
 const SETTLE_DIST = 0.25;
 const SETTLE_STILL = 0.03;
 const SETTLE_MS = 2000;
+const BY_STAND = 2.5;
+const BY_STAND_MS = 1000;
 function settleThen(next) {
   run.settleNext = next;
   enter("settle");
@@ -1672,7 +1689,7 @@ function releaseControls() {
   player.resetWASD();
   player.setKey("sneak", false);
   player.setKey("use", false);
-  if (run) run.drifting = false;
+  if (run) Object.assign(run, { drifting: false, driftThere: 0 });
   if (run && run.holding) {
     run.holding = false;
     run.releasedAt = Date.now();
@@ -2504,7 +2521,23 @@ const STEPS = {
     }
     const res = run.trip.tick();
     if (run.stepTicks % 5 === 1) trackBal();
-    if (res === "moving") return;
+    if (res === "moving") {
+      // on the roof a step from the stand with no route for it: the settle's keys (11-25 16:01: 2.2 off for 6s)
+      const p = player.pos();
+      const by = player.onGround() && Math.abs(p.y - run.stand.y) < 0.6 && roofIn(p) > -ROOF_LIP && standable(run.landing) && Math.hypot(p.x - run.stand.x, p.z - run.stand.z) <= BY_STAND;
+      if (!by) run.byStandAt = 0;
+      else if (!run.byStandAt) run.byStandAt = Date.now();
+      if (!by || Date.now() - run.byStandAt < BY_STAND_MS) return;
+      run.byStandAt = 0;
+      run.trip.stop();
+      run.trip = null;
+      player.resetWASD();
+      log("TRAVEL", `on the roof ${distToStand().toFixed(1)} from the stand at ${fmt(p)}: the rest on the keys`);
+      const step = run.resumeStep;
+      run.resumeStep = null;
+      return settleThen(step || afterLedge());
+    }
+    run.byStandAt = 0;
     run.trip.stop();
     run.trip = null;
     if (res !== "arrived") {
@@ -2647,7 +2680,22 @@ const STEPS = {
   outside() {
     if (run.cloak) run.cloak.wanted = false;
     let bobbing = false;
-    if (!run.outsideThereAt) {
+    // a step short of the spot with no route for it: on the keys, once a spot (11-25 15:35)
+    if (!run.outsideThereAt && run.trip && run.outKeyFor !== run.outside) {
+      const me = player.pos(), to = { x: run.outside.x, y: me.y, z: run.outside.z };
+      const by = player.onGround() && Math.abs(run.outside.y - me.y) < 0.6 && Math.hypot(to.x - me.x, to.z - me.z) <= stepOff.FAR && stepOff.lineOpen(me, to);
+      if (!by) run.outByAt = 0;
+      else if (!run.outByAt) run.outByAt = Date.now();
+      else if (Date.now() - run.outByAt > BY_STAND_MS) {
+        run.trip.stop();
+        run.outKeyFor = run.outside;
+        run.outStep = stepOff.createStepper();
+        run.outStep.start(to);
+        Object.assign(run, { trip: null, outByAt: 0, lastHp: player.health() });
+        log("OUTSIDE", `a step short of the spot at ${fmt(me)}: the rest on the keys`);
+      }
+    }
+    if (!run.outsideThereAt && !run.outStep) {
       if (!run.trip) {
         const spot = run.outside;
         run.trip = createTravel({

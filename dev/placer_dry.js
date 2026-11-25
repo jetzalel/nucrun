@@ -2,6 +2,7 @@
 const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
+if (process.env.LOOTONLY) globalThis.__nucPlacer = { lootOnly: true };
 const far = process.argv[3] === "far";
 let now = 1e6; Date.now = () => now;
 // RAND=0.1: clockwise round the ring (0.9: counterclockwise), and a fixed roof edge offset

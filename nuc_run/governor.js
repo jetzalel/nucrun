@@ -290,7 +290,9 @@ module.exports = function createGovernor(env) {
     const aside = !!g.balAside;
     g.balAside = false;
     g.balWhy = "";
-    const p = planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, aside, fromLoot, fromKey, true);
+    const balBack = g.balResume && keys.includes("bal");
+    g.balResume = false;
+    const p = balBack ? planFrom(keys, false, true) : planFrom(keys, !fromLoot && (g.forceWarp || inJungleZone()), false, aside, fromLoot, fromKey, true);
     const l = p.leg;
     log("PLAN", `next ${p.next.key}${l.warp ? " via /warp nucleus" : fromLoot ? " direct from the loot spot" : " direct"} (direct ~${l.direct === Infinity ? "-" : l.direct.toFixed(1)}s${l.exitS ? ` with ${l.exitS.toFixed(1)}s for the guards' kick` : ""}, nucleus ~${l.viaNuc.toFixed(1)}s${l.forced ? ", warp forced" : ""}${l.waitS ? `, bal wait ~${l.waitS.toFixed(0)}s` : ""}); `
       + `order ${p.order.join(" > ")} ~${p.totalS.toFixed(0)}s; ${env.balTimer.describe()}${balNote(p)}${g.balWhy ? `; bal ${g.balWhy}` : ""}`);
@@ -338,12 +340,24 @@ module.exports = function createGovernor(env) {
     return { left, back, stale: late > BAL_STALE_S, go: left <= back + BAL_DIG_LEAD_S, missed: !!w && now + back * 1000 > w.missAt };
   }
 
+  // dropped (a helper's menus, a pause) by a bal that's up and not likely killed meanwhile: back to him, whatever the
+  // window says (11-25 15:21: 8s of supercraft, 14s from grown and 3s away, jungle went first)
+  function balStillThere() {
+    if (env.balTimer.state() !== "up" || dist(env.pos(), areaOf("bal").end) > AREA_END_NEAR) return false;
+    const w = env.balTimer.missWindow && env.balTimer.missWindow();
+    return !w || Date.now() <= w.missAt;
+  }
+
   // only bal left and a while off: the time there'd be for the next run's tools, or null
   function predigPlan(keys, fromKey) {
     if (!env.divan || g.predigTried || keys.length !== 1 || keys[0] !== "bal" || !/^(dead|up)$/.test(env.balTimer.state())) return null;
     const have = env.divan.carried();
     if (have === null || have >= 4) return null;
-    const a = areaOf("divan"), left = (balAt(chooseLeg(model, env.pos(), areaOf("bal").start, "bal", fromKey).seconds) - Date.now()) / 1000;
+    const a = areaOf("divan"), legS = chooseLeg(model, env.pos(), areaOf("bal").start, "bal", fromKey).seconds;
+    // "likely killed" is a guess: 11-25 15:54 and 15:58 he was alive while we dug, ~90s more each. go and look instead
+    const w = env.balTimer.missWindow && env.balTimer.missWindow();
+    if (w && Date.now() + legS * 1000 > w.missAt) return null;
+    const left = (balAt(legS) - Date.now()) / 1000;
     const must = g.forceWarp || inJungleZone();
     const leg = chooseLeg(model, env.pos(), a.start, "divan", fromKey);
     const warp = !model.nucWarpLocked && (must || leg.warp), there = must ? leg.viaNuc : leg.seconds;
@@ -606,6 +620,8 @@ module.exports = function createGovernor(env) {
   function failed(reason) {
     const key = g.task;
     g.attempts[key] = (g.attempts[key] || 0) + 1;
+    if (key === "placer" && g.allIn && !/health/.test(reason)) return placed(`all five in, ${reason}`);
+    if (key === "placer" && g.allIn) recordRun();
     if (key === "placer") return stop(false, `placing failed: ${reason}`);
     const doorWasShut = key === "jungle" && /crystal not earned yet/.test(reason);
     if ((HOPELESS.test(reason) && !doorWasShut) || g.attempts[key] >= MAX_ATTEMPTS) {
@@ -692,6 +708,10 @@ module.exports = function createGovernor(env) {
     // bal's fight loadout went on (the loadout to go back to) or came off (0)
     if (key === "bal" && ev.type === "signal" && ev.loadout !== undefined) {
       if (g) g.balLoadoutBack = ev.loadout;
+      return;
+    }
+    if (key === "placer" && ev.type === "signal" && ev.allIn) {
+      if (g && g.task === "placer") g.allIn = true;
       return;
     }
     if (key === "bal" && ev.type === "signal") {
@@ -959,6 +979,7 @@ module.exports = function createGovernor(env) {
       if (g.task === "placer") g.legFrom = null;
       log("START", `${g.task} from ${fmt(env.pos())}`);
       env.say(`§f${g.task}`);
+      if (g.task === "placer" && env.placer) env.placer.lootOnly(!!g.allIn);
       mod.start();
       enter("running");
     },
@@ -1068,6 +1089,7 @@ module.exports = function createGovernor(env) {
     g.stuckWarped = {};
     g.leftFor = {};
     g.predigTried = false;
+    g.allIn = false;
     g.forceWarp = false;
     g.tabLogged = false;
     g.runs++;
@@ -1163,6 +1185,7 @@ module.exports = function createGovernor(env) {
         log("SKIP", `${key} skipped: ${g.skipped[key]}`);
         env.say(`§e${key} skipped: ${g.skipped[key]}`);
       }
+      g.balResume = key === "bal" && balStillThere();
       log("RESUME", g.task ? `starting ${g.task} again` : "planning");
       g.task = null;
       enter("plan");

@@ -62,7 +62,7 @@ let yaw = 0, pitch = 0, held = 0;
 // SLIDE=1: the walk in leaves us moving 0.22 a tick when we settle
 let slide = 0, slid = false;
 let hp = 40, mob = null, mobShots = 0;
-global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => !air, motionX: () => slide, motionZ: () => 0, setKeysTo: (x, y, z) => { P.x += (x - P.x) * 0.5; P.z += (z - P.z) * 0.5; }, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : hp, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; if (k === "sneak" && !v && slide > 0.05) logs.push(`SLIDE sneak let go at ${slide.toFixed(2)} a tick`); if (k === "jump") jumpKey = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
+global.player = { pos: () => ({ ...P }), x: () => P.x, y: () => P.y, z: () => P.z, onGround: () => !air, motionX: () => slide, motionZ: () => 0, setKeysTo: (x, y, z) => { P.x += (x - P.x) * 0.5; P.z += (z - P.z) * 0.5; if (process.env.SIDESLIDE && !slid && logs.some((l) => /SHIFT Bal/.test(l)) && Math.hypot(x - P.x, z - P.z) < 0.25) { slid = true; slide = 0.3; logs.push("SIDESLIDE began"); } }, health: () => process.env.ABORTLOADOUT && logs.some((l) => /equipping loadout 3/.test(l)) ? 5 : hp, resetWASD() {}, setKey: (k, v) => { if (k === "use") useDown = v; if (k === "sneak" && !v && slide > 0.05) logs.push(`SLIDE sneak let go at ${slide.toFixed(2)} a tick`); if (k === "jump") jumpKey = v; }, etherwarpSlot: () => 1, isGuiOpen: () => menuOpen, isKeyDown: (k) => k === "use" && useDown,
   heldItemSlot: () => held, setHeldItemSlot: (s) => { held = s; return true; }, itemInfo: (s) => (s === 0 ? { name: "Terminator", id: "TERMINATOR", lore: ["SHORTBOW"] } : s === 3 && process.env.CLOAK ? { name: "Wither Cloak Sword", id: "WITHER_CLOAK", lore: [] } : null),
   // CLOAK=1: a wither cloak in slot 4; a right click with it in hand toggles the creeper veil, which runs out after
   // 10s. CLOAK=lag: the first click does nothing; CLOAK=cd: the first is refused with a 3s cooldown line;
@@ -237,6 +237,8 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 260 : process.env.HOLE ? 260 : pro
   }
   if (veil && now - veilOnAt >= 10000) veil = false;
   if (process.env.PIT && logs.some((l) => /STEP wait/.test(l)) && !fellAt) { fellAt = now; Object.assign(P, { x: 700.5, y: 49, z: 473.5 }); }
+  // SIDESLIDE=1: still moving 0.3 a tick when the key move across the roof reaches its stand
+  if (process.env.SIDESLIDE) slide *= 0.546;
   if (process.env.SLIDE) { if (!slid && logs.some((x) => /STEP settle/.test(x))) { slid = true; slide = 0.22; } P.x += slide; slide *= 0.546; }
   // MENU=1: a menu opens 5 shots into the fight, for 3s; MENU=travel: 1s into the run
   if (process.env.MENU) {

@@ -1,5 +1,19 @@
 # Changelog
 
+## 2026-11-25: Bal: no digging on a guess, back to him after a pause, no route loop, no slide off the roof
+
+- Tools are dug ahead only when his next spawn is timed. "Likely killed" is a guess: 15:54 and 15:58 he was alive while we
+  dug, and each took ~90s more. We go and look; dead on arrival still goes digging.
+- Dropped by a helper or a pause while he's up and we're by his ledge: back to him first (15:21: jungle went first).
+- Near its goal a trip no longer takes another landing further from it (428 routes between two, 15:35 and 16:01), and the
+  last 2.5 on the roof (3 at the hole) go on the keys after 1s (`warpAlternates`, `BY_STAND`).
+- A key move on the roof holds sneak till we've stopped, as the settle does (16:01: slid over the corner).
+
+## 2026-11-25: The placer dropped after its fifth crystal only gets its loot
+
+- 15:25: your inventory open in the loot step dropped it, it started over, found 0/5 to place and ended Nuc Run with the
+  run uncounted. From the fifth crystal on it's started for the loot alone, and the run counts even if that fails.
+
 ## 2026-11-25: One bad instant transmission hop doesn't throw a route away
 
 - A trip where an IT gave up part way was never kept (m112AF: 7 in 20 min, goblin planned from scratch again). Up to two

@@ -196,7 +196,7 @@ function run(scenario) {
     placer: fakeModule("placer", "Crystal Placer", 15),
   };
   // predig / predigledge / divancut / goblincut: divan's hunt (the detector step) finds a tool every 6s
-  const DIG = /^(predig|predigledge|divancut|divanstale)$/.test(scenario);
+  const DIG = /^(predigmiss|predig|predigledge|divancut|divanstale)$/.test(scenario);
   const dig = { only: false, leave: null, tools: 0 };
   if (DIG) {
     let live = null;
@@ -277,6 +277,7 @@ function run(scenario) {
     // profile: a click opens another player's profile 20s in, left open until closed
     screen: { title: () => (scenario === "profile" && now >= 1_020_000 && !profileClosed ? "§fJumpingPxl's Profile" : null), close: () => { profileClosed = true; out.push(`FAKE screen closed at ${((now - 1_000_000) / 1000).toFixed(1)}s`); } },
     modules,
+    placer: { lootOnly: (v) => { if (v) out.push("FAKE placer loot only"); } },
     divan: DIG ? { digOnly: (v) => { dig.only = v; }, leave: (w) => { if (w) out.push(`FAKE leave asked: ${w}`); dig.leave = w; }, carried: () => dig.tools } : undefined,
     balTimer: timer,
     sell,
@@ -295,6 +296,12 @@ function run(scenario) {
   if (/^predig/.test(scenario)) tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "divancut" || scenario === "divanstale") tab = WIDGET.map((l) => (/Topaz|Jade/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "predig" || scenario === "divancut" || scenario === "divanstale") timer.onChat("Bal looks weak and tired and retreats into the lava...");
+  // predigmiss: others killed him twice, and he's been grown past the time they take (11-25 15:54)
+  if (scenario === "predigmiss") {
+    timer.restore({ state: "dead", killAt: now - 125000 });
+    for (let k = 0; k < 2; k++) timer.onBalStep("fightLoadout", "claim");
+  }
+  if (scenario === "balhelper") { pos = { ...AREA.bal }; }
   if (scenario === "stuckbal") tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
   if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
@@ -329,6 +336,26 @@ function run(scenario) {
     }
     // divanstale: the hunt starts, then the timer reads a bal grown 50s ago
     if (scenario === "divanstale" && !fakeModule.stale && modules.divan.enabled() && pos.x === AREA.divan.x) { fakeModule.stale = true; timer.restore({ state: "dead", killAt: now - 140000 }); }
+    // placerdrop / placerdropfail: a menu drops the placer with all five in, back 2s later (failing: the loot walk does)
+    if (/^placerdrop/.test(scenario) && modules.placer.enabled()) {
+      if (!fakeModule.allIn && gov.status() && gov.status().step === "work") {
+        fakeModule.allIn = now;
+        gov.onRunEvent("placer", { type: "signal", title: "Crystal Placer", allIn: true });
+        gov.interrupt("a menu is open");
+      } else if (scenario === "placerdropfail" && fakeModule.allIn && !fakeModule.lootFailed) {
+        fakeModule.lootFailed = true;
+        gov.onRunEvent("placer", { type: "end", title: "Crystal Placer", ok: false, reason: "couldn't path to the loot spot" });
+      }
+    }
+    if (fakeModule.allIn && !fakeModule.allBack && now - fakeModule.allIn > 2000) { fakeModule.allBack = true; gov.resume(); }
+    // balhelper: a helper's menus drop him mid grow for 8s
+    if (scenario === "balhelper" && !fakeModule.dropAt && modules.bal.enabled()) {
+      timer.onBalSignal({ bal: "grow", size: 1, startAt: now, fullAt: now + 22000 });
+      fakeModule.dropAt = now;
+      pos = { ...AREA.bal };
+      gov.interrupt("polinex helper running (HELPER)");
+    }
+    if (fakeModule.dropAt && !fakeModule.dropBack && now - fakeModule.dropAt > 8000) { fakeModule.dropBack = true; gov.resume(); }
     for (const m of Object.values(modules)) m.tick();
     while (chatQ.length) {
       const line = chatQ.shift();

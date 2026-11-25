@@ -644,6 +644,8 @@ governor = createGovernor({
     } catch (e) { /* no in-game notifications */ }
   },
   loadout: balLoadoutBack,
+  // the placer's side is in crystal_placer/run.js
+  placer: { lootOnly: (v) => { globalThis.__nucPlacer = { lootOnly: v }; } },
   // divan's side is in mines_of_divan/run.js
   divan: {
     digOnly: (v) => { divanAsk().digOnly = !!v; },

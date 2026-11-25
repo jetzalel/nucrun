@@ -103,6 +103,8 @@ const SAME_GOAL = 10;
 const STUCK_NEAR = 5;
 const PLANNER_RANGE = 90;
 const EDGE_RANGE_STRETCH = 1.4;
+const ALT_LEVEL = 5;
+const ALT_NEARER = 0.5;
 const ALT_LANDING_TRIES = 6;
 // a goal landing the native planner calls not standable from two starts this far apart is swapped, for the lobby, for
 // the nearest landable blocks beside it, a few a round (11-19: divan (756, 86, 332) 23x, m197J precursor (656, 117,
@@ -2680,6 +2682,8 @@ module.exports = function createTravel(opts) {
       if (zones.blocking(t.zones, { x: L.x + 0.5, y: L.y + 1, z: L.z + 0.5 }, "noLand")) continue;
       // the block we stand on: a route onto it ends where it started
       if (Math.floor(p.x) === L.x && Math.floor(p.z) === L.z && Math.abs(p.y - L.y - 1) < 1) continue;
+      // about level with the goal, only one nearer it: 11-25 15:35 and 16:01 bal went between two of them, 428 routes
+      if (Math.abs(p.y - opts.walk.y) < ALT_LEVEL && d3({ x: L.x + 0.5, y: L.y + 1, z: L.z + 0.5 }, opts.walk) > d3(p, opts.walk) - ALT_NEARER) continue;
       tries++;
       const r = yield* ask(purpose, "ether", L, { final: false, label: "another landing by the goal" }, from);
       if (r) return r;

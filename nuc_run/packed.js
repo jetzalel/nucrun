@@ -3275,8 +3275,9 @@ const DEN_FLOOR_DY = 12;
 // spots where the sidebar said we walked into the den while the scanner had no queen point yet
 const LEARNED_RADIUS = 15;
 const TEMPLE = /jungle temple/i;
-// the scanner's far z edge (green/orange's side) overshoots the server's: warps land on green and orange 6-8 inside it
-const TEMPLE_FAR_Z_INSET = 7;
+// the scanner's far z edge (green/orange's side) overshoots the server's: warps land on green and orange 6-8 inside it.
+// 8 puts the edge on green's own z (user 11-27: m20AE green z 442, scanner edge 450)
+const TEMPLE_FAR_Z_INSET = 8;
 // "You cannot use this item here!": no casting within this of where it was refused, no landing this near its target
 const REFUSED_CAST_RADIUS = 8;
 const REFUSED_LAND_RADIUS = 3;

@@ -12,9 +12,10 @@ const box = zs.find((z) => /bomb zone/.test(z.name));
 const land = (x, y, z) => zones.vet([{ type: "ETHERWARP", x, y, z }], zs, { x: 480, y: 120, z: 400 });
 let bad = 0;
 const check = (ok, what) => { if (!ok) bad++; console.log(`${ok ? "ok " : "BAD"} ${what}`); };
-check(box && box.z1 === 329 && box.z0 === 217, `far z edge pulled 7 toward the keeper: z ${box.z0}..${box.z1}`);
+check(box && box.z1 === 328 && box.z0 === 217, `far z edge pulled 8 toward the keeper: z ${box.z0}..${box.z1}`);
 check(!land(482, 120, 330), "orange's row (z 330) is landable");
-check(!!land(482, 120, 329), "z 329 is still inside");
+check(!land(482, 120, 329), "z 329 (one past the edge, green's row) is landable");
+check(!!land(482, 120, 328), "z 328 is still inside");
 check(!!land(482, 115, 323), "the temple (z 323) is still no-land");
 check(!land(482, 120, 336), "the old edge (z 336) is landable now");
 // a warp past one cast goes in hops along its line: one whose line crosses the bomb zone is refused, one cast isn't

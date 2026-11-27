@@ -170,7 +170,10 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
 - **Zones** (`zones.js`): the Goblin Queen's crystal (30 around the scanner's queen point, plus 15 around spots
   where the sidebar said "Goblin Queen's Den" while the scanner had no queen) is no walk and no landing, dropped for
   Goblin's own trip (`allowQueenDen`) or a goal inside it. The **Jungle Temple's bomb zone** (the scanner's
-  `bounds`, logged once per lobby as `ZONE ... bomb zone`) is no landing and no casting; with no bounds, the module's
+  `bounds`, logged once per lobby as `ZONE ... bomb zone`) is no landing and no casting. Its far z side (green and
+  orange's) is pulled in by `TEMPLE_FAR_Z_INSET` (8: the scanner's edge overshoots, this puts it on green's z;
+  logged as `warps allowed past z ...`), and a trip only passing the temple keeps to the box shrunk 20 on each side
+  (`TEMPLE_PASS_INSET`, no walk either). With no bounds, the module's
   `noWarpZone` box (Jungle's fitted `TEMPLE_BOX`) stands in. A goal inside it gets warps onto a floor 3-14 out from
   its edge, then a plain walk. A refused teleport ("You cannot use this item here!") adds no casting within 8 of
   where it happened and no landing within 3 of its target, for the lobby.

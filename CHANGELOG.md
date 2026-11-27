@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-11-27 04:30: jungle no-warp edge on green's z
+
+- The Jungle Temple's bomb zone ends one block further out: its far z side is the scanner's edge minus 8 (was 7), so
+  travel may land and cast up to green's own z. m20AE: scanner edge z 450, green at (438, 124, 442), edge was 443,
+  now 442. The `ZONE ... warps allowed past z` line shows it per lobby.
+
 ## 2026-11-27 refactor: one source tree (no behaviour change)
 
 - Sources live in `src/` (`jungle`, `precursor`, `goblin`, `divan`, `bal`, `placer`, `shared`, `governor`): every shared

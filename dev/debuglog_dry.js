@@ -101,7 +101,7 @@ for (const l of out) {
 }
 lines.push("[00:00:09] [Render thread/INFO]: unrelated after");
 fs.writeFileSync(logFile, lines.join("\n") + "\n");
-const { cut } = require(path.resolve(process.argv[2], "../dev/debuglog.js"));
+const { cut } = require(path.join(__dirname, "debuglog.js"));
 const one = cut(fs.readFileSync(logFile, "utf8"), 1);
 ok(one.run === 1 && /\[JTS\] STEP travel/.test(one.text) && /\[Ether\] route failed/.test(one.text), "cut run 1 keeps the module and polinex lines inside it");
 ok(!/unrelated before/.test(one.text) && !/#2 /.test(one.text), "cut run 1 stops at its tail");

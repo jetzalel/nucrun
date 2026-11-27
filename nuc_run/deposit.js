@@ -243,4 +243,4 @@ function createDeposit(opts) {
   };
 }
 
-module.exports = { createDeposit, cleanRows, stateRows, itemCategories, NUCLEUS_LOOT, CATEGORIES, LIMITS };
+module.exports = { createDeposit, stateRows, itemCategories, NUCLEUS_LOOT, CATEGORIES, LIMITS };

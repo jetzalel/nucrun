@@ -71,4 +71,4 @@ function createArrowRefill(opts) {
   };
 }
 
-module.exports = { createArrowRefill, LOW_LINES };
+module.exports = { createArrowRefill };

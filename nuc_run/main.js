@@ -10,11 +10,14 @@ const createProfit = require("./profit");
 const { createDebugLog } = require("./debuglog");
 
 const CATEGORY = "QOL";
-const SUBCATEGORY = "Nuc Run";
+// the alpha build (dev/build_nuc_run.js --alpha) renames these two lines so it runs beside the normal copy
+const NAME = "Nuc Run";
+const PANEL_ID = "nuc_run_panel";
+const SUBCATEGORY = NAME;
 const MACRO_SUBCATEGORY = "Crystal Hollows";
 
 function toggleNucRun() {
-  const ref = macro.get("Nuc Run");
+  const ref = macro.get(NAME);
   if (ref) ref.toggle();
 }
 
@@ -39,7 +42,7 @@ const storageEdit = ButtonSetting("Storage Items", "Opens the storage menu: your
 
 // hooks only run while the gate module is on, so it's the one card the bundle shows under scripts
 const gate = module.create({
-  name: "Nuc Run Watchers",
+  name: `${NAME} Watchers`,
   description: "Keeps every crystal area's watchers going; must be on for the Nuc Run macro",
   category: CATEGORY,
   subcategory: SUBCATEGORY,
@@ -171,7 +174,6 @@ function internalModule(cfg) {
     setting: (id) => (find(id) ? find(id).value : null),
     setSetting: (id, value) => !!find(id) && find(id).set(value),
     settings: () => settings.map((x) => x.name()),
-    addSettings: () => {},
   };
 }
 
@@ -288,7 +290,7 @@ const helperSlotDefs = [["helperSlotJungle", SECTIONS.jungle, "helperSlotBal"], 
 const helperSlot = () => Number(mac.setting("helperSlotJungle")) || 0;
 
 const mac = macro.create({
-  name: "Nuc Run",
+  name: NAME,
   description: "Claims every crystal in the fastest order, fits Bal in around his respawn, then places all five",
   subcategory: MACRO_SUBCATEGORY,
   location: "CRYSTAL_HOLLOWS",
@@ -355,7 +357,7 @@ on("itemGain", (id, amount, source) => {
 on("purseChange", (coins, purse, reason) => dbg.event("PURSE", `${coins > 0 ? "+" : ""}${coins} -> ${purse} (${reason})`));
 
 // unbound until set in the polinex keybinds list, which keeps whatever key you pick
-keybind.create("Toggle Nuc Run", 0, () => {
+keybind.create(`Toggle ${NAME}`, 0, () => {
   if (player.isGuiOpen()) return;
   toggleNucRun();
 });
@@ -486,14 +488,14 @@ on("chatSend", (text, event) => {
   }
   const counts = FORGET_AREAS.map(([k]) => [k, routeMems[k].forgetMine()]).filter(([, n]) => n);
   const total = counts.reduce((sum, [, n]) => sum + n, 0);
-  const z = globalThis.__nucZones;
+  const z = (globalThis.__nucLobby || {}).zones;
   const dead = z && z.dead ? z.dead.length : 0;
   const refused = z && z.refused ? z.refused.length : 0;
   if (z) {
     if (z.dead) z.dead.length = 0;
     if (z.refused) z.refused.length = 0;
   }
-  if (globalThis.__nucExits) globalThis.__nucExits.length = 0;
+  if (globalThis.__nucLobby && globalThis.__nucLobby.exits) globalThis.__nucLobby.exits.length = 0;
   log("PLAN", `/nucforget: ${total} route(s), ${dead} dead end(s), ${refused} refused spot(s)`);
   script.chat(`§6Nuc Run: §fforgot ${total} saved route${total === 1 ? "" : "s"}${total ? ` (${counts.map(([k, n]) => `${k} ${n}`).join(", ")})` : ""}, ${dead} dead end(s) and ${refused} refused teleport spot(s)`);
 });
@@ -645,7 +647,7 @@ governor = createGovernor({
   },
   loadout: balLoadoutBack,
   // the placer's side is in crystal_placer/run.js
-  placer: { lootOnly: (v) => { globalThis.__nucPlacer = { lootOnly: v }; } },
+  placer: { lootOnly: (v, nudge) => { globalThis.__nucPlacer = { lootOnly: v, nudge: nudge || 0 }; } },
   // divan's side is in mines_of_divan/run.js
   divan: {
     digOnly: (v) => { divanAsk().digOnly = !!v; },
@@ -658,7 +660,7 @@ governor = createGovernor({
     // stopped by us, not you: anything that turns it straight back on (the detector macro's takeover handing back) is
     // undone (onEnable). after HOLD_STOP_MS a start is yours again
     if (reason && reason !== "macro stopped") holdStop = { reason, until: Date.now() + HOLD_STOP_MS };
-    const ref = macro.get("Nuc Run");
+    const ref = macro.get(NAME);
     if (ref && ref.isRunning()) ref.stop();
     // stopped by something other than you (a run that can't place, a lobby change...): you may be afk, so say it on
     // the desktop too (user 11-22). the session limit and the alloy stop send their own
@@ -684,7 +686,7 @@ mac.onEnable(() => {
     log("STOP", `Nuc Run turned back on right after it stopped (${why}): stopping it again`);
     script.chat(`§6Nuc Run: §estopped again (${why}); start it yourself to carry on`);
     script.after(50, () => {
-      const ref = macro.get("Nuc Run");
+      const ref = macro.get(NAME);
       if (ref && ref.isRunning()) ref.stop();
     });
     return;
@@ -942,7 +944,7 @@ on("tick", () => {
     }
     saveBalTimer();
   }
-  const ref = macro.get("Nuc Run");
+  const ref = macro.get(NAME);
   // the takeover ended without starting Nuc Run again (you or a failsafe stopped the detector macro): end the run too
   try {
     if (client.isKeyDown(panicKey)) handback.panic(Date.now());
@@ -1062,7 +1064,7 @@ function balCell(bal) {
 }
 
 const panel = gui.hud({
-  id: "nuc_run_panel",
+  id: PANEL_ID,
   width: MIN_W,
   height: 180,
   x: 20,

@@ -30,7 +30,7 @@ const CYCLE_CATS = [["travel", /^(travel|findGuardian|toGuardian|settle|climb|to
   ["bal wait", BAL_IDLE_STEPS], ["fight", /^fight$/], ["dig", /^(detector|hunt)$/]];
 const cycleCat = (step) => (CYCLE_CATS.find(([, re]) => re.test(step)) || ["work"])[0];
 const cycleSecs = (ms) => `${(ms / 1000).toFixed(1)}s`;
-const tripTotals = () => (globalThis.__nucTrips ? JSON.parse(JSON.stringify(globalThis.__nucTrips)) : null);
+const tripTotals = () => { const t = (globalThis.__nucLobby || {}).trips; return t ? JSON.parse(JSON.stringify(t)) : null; };
 // a module turned off with no run of its own going for this long ended without a summary (stopped before starting)
 const SILENT_END_MS = 1500;
 // a straight leg stood still this long, this far from its area, before it got going: no route from there (11-23 22:30:
@@ -38,6 +38,7 @@ const SILENT_END_MS = 1500;
 const LEG_STUCK_MS = 3500;
 const LEG_STUCK_MOVE = 4;
 const LEG_STUCK_FAR = 60;
+const NO_DIRECT_MS = 10 * 60 * 1000;
 // safety cap (user 11-23, someone was banned after a run sat 28 min waiting on a Bal that never came): no module, and
 // no other step (sell, store, placing), runs longer than this. a crystal module is stopped and skipped for this loop
 // (no late retry), and we warp to the nucleus; anything else warps to the nucleus and stops the macro
@@ -63,6 +64,10 @@ const BAL_WINDOW_S = 10;
 const MAX_ATTEMPTS = 2;
 const MAX_DEATHS = 3;
 const LOOP_TAB_WAIT_MS = 15000;
+// 3s after placing, a widget still on "Placed" means loot left on the floor (user 11-26, 20:14: every crystal of the
+// next run refused for 100s): the placer steps a block off for it, up to LOOT_RETRIES times
+const LOOT_CHECK_MS = 3000;
+const LOOT_RETRIES = 3;
 // failures a nucleus warp and a retry can't fix
 const HOPELESS = /safety cap|hotbar|inventory|out of goblin eggs|no (jungle key|precursor apparatus|goblin egg|metal detector|bow|etherwarp)\b|not earned|structure scanner hasn't found|turn on polinex's structure scanner|not in the crystal hollows/i;
 const CLAIM_PROVEN = /crystal (claimed|reached)|crystal already claimed|jade crystal done/i;
@@ -190,6 +195,8 @@ module.exports = function createGovernor(env) {
     m.workS = { ...WORK_GUESS_S, ...m.workS };
     if (!m.legs || typeof m.legs !== "object") m.legs = {};
     m.nucleus = NUCLEUS;
+    // legs that stood still and were warped round this session (not saved): see legStuck
+    m.noDirect = {};
     return m;
   }
 
@@ -238,6 +245,32 @@ module.exports = function createGovernor(env) {
     return any ? out : null;
   }
 
+  // true while waiting on the widget or sending the placer back for the loot
+  function lootCheck() {
+    const c = g.lootCheck;
+    if (!c) return false;
+    tabAt = 0;
+    const tab = tabCached();
+    if (!g.stalePlaced || !tabCache) {
+      g.lootCheck = null;
+      if (c.tries) log("LOOT", `crystal widget reset after ${c.tries} loot retr${c.tries === 1 ? "y" : "ies"}`);
+      return false;
+    }
+    if (Date.now() - c.at < LOOT_CHECK_MS) return true;
+    if (c.tries >= LOOT_RETRIES) {
+      g.lootCheck = null;
+      log("WARN", `the tab list still shows crystals placed after ${LOOT_RETRIES} loot retries, carrying on`);
+      return false;
+    }
+    c.tries++;
+    const still = TASK_KEYS.filter((k) => tabCache[k] === "placed").join(", ");
+    log("LOOT", `${((Date.now() - g.placedAt) / 1000).toFixed(1)}s after placing the tab list still shows ${still || "crystals"} placed: loot left on the floor, placer back for it (${c.tries}/${LOOT_RETRIES})`);
+    g.lootRetry = c.tries;
+    g.task = "placer";
+    enter("start");
+    return true;
+  }
+
   // the tasks still to do: not done this run, not skipped, and the tab list doesn't say it's found or placed
   function needed() {
     const tab = tabCached();
@@ -249,6 +282,7 @@ module.exports = function createGovernor(env) {
   }
 
   function nextStep() {
+    if (lootCheck()) return;
     const keys = needed();
     if (!keys.length) {
       // right after placing, the tab list can still say "placed" for a moment: wait for it before placing again
@@ -619,6 +653,14 @@ module.exports = function createGovernor(env) {
   // one task failed for good or for now: hopeless reasons skip it, others retry once from the nucleus
   function failed(reason) {
     const key = g.task;
+    // a loot retry that fails never stops the loop: the next run starts as it would have
+    if (key === "placer" && g.lootRetry) {
+      log("LOOT", `loot retry ${g.lootRetry} failed: ${reason}`);
+      g.lootRetry = 0;
+      g.task = null;
+      if (g.lootCheck) g.lootCheck.at = Date.now();
+      return enter("plan");
+    }
     g.attempts[key] = (g.attempts[key] || 0) + 1;
     if (key === "placer" && g.allIn && !/health/.test(reason)) return placed(`all five in, ${reason}`);
     if (key === "placer" && g.allIn) recordRun();
@@ -712,6 +754,11 @@ module.exports = function createGovernor(env) {
     }
     if (key === "placer" && ev.type === "signal" && ev.allIn) {
       if (g && g.task === "placer") g.allIn = true;
+      return;
+    }
+    // his cube is there: a reading for the dud rule, but nothing to replan on
+    if (key === "bal" && ev.type === "signal" && ev.bal === "present") {
+      if (g && g.task === "bal") g.balRead = true;
       return;
     }
     if (key === "bal" && ev.type === "signal") {
@@ -979,7 +1026,7 @@ module.exports = function createGovernor(env) {
       if (g.task === "placer") g.legFrom = null;
       log("START", `${g.task} from ${fmt(env.pos())}`);
       env.say(`§f${g.task}`);
-      if (g.task === "placer" && env.placer) env.placer.lootOnly(!!g.allIn);
+      if (g.task === "placer" && env.placer) env.placer.lootOnly(!!g.allIn || !!g.lootRetry, g.lootRetry || 0);
       mod.start();
       enter("running");
     },
@@ -997,6 +1044,13 @@ module.exports = function createGovernor(env) {
           log("BAL", `divan left for him: ${r.reason}`);
           g.task = null;
           g.lastDone = "divan";
+          return enter("plan");
+        }
+        if (key === "placer" && g.lootRetry) {
+          log("LOOT", `loot retry ${g.lootRetry}: ${r.reason}`);
+          g.lootRetry = 0;
+          g.task = null;
+          if (g.lootCheck) g.lootCheck.at = Date.now();
           return enter("plan");
         }
         if (!r.ok) return failed(r.reason);
@@ -1056,7 +1110,11 @@ module.exports = function createGovernor(env) {
     }
     if (now - g.legMark.at < LEG_STUCK_MS || dist(p, NUCLEUS) < 30 || !g.legTo || dist(p, g.legTo) < LEG_STUCK_FAR) return false;
     g.stuckWarped[key] = true;
-    log("STUCK", `${key}: ${((now - g.legMark.at) / 1000).toFixed(1)}s stood at ${fmt(p)} with ${dist(p, g.legTo).toFixed(0)} to go, warping to the nucleus for it`);
+    // the next runs went straight again on the learned ~2.9s and stood 3.5s every time (19:09-19:28 bal -> goblin, 5
+    // runs): that leg goes by the nucleus for a while, then gets one more try
+    const area = g.legOrigin && g.legOrigin !== "nuc" && g.legOrigin !== "loot";
+    if (area) model.noDirect[`${key}@${g.legOrigin}`] = now + NO_DIRECT_MS;
+    log("STUCK", `${key}: ${((now - g.legMark.at) / 1000).toFixed(1)}s stood at ${fmt(p)} with ${dist(p, g.legTo).toFixed(0)} to go, warping to the nucleus for it${area ? ` (${g.legOrigin} -> ${key} by the nucleus for ${NO_DIRECT_MS / 60000} min)` : ""}`);
     g.expectAbort = true;
     mod.stop("no way there from here, going by the nucleus");
     g.forceWarp = true;
@@ -1102,6 +1160,7 @@ module.exports = function createGovernor(env) {
     g.loopAt = Date.now();
     g.stalePlaced = true;
     g.placedAt = g.loopAt;
+    g.lootCheck = { at: g.loopAt, tries: 0 };
     g.fromLoot = true;
     g.task = null;
     const every = env.betweenEvery ? Math.round(env.betweenEvery()) : 0;

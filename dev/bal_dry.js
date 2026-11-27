@@ -55,7 +55,7 @@ if (process.env.HOLE) {
   Object.assign(global.world, { blockAt: (x, y, z) => (shaft(x, y, z) ? "minecraft:air" : blockAt(x, y, z)), isSolid: (p) => !shaft(Math.floor(p.x), Math.floor(p.y), Math.floor(p.z)) && isSolid(p) });
   global.skyblock.scoreboard = () => [process.env.HOLE === "khazad" || P.y >= LINE || (process.env.KHAZADSIDE && (Math.floor(P.x) !== 701 || Math.floor(P.z) !== 483)) ? " ⏣ Khazad-dûm" : " ⏣ Magma Fields"];
 }
-const P = process.env.INSTANTROT === "far" ? { x: 680.5, y: 64, z: 471.5 } : process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
+const P = process.env.COMEIN ? { x: 700.5, y: 64, z: 451.5 } : process.env.INSTANTROT === "far" ? { x: 680.5, y: 64, z: 471.5 } : process.env.SLIP ? { x: 700.6, y: 64, z: 472.24 } : { x: 700.5, y: 64, z: 471.5 };
 let yaw = 0, pitch = 0, held = 0;
 // MOB=1 (with HOLE): out of Khazad-dûm a zombie turns up 4 off and hits for 4 a second until 15 ticks of shots kill it
 // (11-17: stood still outside while a mob took us to 9.8); MOB=behind: it's out of sight
@@ -164,8 +164,10 @@ let mods = [];
 function load(f, cache) { if (cache[f]) return cache[f].exports; const code = fs.readFileSync(path.join(dir, f), "utf8"); const m = { exports: {}, create: (cfg) => { const mod = { cfg, on: false, enabled() { return this.on; }, toggle(v) { if (v === this.on) return; this.on = v; (v ? cfg.onEnable : cfg.onDisable)?.(); }, setting: (n) => (n === "Weapon Slot" ? 1 : n === "Wither Cloak" ? process.env.NOCLOAKOPT ? false : true : n === "Loadout Swap" ? !!process.env.LOADOUT : n === "Fight Loadout" ? 3 : n === "Return Loadout" ? 1 : 250) }; mods.push(mod); return mod; }, export() {}, get: (n) => (process.env.INSTANTROT && n === "Instant Rotations" ? instantRotMod : null) }; cache[f] = m; new Function("module", "exports", "require", code)(m, m.exports, (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache)); return m.exports; }
 const cache = {};
 if (process.env.PIT) cache["travel.js"] = { exports: (opts) => ({ begin() {}, tick: () => (P.y < 60 ? "the etherwarp planner couldn't get there" : (Object.assign(P, opts.walk), "arrived")), stop() {} }) };
+// COMEIN=1: the run starts 20 short of the ledge and travel closes at 10 b/s, so his state is read on the way in
+if (process.env.COMEIN) cache["travel.js"] = { exports: (opts) => ({ begin() { logs.push(`TRAVEL stub heading for ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick() { const d = Math.hypot(opts.walk.x - P.x, opts.walk.y - P.y, opts.walk.z - P.z); if (d <= 0.5) { Object.assign(P, opts.walk); return "arrived"; } const k = 0.5 / d; P.x += (opts.walk.x - P.x) * k; P.y += (opts.walk.y - P.y) * k; P.z += (opts.walk.z - P.z) * k; return "moving"; }, stop() {} }) };
 // ROAM set: travel lands straight on the stand spot it was given (only the roof shuffle is under test)
-if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER || process.env.INSTANTROT === "far") cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
+else if (process.env.ROAM || process.env.HITS || process.env.HOLE || process.env.OTHER || process.env.INSTANTROT === "far") cache["travel.js"] = { exports: (opts) => ({ begin() { stubMoves++; Object.assign(P, opts.walk); logs.push(`TRAVEL stub landed on ${opts.walk.x} ${opts.walk.y} ${opts.walk.z}`); }, tick: () => (opts.arrived() ? "arrived" : "moving"), stop() {} }) };
 load("main.js", cache);
 cache["runstat.js"].exports.listen((ev) => { if (ev.type === "signal") logs.push(`SIGNAL ${ev.bal} size ${ev.size ?? "-"} ${["fullAt", "killAt", "killBy"].filter((k) => ev[k]).map((k) => `${k} ${((ev[k] - now) / 1000).toFixed(1)}s`).join(" ")}`); });
 // LOADOUT_SEEN=1: a loadout line from hypixel already came in before this run
@@ -228,10 +230,12 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 260 : process.env.HOLE ? 260 : pro
   // RESTART=1: the macro is paused and started again 10s after the first hole trip
   if (process.env.RESTART && !global.restarted && logs.some((l) => /PIT trip 1 over/.test(l))) { global.restarted = true; starter.toggle(false); starter.toggle(true); }
   // SHAKE=particles (with NOBAL): a shake at 3s, then particles at his spawn from 4s on and no cube ever seen (11-12);
-  // SHAKE=quiet: the same shake, no particles (a dud); SHAKE=dust: only dust there (not his)
-  if (process.env.SHAKE && Math.abs(t - 3) < 0.026) emit("chatReceive", "The ground starts to shake and the lava bubbles...");
+  // SHAKE=quiet: the same shake, no particles (a dud); SHAKE=dust: only dust there (not his). SHAKEAT=s moves the shake
+  // and the particles after it later (the arrival's own hole trip lasting into them)
+  const shakeAt = Number(process.env.SHAKEAT || 3);
+  if (process.env.SHAKE && Math.abs(t - shakeAt) < 0.026) emit("chatReceive", "The ground starts to shake and the lava bubbles...");
   // his spawn's signature (11-12 log); SHAKE=dust: only the steady dust that sits there with nothing happening
-  if (["particles", "pit", "dust"].includes(process.env.SHAKE) && t > 4 && t < 30 && Math.round(t * 20) % 10 === 0) {
+  if (["particles", "pit", "dust"].includes(process.env.SHAKE) && t > shakeAt + 1 && t < shakeAt + 27 && Math.round(t * 20) % 10 === 0) {
     const sp = { x: 702, y: 51, z: 482 }, at = (type, count) => ({ type, x: sp.x + 0.5, y: sp.y + 1, z: sp.z + 0.5, xDist: 1, yDist: 1, zDist: 1, maxSpeed: 0, count });
     emit("particle", process.env.SHAKE === "dust" ? [at("minecraft:dust", 25)] : [at("minecraft:cloud", 400), at("minecraft:flame", 400), at("minecraft:angry_villager", 400)]);
   }
@@ -292,4 +296,4 @@ for (let i = 0; i < 20 * (process.env.NOBAL ? 260 : process.env.HOLE ? 260 : pro
 console.log(`running=${starter.on} uses=${uses.join(",")} veil=${veil} loadouts=${loadouts.join(",")} menuOpen=${menuOpen} heldTicks=${heldTicks} useDown=${useDown} shotsBare=${shotsBare}`);
 console.log(`loadoutStops=${loadoutStops}`);
 logs.push(`SAMEROT rotations=${rots} repeated=${sameRots}`);
-console.log(logs.filter((l) => /MENU |WARN|sidebar says|Bal dormant \(hp .*waiting out|dormant cube is gone|BOB |UP teleport|a dud spawn|PIT |STATE |TAG |PKT |SIGNS |SAMEROT|YOG |WAIT glancing|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|SLIDE|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));
+console.log(logs.filter((l) => /MENU |ARRIVE |WARN|sidebar says|Bal dormant \(hp .*waiting out|dormant cube is gone|BOB |UP teleport|a dud spawn|PIT |STATE |TAG |PKT |SIGNS |SAMEROT|YOG |WAIT glancing|HURT|DEFEND|MOB |out of Khazad|still says Khazad|his cube is here|dud shake|not a dud|PARTICLES|BOSS|STEP|SUMMARY|RETRY|CLAIM|CLOAK|LOADOUT|SHOOT|VIOLATION|stopped|claimed|WAIT past|SIGNAL|PHASE|back to the ledge|SHIFT|SETUP|CROWD|OTHER|TRAVEL stub|FIGHT (no|still|hits)|PROBE|CLIMB|WARPED|settl|SLIDE|INSTANTROT|instant rotations/.test(l)).map((l) => l.replace(/^\[BAL\] /, "").slice(0, 300)).join("\n"));

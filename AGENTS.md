@@ -5,67 +5,82 @@ Polinex API quirks that cost real debugging time. `CHANGELOG.md` says what chang
 
 ## What this is
 
-Polinex (a Fabric client mod for Hypixel SkyBlock) JavaScript scripts that automate a Crystal Hollows Nucleus run.
-Each crystal area is a self-contained **folder script**. Copy the folder into the game's `polinex/scripts/` and
-approve it in Polinex's Scripts GUI (new or edited scripts show "awaiting review, not loaded" until approved;
-a reload alone is not enough).
+Polinex (a Fabric client mod for Hypixel SkyBlock) JavaScript that automates a Crystal Hollows Nucleus run. It ships
+as one **folder script**, `nuc_run/` (and `nuc_run_alpha/`, the test copy), built from `src/`. Copy it into the
+game's `polinex/scripts/` and approve it in Polinex's Scripts GUI (new or edited scripts show "awaiting review, not
+loaded" until approved; a reload alone is not enough).
 
-| Folder | Crystal | Trace tag in `latest.log` | README |
+| `src/` folder | Crystal | Trace tag in `latest.log` | README |
 | --- | --- | --- | --- |
-| `jungle_temple/` | Amethyst (Jungle Temple) | `[JTS]` | yes |
-| `precursor_city/` | Sapphire (Precursor Remnants) | `[PCR]` | yes |
-| `goblin_holdout/` | Amber (Goblin Holdout) | `[GBH]` | yes |
-| `mines_of_divan/` | Jade (Mines of Divan) | `[MOD]` | yes |
-| `bal_starter/` | Topaz (Bal, Magma Fields) | `[BAL]` | yes |
-| `crystal_placer/` | Places all five in the Crystal Nucleus | `[NUC]` | yes |
+| `jungle/` | Amethyst (Jungle Temple) | `[JTS]` | yes |
+| `precursor/` | Sapphire (Precursor Remnants) | `[PCR]` | yes |
+| `goblin/` | Amber (Goblin Holdout) | `[GBH]` | yes |
+| `divan/` | Jade (Mines of Divan) | `[MOD]` | yes |
+| `bal/` | Topaz (Bal, Magma Fields) | `[BAL]` | yes |
+| `placer/` | Places all five in the Crystal Nucleus | `[NUC]` | yes |
+| `shared/` | travel, zones, routes, crystal boxes, run stats, ... used by every area | | |
+| `governor/` | Nuc Run itself: order, `/warp nucleus` legs, Bal's respawn, selling/storing | `[GOV]` | yes |
 
-The **Governor** (`governor/`, details in `governor/README.md`) queues the modules, picks the order and the
-`/warp nucleus` legs, and schedules around Bal's respawn. Each module still ends at its crystal and travels on its own.
+The **Governor** (details in `src/governor/README.md`) queues the areas, picks the order and the `/warp nucleus`
+legs, and schedules around Bal's respawn. Each area still ends at its crystal and travels on its own.
 
-## The governor build (`nuc_run/`)
+## The build (`nuc_run/`)
 
-`require()` only reads inside a script's own folder, so the shipped script is `nuc_run/`, **generated** by
-`node dev/build_nuc_run.js`: every module file becomes `<prefix>_<file>.js` (jungle, precursor, goblin, divan, bal,
-placer), wrapped in a function so `governor/main.js` hands each module its own `require` and its own script store
-keys (`<prefix>.<key>`), the shared files once as `shared_*.js` (the build fails if their copies differ), and
-`governor/*` as is. Polinex uploads take at most 40 files per script folder and the build fails past that: a file
-that's the same in several modules goes in `SHARED` (build and `governor/main.js` both) instead of being copied per
-prefix. Small files named in the build's `PACKED` list (`trace`, `instantrot`, `waysin`) are written into one `packed.js`:
-per-module ones keyed `<prefix>_<file>`, shared ones (also in `SHARED`) once as `shared_<file>`; the mount shim reads
-`packed.js` before falling back to `require`. Add a name there when the count gets near 40 again. **Never edit `nuc_run/` by hand**: edit the module folder or `governor/`, rebuild, commit both.
-The standalone module folders keep working on their own.
+`require()` only reads inside a script's own folder, so `nuc_run/` is **generated** by `node dev/build_nuc_run.js`
+(`--alpha` writes `nuc_run_alpha/`: the same files with "Nuc Run (alpha)" names, from the `NAME` / `PANEL_ID` lines
+of `src/governor/main.js`, so both copies can be loaded at once). **Never edit `nuc_run/` by hand**: edit `src/`,
+rebuild, commit both (`nuc_run_alpha/` isn't committed).
+
+- Area files become `<prefix>_<file>.js` (jungle, precursor, goblin, divan, bal, placer) and `src/shared/*` becomes
+  `shared_<file>.js`, each wrapped in a function so `governor/main.js`'s mount shim hands each area its own `require`
+  and its own script store keys (`<prefix>.<key>`). An area's `require("./travel")` gets the shared file; the build
+  fails if an area file has a shared file's name, or if `SHARED` in `governor/main.js` doesn't list `src/shared/`.
+  The shared files are loaded once **per area**, so state every area must see lives on `globalThis.__nucLobby`
+  (`LOBBY.<name>` in the shared files), not in module variables.
+- `src/governor/*` is copied as is.
+- Polinex uploads take at most 40 files. Every area/shared file of 300 lines or less goes into one `packed.js`
+  (keyed `<prefix>_<file>` / `shared_<file>`, which the mount shim reads before `require`), so splitting a source
+  file never costs a slot; the build fails past 40 (it's at 25).
+- **Includes.** A `// #include <dir>/<part>.js` line is replaced by that file, byte for byte, by the build and by
+  the dry runs (`dev/includes.js`). The four longest files are kept that way: `shared/travel.js` (parts in
+  `shared/travel/`), `bal/main.js` (`bal/main/`), `divan/run.js` (`divan/run/`), `jungle/grapple.js`
+  (`jungle/grapple/`). The entry file keeps the requires, the state and the closure's skeleton; the parts hold the
+  functions by topic, in their original order. A part is a slice of that scope, not a module: it sees the entry's
+  variables and the other parts' functions. Function declarations can move between parts freely (they're
+  hoisted); a `const` / `let` stays where it is in the order. A stack trace points at the built file
+  (`nuc_run/shared_travel.js` etc.), two header lines below the expanded source.
 
 - The governor hears each run through `runstat.js`'s `listen()` (begin / step / end events, plus `signal` events for
-  readings that aren't steps: Bal's phase from his hp); a module needs nothing else to be driven. A run that ends ok with the title in `governor/main.js`'s `modules` table finishes its task
+  readings that aren't steps: Bal's phase from his hp); an area needs nothing else to be driven. A run that ends ok with the title in `governor/main.js`'s `modules` table finishes its task
   (Jungle: `Jungle Skip`, its run hands over to the skip). Any failed end fails the task.
-- The governor starts and stops modules through their run module toggles, never by calling into them. In the
-  bundle, the mount shim turns each module's `module.create` into an internal toggle (`internalModule` in
-  `governor/main.js`), so Scripts only lists Nuc Run Watchers; each module's `settings` go on the macro page. A setting that should only show while another is on is listed in the module's
-  `module.create({ shownWith: [[setting, controller]] })`; the mount shim folds it into the section `visibleWhen` as
-  one predicate, and a module only calls `dependsOn` itself when it runs standalone (`!handle.internal`).
+- The governor starts and stops areas through their run module toggles, never by calling into them. The mount shim
+  turns each area's `module.create` into an internal toggle (`internalModule` in `governor/main.js`), so Scripts
+  only lists Nuc Run Watchers; each area's `settings` go on the macro page. A setting that should only show while
+  another is on is listed in the area's `module.create({ shownWith: [[setting, controller]] })`; the mount shim folds
+  it into the section `visibleWhen` as one predicate.
+- The governor's signals to the areas are plain globals it sets: `__nucBlatant`, `__nucMenu`, `__nucHelper`,
+  `__nucServerId`, `__nucAreasLeft`, `__nucBalAlone`, `__nucDivan`, `__nucPlacer` (dry runs leave them unset).
 - `governor.js` reads the game only through its `env`, so `dev/governor_dry.js` runs it with fake modules.
 
-## Layout of a module
+## Layout of an area
 
-- `main.js`: entry point. Registers the Polinex modules (`module.create`), buttons, event hooks, waypoints.
+- `main.js`: entry point. Registers the area's modules (`module.create`), buttons, event hooks, waypoints.
 - `run.js` (Bal keeps it all in `main.js`): the run as a **step state machine**. `STEPS[run.step]()` is called
   every client tick; `enter(step)` switches; `finish(ok, reason)` ends the run and releases every key.
-- `trace.js`: per-tick trace and event log written to `latest.log` with the module's tag. Logs are how every
-  module was tuned: run it in game, grep the tag, read what happened tick by tick.
-  In the bundle the per-tick lines only run with the Nuc Run page's **Detailed Trace** setting on (`script.detailedTrace()`
+- `trace.js`: per-tick trace and event log written to `latest.log` with the area's tag. Logs are how every
+  area was tuned: run it in game, grep the tag, read what happened tick by tick.
+  The per-tick lines only run with the Nuc Run page's **Detailed Trace** setting on (`script.detailedTrace()`
   from the store shim); turn it on before recording a run to tune from.
-- `travel.js` with `zones.js`, `pathq.js`, `routemem.js`, `terrain.js`: **shared travel, identical in every
-  module** (see below).
-- `locate.js`: **shared structure scanner anchor + locate, identical in every module that has it** (Jungle,
-  Precursor, Goblin, Divan; see below). It `require`s `./travel`.
+- `src/shared/` (one copy, used by every area that requires it):
+  - `travel.js` with `zones.js`, `pathq.js`, `routemem.js`, `terrain.js`, `walker.js`: travel (see below).
+  - `locate.js`: structure scanner anchor + locate (Jungle, Precursor, Goblin, Divan). It `require`s `./travel`.
+  - `storage.js`: takes items out of `/ec` pages and `/bp` slots (`createStorageGrab`, `parseStorages`), and reports
+    which ones it left with none of the items (`emptied`). Divan's Tools From Storage step uses it.
+  - `runstat.js`: run stats (see below). `crystal.js`: crystal boxes (see below). `grab.js`: item pickups.
+  - `loadout.js`: native `helper.loadout(n)` wrapper (`createLoadoutSwap({ log }).tick(n)` → null while working,
+    then `{ ok, why }`); stops the native handle on reset. Bal and Divan use it.
+  - `instantrot.js`: Polinex's Instant Rotations held off while an area needs smooth aim (blatant mode only).
 - `solver.js` (Divan only): treasure spots and metal detector maths.
-- `storage.js`: **shared**, takes items out of `/ec` pages and `/bp` slots (`createStorageGrab`, `parseStorages`), and reports which ones it left with none of the items (`emptied`).
-  Only Divan has it so far (its Tools From Storage step); the jungle key and precursor apparatus will reuse it with
-  an extra step that moves the item into a set hotbar slot. Copies must stay identical like `travel.js`.
-- `runstat.js`: **shared run stats, identical in every module** (see below).
-- `crystal.js`: **shared crystal box, identical in every module that claims** (see below).
-- `loadout.js`: **shared** native `helper.loadout(n)` wrapper (`createLoadoutSwap({ log }).tick(n)` → null while
-  working, then `{ ok, why }`); stops the native handle on reset. Bal and Divan use it.
 
 ## Crystal claims (`crystal.js`)
 
@@ -111,8 +126,7 @@ is made, `stats.step(name)` from `enter()`, and `stats.end(ok, reason)` in `fini
 
 ## Shared travel (`travel.js`, `zones.js`, `pathq.js`, `routemem.js`, `terrain.js`)
 
-Every module that travels has byte-identical copies of all five. **Edit one, copy it to all, and check the md5s match**
-(the build fails otherwise).
+All five live once in `src/shared/`; `travel.js` is split into `src/shared/travel/` parts (see Includes above).
 
 ```js
 const trip = createTravel({ log, walk, walkRange, landing, distance, arrived, nextLanding?, noEtherwarp?, noWarpZone?, allowQueenDen? });
@@ -178,7 +192,7 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   goes through only on a **free tunnel onto the walk** (`tunnelOntoWalk`): no block in the full range, feet at most
   0.5 into a slope or 3 above the floor, that floor within 1.5 of the walk's level and 1.75 of it flat, 4 on along it.
   Anything else on a climb is dropped (a hop onto a ledge above the walk walks into the cliff).
-- Jungle's trip passes `grapple` (`jungle_temple/grapple.js`): hops run on every walk stretch of the trip and the
+- Jungle's trip passes `grapple` (`src/jungle/grapple.js`): hops run on every walk stretch of the trip and the
   guardian walk, wherever a hop saves 1 s or more. A refused hook stops hops within 5 of that spot for the lobby.
 - **Lobby id**: every shared file reads it through `globalThis.__nucServerId` (defined the same in `routemem.js`,
   `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
@@ -256,7 +270,7 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
 - `inventory.moveToHotbar(from, slot, onDone)` opens the player inventory and makes one paced swap. An open screen,
   empty source, held cursor item or concurrent swap fails through `onDone(false)`; `inventory.open()` is also available.
 - Divan's Polinex Detector uses `macro.takeover(name, { until })`: it stops the running macro (Nuc Run) and starts it
-  again on hand-back. `governor/main.js` gets the handle through the module store's `handoff()` and skips its
+  again on hand-back. `src/governor/main.js` gets the handle through the module store's `handoff()` and skips its
   `onDisable` stop / `onEnable` restart while it runs; keep that path if the Nuc Run macro lifecycle changes. With
   Polinex Detector on, Divan never falls back to our own hunt (user rule): restart the macro or end the run (`noHunt`).
 - `helper.loadout(n)` uses GearSwapper and shares the script's menu-operation slot with bazaar, deposit and jax.
@@ -269,7 +283,7 @@ Bal): `/jungle temple/i`, `/precursor/i`, `/yolkar|goblin king|^king\b/i`, `/que
   `keepOn`, held off by Bal at the ledge and Jungle in the temple; holders always win), while the engines (Pathfinding Engine, ...) are `blank` entries `module.get`
   doesn't return.
 - Scripts can't write files: `script.log` (into `latest.log`) and the script store are the only outputs. The governor's
-  **Debug Log** (`governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts
+  **Debug Log** (`src/governor/debuglog.js`, `[DBG] #<run>` lines) is the per-run record; `node dev/debuglog.js [run]` cuts
   one run out of `latest.log`. A new event or reading worth having in it goes through `dbg.event(kind, msg)` (any
   thread) or a `read` getter in `governor/main.js`.
 - `etherwarp.stop()` clears `failed()` and `pathfindFailed()`. Read both **before** calling stop.
@@ -381,7 +395,7 @@ test, and add a scenario when a bug is fixed. The harnesses only catch logic mis
 in-game `latest.log` traces, and each module README lists what is verified in game and what still needs checking.
 - Safety cap (`MODULE_MAX_MS`, 7 min, user 11-23 after a ban): the governor stops any module or step that runs longer
   and warps to the nucleus. Never raise or remove it without the user asking.
-- `globalThis.__nucBalAlone` (set in `governor/main.js`): true while every crystal other than Bal is done, found or
+- `globalThis.__nucBalAlone` (set in `src/governor/main.js`): true while every crystal other than Bal is done, found or
   placed, or while the governor has chosen to stay at Bal (`status().balStaying`). Bal's Kill Yogs While Waiting reads it; with no governor running it's treated as true.
-- Blatant Etherwarp travel mode: `governor/main.js` sets `globalThis.__nucBlatant` to its setting's getter and shared
-  `travel.js` reads it through `blatant()`. Keep every copy of travel.js identical.
+- Blatant Etherwarp travel mode: `src/governor/main.js` sets `globalThis.__nucBlatant` to its setting's getter and shared
+  `travel.js` reads it through `blatant()`.

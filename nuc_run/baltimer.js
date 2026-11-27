@@ -26,6 +26,10 @@ const DM_CHAT = /^(from|to)\b/i;
 const CONTEST_KILLS = 2;
 const CONTEST_EARLY_MS = 5000;
 const CONTEST_WINDOW_MS = 20 * 60 * 1000;
+// one kill by others this close to when he was due grown is enough: they're waiting on him (11-26 00:18: died 4s after
+// he was due; the lobby only counted as contested 4 min later, after the next one went to them as well)
+const CONTEST_FAST_MS = 10000;
+const CONTEST_FAST_EARLY_MS = 5000;
 // dormant on arrival in a contested lobby: date the kill this much after the earliest it can have been, so the next
 // visit comes early (waiting at the ledge) rather than late (him dead again)
 const CONTEST_DORMANT_SLACK_MS = 5000;
@@ -61,6 +65,7 @@ module.exports = function createBalTimer(log, opts = {}) {
   let dudAt = 0;
   // when kills by someone else were seen (shrinking or dormant on arrival, died before we shot, kill not credited)
   let others = [];
+  let fast = [];
   let contestedLogged = false;
   let lobbyKills = [];
   const store = opts.store || null;
@@ -95,10 +100,12 @@ module.exports = function createBalTimer(log, opts = {}) {
 
   function contested() {
     others = others.filter((t) => Date.now() - t < CONTEST_WINDOW_MS);
-    const on = others.length >= CONTEST_KILLS;
+    fast = fast.filter((t) => Date.now() - t < CONTEST_WINDOW_MS);
+    const on = others.length >= CONTEST_KILLS || fast.length > 0;
     if (on !== contestedLogged) {
       contestedLogged = on;
-      log("BAL", on ? `${others.length} kills by other players in ${CONTEST_WINDOW_MS / 60000} min: contested lobby, aiming to be at his ledge just before he's grown` : "no recent kills by other players: aiming for when he's grown again");
+      const why = others.length >= CONTEST_KILLS ? `${others.length} kills by other players in ${CONTEST_WINDOW_MS / 60000} min` : "a kill by other players as soon as he was grown";
+      log("BAL", on ? `${why}: contested lobby, aiming to be at his ledge just before he's grown` : "no recent kills by other players: aiming for when he's grown again");
     }
     return on;
   }
@@ -119,7 +126,18 @@ module.exports = function createBalTimer(log, opts = {}) {
     return next;
   }
 
+  // when he was, or was due to be, grown; 0 when there's nothing to go by
+  function grownDue() {
+    if (state === "up") return fullAt || upAt;
+    return state === "dead" && killAt ? killAt + respawnMs + growMs : 0;
+  }
+
   function otherKill(at = Date.now()) {
+    const due = grownDue();
+    if (due && at >= due - CONTEST_FAST_EARLY_MS && at <= due + CONTEST_FAST_MS) {
+      fast.push(Date.now());
+      log("BAL", `others killed him ${((at - due) / 1000).toFixed(0)}s from when he was due grown`);
+    }
     others.push(Date.now());
     learnOtherKill(at);
     contested();
@@ -267,12 +285,13 @@ module.exports = function createBalTimer(log, opts = {}) {
       killExact = false;
       dudAt = 0;
       others = [];
+      fast = [];
       contestedLogged = false;
       lobbyKills = [];
     },
 
     // kept across a script reload, which otherwise leaves him unknown (11-20: 57-88s waited at his ledge per reload)
-    snapshot: () => ({ state, killAt, upAt, shakeAt, fullAt, killExact, dudAt, others: others.slice(), lobbyKills: lobbyKills.slice(), growMs, respawnMs }),
+    snapshot: () => ({ state, killAt, upAt, shakeAt, fullAt, killExact, dudAt, others: others.slice(), fast: fast.slice(), lobbyKills: lobbyKills.slice(), growMs, respawnMs }),
     restore(snap) {
       if (!snap || !["dead", "up"].includes(snap.state)) return false;
       const num = (v, d) => (typeof v === "number" && isFinite(v) ? v : d);
@@ -286,6 +305,7 @@ module.exports = function createBalTimer(log, opts = {}) {
       growMs = num(snap.growMs, growMs);
       respawnMs = num(snap.respawnMs, respawnMs);
       others = Array.isArray(snap.others) ? snap.others.slice() : [];
+      fast = Array.isArray(snap.fast) ? snap.fast.slice() : [];
       lobbyKills = Array.isArray(snap.lobbyKills) ? snap.lobbyKills.slice() : [];
       return true;
     },

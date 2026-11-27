@@ -29,7 +29,7 @@ global.world = {
     window: (x0, y0, z0, sx, sy, sz) => { const out = new Array(sx * sy * sz); let i = 0; for (let y = 0; y < sy; y++) for (let z = 0; z < sz; z++) for (let x = 0; x < sx; x++) out[i++] = code(x0 + x, y0 + y, z0 + z); return out; } }),
 };
 function search(goal) {
-  delete globalThis.__nucTerrain;
+  if (globalThis.__nucLobby) delete globalThis.__nucLobby.terrain;
   const m = { exports: {} };
   new Function("module", "exports", "require", source)(m, m.exports, () => ({}));
   m.exports.keep(() => {});
@@ -64,7 +64,7 @@ check("a low goal past the recorded blocks takes the deep path toward it", !lowL
 
 // cut off before either finishes: still the top path
 const cut = (() => {
-  delete globalThis.__nucTerrain;
+  if (globalThis.__nucLobby) delete globalThis.__nucLobby.terrain;
   const m = { exports: {} };
   new Function("module", "exports", "require", source)(m, m.exports, () => ({}));
   m.exports.keep(() => {});

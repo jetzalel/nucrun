@@ -67,7 +67,7 @@ const walker = req("./walker");
 let bad = 0;
 function scenario(name, rules, fn) {
   Object.assign(P, { x: 0, y: 60, z: 0 });
-  F = rules; follow = null; if (globalThis.__nucLegMem && !rules.keepLegs) { globalThis.__nucLegMem.legs = []; globalThis.__nucLegMem.last = {}; } queries = 0; maxInflight = 0; followCalls = 0; walkToCalls = 0; warpCalls = 0; legacyPathfind = 0; rotation.looked = null;
+  F = rules; follow = null; if (globalThis.__nucLobby.legMem && !rules.keepLegs) { globalThis.__nucLobby.legMem.legs = []; globalThis.__nucLobby.legMem.last = {}; } queries = 0; maxInflight = 0; followCalls = 0; walkToCalls = 0; warpCalls = 0; legacyPathfind = 0; rotation.looked = null;
   walker.stop(); walker.ether.stop(); logs.length = 0;
   const why = fn();
   if (why) { bad++; console.log(`BAD ${name}: ${why}`); console.log(logs.map((l) => `    ${l}`).join("\n")); } else console.log(`OK ${name}`);

@@ -65,7 +65,8 @@ function chooseLeg(m, from, to, key, fromKey, exitS = 0) {
   if (!fromKey && dist(from, m.nucleus) <= AT_NUC) {
     const learned = learnedLeg(m, key, "nuc", to);
     a = { s: learned === null ? legSeconds(m, from, to) : learned, timed: true };
-  } else a = areaLeg(m, from, to, key, fromKey);
+  } else if (fromKey && m.noDirect && m.noDirect[`${key}@${fromKey}`] > Date.now()) a = { s: Infinity, timed: true };
+  else a = areaLeg(m, from, to, key, fromKey);
   // no warp to fall back on: far or not, it's the only way there
   if (a.s === Infinity && viaNuc === Infinity) a = { s: m.overheadS + dist(from, to) * DIRECT_DETOUR / m.speed, timed: false };
   const direct = a.s + exitS;
@@ -156,4 +157,4 @@ function plan(ctx) {
   return { next: best.order[0], leg: best.legs[0], order: best.order.map((t) => t.key), totalS: best.totalS, legs: best.legs };
 }
 
-module.exports = { plan, chooseLeg, fromLoot, simulate, legSeconds, learnedLeg, NUC_MARGIN_S, LEG_SAME_TO, DIRECT_NEAR };
+module.exports = { plan, chooseLeg, fromLoot, simulate, NUC_MARGIN_S, LEG_SAME_TO };

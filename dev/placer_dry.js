@@ -2,7 +2,7 @@
 const fakePolinex = require("./fake_polinex");
 const fs = require("fs"), path = require("path");
 const dir = path.resolve(process.argv[2]);
-if (process.env.LOOTONLY) globalThis.__nucPlacer = { lootOnly: true };
+if (process.env.LOOTONLY) globalThis.__nucPlacer = { lootOnly: true, nudge: +(process.env.NUDGE || 0) };
 const far = process.argv[3] === "far";
 let now = 1e6; Date.now = () => now;
 // RAND=0.1: clockwise round the ring (0.9: counterclockwise), and a fixed roof edge offset
@@ -22,7 +22,8 @@ global.ButtonSetting = (n, d, fn) => ({ n, fn });
 global.BooleanSetting = (n, d, v) => ({ n, value: v });
 global.esp = { blockOutline() {}, blockFill() {} };
 global.packet = new Proxy({}, { get: (t, k) => String(k) });
-const P = far ? { x: 513.5, y: 106, z: 640 } : { x: 533.02, y: 109, z: 528.84 };
+// NUDGE=n: a loot retry from on the loot spot (the dry floor is y 108 here)
+const P = far ? { x: 513.5, y: 106, z: 640 } : process.env.NUDGE ? { x: 513.5, y: 109, z: 551.5 } : { x: 533.02, y: 109, z: 528.84 };
 // the real layout (00:55 in game): five columns of 3 stands at y 110.15/110.52/110.89 over skyhanni's boxes; the text
 // only loads within 15 blocks. Sapphire isn't collected (its label says so), Jade is already placed
 const SLOTS = [["Sapphire", 547, 529], ["Jade", 547, 497], ["Topaz", 513, 478], ["Amethyst", 479, 497], ["Amber", 479, 529]];

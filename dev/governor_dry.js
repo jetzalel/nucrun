@@ -10,8 +10,8 @@ let now = 1_000_000;
 let profileClosed = false;
 Date.now = () => now;
 
-const createGovernor = require(path.join(repo, "governor/governor.js"));
-const createBalTimer = require(path.join(repo, "governor/baltimer.js"));
+const createGovernor = require(path.join(repo, "src/governor/governor.js"));
+const createBalTimer = require(path.join(repo, "src/governor/baltimer.js"));
 
 const NUC = { x: 513.5, y: 106, z: 526.5 };
 const LOBBY = [
@@ -33,6 +33,7 @@ function run(scenario) {
   let pos = { ...NUC };
   let tab = [];
   let tabAt = 0;
+  let lootNudged = false;
   let deaths = 0, deathAt = 0;
   const WIDGET = ["Crystals:", " Jade: ✖ Not Found", " Amber: ✖ Not Found", " Amethyst: ✖ Not Found", " Sapphire: ✖ Not Found", " Topaz: ✖ Not Found"];
   const timer = createBalTimer(log);
@@ -126,6 +127,22 @@ function run(scenario) {
           if (t >= 75000) fakeModule.tripped = true;
           if (live.step === "outside") return;
         }
+        // balpresent: his cube is found on a long hole trip with a flat hp (one "present", no phase), back on the
+        // ledge 60s in, then fought (11-25 22:45, 22:48: left as a dud on getting back)
+        if (scenario === "balpresent" && key === "bal" && !live.fought && (live.step === "wait" || live.step === "outside")) {
+          const t = now - live.workAt, want = t >= 15000 && t < 60000 ? "outside" : "wait";
+          if (t >= 50000 && !fakeModule.presentSent && !process.env.NOPRESENT) {
+            fakeModule.presentSent = true;
+            emit(key, { type: "signal", title, bal: "present" });
+          }
+          if (live.step !== want) { live.step = want; emit(key, { type: "step", title, step: want }); }
+          if (t < 66000) return;
+          live.step = "fight";
+          live.fought = true;
+          live.workAt = now;
+          emit(key, { type: "step", title, step: "fight" });
+          return;
+        }
         // balgrown: he's nearly full when his first reading comes
         if (scenario === "balgrown" && key === "bal" && live.step === "wait" && !fakeModule.balRead) {
           fakeModule.balRead = true;
@@ -176,9 +193,11 @@ function run(scenario) {
           if (unproven && scenario === "claimchat") chatQ.push("✦ CRYSTAL FOUND (2/5)", "Sapphire Crystal");
           if (unproven && scenario === "claimtab") tabAt = now + 3000;
           if (key === "placer") {
-            tab = [];
+            if (!(scenario === "lootleft" && lootNudged)) tab = [];
             // staletab: the widget keeps all five "Placed" for 60s after our placement (20:09:33)
             if (scenario === "staletab") { tab = WIDGET.map((l) => l.replace("✖ Not Found", "✔ Placed")); tabAt = now + 60000; }
+            // lootleft: an item left on the floor keeps "Placed" until a loot retry steps a block off (11-26 20:14)
+            if (scenario === "lootleft" && !lootNudged) tab = WIDGET.map((l) => l.replace("✖ Not Found", "✔ Placed"));
             // the run ends on the loot spot, 25 south of where /warp nucleus lands
             pos = { x: 513.5, y: 106, z: 551.5 };
           }
@@ -277,7 +296,10 @@ function run(scenario) {
     // profile: a click opens another player's profile 20s in, left open until closed
     screen: { title: () => (scenario === "profile" && now >= 1_020_000 && !profileClosed ? "§fJumpingPxl's Profile" : null), close: () => { profileClosed = true; out.push(`FAKE screen closed at ${((now - 1_000_000) / 1000).toFixed(1)}s`); } },
     modules,
-    placer: { lootOnly: (v) => { if (v) out.push("FAKE placer loot only"); } },
+    placer: { lootOnly: (v, nudge) => {
+      if (v) out.push(`FAKE placer loot only${nudge ? `, nudge ${nudge}` : ""}`);
+      if (nudge && scenario === "lootleft") { lootNudged = true; tabAt = now + 300; }
+    } },
     divan: DIG ? { digOnly: (v) => { dig.only = v; }, leave: (w) => { if (w) out.push(`FAKE leave asked: ${w}`); dig.leave = w; }, carried: () => dig.tools } : undefined,
     balTimer: timer,
     sell,
@@ -303,9 +325,9 @@ function run(scenario) {
   }
   if (scenario === "balhelper") { pos = { ...AREA.bal }; }
   if (scenario === "stuckbal") tab = WIDGET.map((l) => (/Topaz/.test(l) ? l : l.replace("✖ Not Found", "✔ Found")));
-  if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab") tab = WIDGET.slice();
+  if (scenario === "claimnone" || scenario === "claimtab" || scenario === "staletab" || scenario === "lootleft") tab = WIDGET.slice();
   // every leg after the first warps to the nucleus, so bal only goes first (and gets left dormant) when we start at him
-  if (["stuckbal", "balnotrip", "baldormant", "balgrown", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel", "predigledge"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
+  if (["stuckbal", "balnotrip", "baldormant", "balpresent", "balgrown", "balgrow", "balshrink", "balshrinkloadout", "baldormantsig", "baltravel", "predigledge"].includes(scenario)) pos = { x: 690, y: 45, z: 670 };
 
   let midShown = false;
   gov.start();
@@ -315,7 +337,7 @@ function run(scenario) {
     if (warpUntil && now >= warpUntil) { pos = { ...NUC }; warpUntil = 0; }
     if (scenario !== "sellnone" && sellWanted && now - sellAt >= 1000) { sellWanted = false; selling = true; out.push("FAKE auto sell started"); }
     if (selling && now - sellAt >= 5000) { selling = false; out.push("FAKE auto sell ended"); }
-    if (tabAt && now >= tabAt) { tab = scenario === "staletab" ? WIDGET.slice() : WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
+    if (tabAt && now >= tabAt) { tab = scenario === "staletab" || scenario === "lootleft" ? WIDGET.slice() : WIDGET.map((l) => (/Sapphire/.test(l) ? " Sapphire: ✖ Not Placed" : l)); tabAt = 0; }
     // balgrow: the governor says when it's chosen to wait at bal (Kill Yogs While Waiting reads it, user 11-22)
     if (scenario === "balgrow") {
       const staying = !!(gov.status() && gov.status().balStaying);
@@ -364,7 +386,8 @@ function run(scenario) {
     }
     gov.tick();
     // the governor always loops; one placed run is the whole scenario
-    if (looped && scenario !== "loopstats" && scenario !== "staletab" && !sellScenario) break;
+    if (looped && scenario !== "loopstats" && scenario !== "staletab" && scenario !== "lootleft" && !sellScenario) break;
+    if (scenario === "lootleft" && looped && /START (?!placer)\w+ from/.test(out.slice(out.findIndex((l) => /LOOP placed/.test(l))).join("\n"))) break;
     if (scenario === "staletab" && looped && /TAB crystal widget reset/.test(out.join("\n"))) break;
     // sell scenarios: up to the next run's first task
     if (sellScenario && restarted && loops >= (scenario === "sellevery2" || scenario === "storeevery2" ? 2 : 1)) break;
@@ -436,12 +459,11 @@ function mount(lobbyTest) {
   };
   let autoSellSacks = false;
   const cache = {};
-  const sourceDirs = { jungle: "jungle_temple", precursor: "precursor_city", goblin: "goblin_holdout", divan: "mines_of_divan", bal: "bal_starter", placer: "crystal_placer" };
   function load(file) {
     if (cache[file]) return cache[file].exports;
     const match = /^(jungle|precursor|goblin|divan|bal|placer)_main\.js$/.exec(file);
-    const source = file === "main.js" ? path.join(repo, "governor", "main.js") : match ? path.join(repo, sourceDirs[match[1]], "main.js") : path.join(dir, file);
-    let code = fs.readFileSync(source, "utf8");
+    const source = file === "main.js" ? path.join(repo, "src", "governor", "main.js") : match ? path.join(repo, "src", match[1], "main.js") : path.join(dir, file);
+    let code = require("./includes").expand(source);
     if (match) code = `module.exports = function (script, require, module, exports) {\n${code}\nreturn module.exports;\n};`;
     const m = file === "main.js" ? Object.assign(moduleGlobal, { exports: {} }) : { exports: {} };
     cache[file] = m;

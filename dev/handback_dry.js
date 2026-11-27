@@ -1,7 +1,7 @@
 // handback dry run: what happens after a detector-macro takeover ends without handing back.
 // usage: node dev/handback_dry.js (prints one line per case)
 const path = require("path");
-const createHandback = require(path.join(__dirname, "..", "governor", "handback.js"));
+const createHandback = require(path.join(__dirname, "..", "src", "governor", "handback.js"));
 
 function play(label, events) {
   const h = createHandback(1500);

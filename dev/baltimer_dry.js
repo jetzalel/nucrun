@@ -21,6 +21,17 @@ if (process.argv[3] === "restore") {
   console.log(`unknown restored: ${m.exports(log).restore(m.exports(log).snapshot())}`);
   process.exit(0);
 }
+// fast: one kill by others 4s after he was due grown makes the lobby contested on its own (11-26 00:18)
+if (process.argv[3] === "fast") {
+  const t = m.exports(log);
+  t.onChat("The boss looks weak and tired and retreats into the lava...");
+  const due = t.fightableAt();
+  now = due + 6000;
+  t.onBalSignal({ bal: "dead", killAt: due + 4000 });
+  console.log(`one kill 4s after he was due: contested=${t.contested()}`);
+  console.log(logs.filter((l) => /due grown|contested/.test(l)).join("\n"));
+  process.exit(0);
+}
 if (process.argv[3] === "learn") {
   const disk = {};
   const store = { get: (k) => (k in disk ? disk[k] : null), set: (k, v) => { disk[k] = v; } };

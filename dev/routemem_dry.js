@@ -117,6 +117,27 @@ result("missed, it's walked onto again", /^walks to/.test(said) && h && h.nodes.
 const said2 = missedLanding(lr, { x: 369, y: 79, z: 567 }, { x: 367.5, y: 79, z: 566.5, block: { x: 367, y: 78, z: 566 } });
 result("a real landing that missed moves to where it landed", /^lands on/.test(said2) && lr.nodes.some((n) => n.block.x === 367), said2);
 result("a slow replay re-times the route, a quick one doesn't", !timeSlower(lr, 11000) && timeSlower(lr, 16200) && lr.ms === 13400, `${lr.ms}`);
+// 11-26: blatant replayed IT routes kept with it off (every trip but goblin's IT'd). each mode keeps its own routes
+clearLobby();
+const modeGoal = { x: 600.5, y: 80, z: 600.5 }, modeFrom = { x: 513.5, y: 106, z: 526.5 };
+globalThis.__nucBlatant = () => false;
+const normalR = record(modeGoal, [W(513.5, 106, 526.5), I(560, 100, 560), I(600, 79, 600)], 6000);
+globalThis.__nucBlatant = () => true;
+result("blatant doesn't replay a route kept with it off", !!normalR && !find(modeGoal, modeFrom, yes, null, 10) && !m.exports.near(modeGoal, modeFrom), "found it");
+result("blatant doesn't keep a trip that used IT", !record(modeGoal, [W(513.5, 106, 526.5), I(560, 100, 560), I(600, 79, 600)], 6000) && /instant transmission/.test(m.exports.skipped()), m.exports.skipped());
+const blatR = record(modeGoal, [W(513.5, 106, 526.5), E(550, 100, 550), E(600, 79, 600)], 4000);
+const bHit = find(modeGoal, modeFrom, yes, null, 10);
+result("blatant keeps and replays its own warps", !!blatR && blatR.mode === "blatant" && bHit && bHit.route === blatR, bHit && show(bHit.nodes));
+globalThis.__nucBlatant = () => false;
+const nHit = find(modeGoal, modeFrom, yes, null, 10);
+result("off again, the IT route is still there and the warp one isn't used", nHit && nHit.route === normalR && m.exports.count() === 2, nHit && show(nHit.nodes));
+globalThis.__nucBlatant = () => true;
+for (let i = 0; i < 65; i++) record({ x: 1000 + i * 20, y: 80, z: 600.5 }, [W(900 + i * 20, 106, 526.5), E(950 + i * 20, 100, 560), E(1000 + i * 20, 79, 600)], 4000);
+globalThis.__nucBlatant = () => false;
+const modeKept = find(modeGoal, modeFrom, yes, null, 10);
+result("a full blatant pool doesn't push the normal routes out", modeKept && modeKept.route === normalR, `${m.exports.count()} kept`);
+delete globalThis.__nucBlatant;
+clearLobby();
 // 11-25 bal: the way from the drop stalled on 4 of 5 replays, the one that warps first didn't
 clearLobby();
 const { stalled, unstalled } = m.exports;

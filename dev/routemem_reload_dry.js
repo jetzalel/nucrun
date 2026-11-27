@@ -20,7 +20,7 @@ function load(ns) {
   return m.exports;
 }
 function reload() {
-  delete globalThis.__nucRoutes;
+  if (globalThis.__nucLobby) delete globalThis.__nucLobby.routes;
   return { divan: load("divan"), bal: load("bal") };
 }
 
@@ -106,7 +106,7 @@ s = reload();
 check("an old witness-only save isn't restored", s.divan.count() === 0);
 fakePolinex.lobby("mini1A");
 
-delete globalThis.__nucRoutes;
+if (globalThis.__nucLobby) delete globalThis.__nucLobby.routes;
 const plain = { exports: {} };
 new Function("module", "exports", "require", source)(plain, plain.exports, () => ({}));
 plain.exports.record(DIVAN, divanRoute, 14000);

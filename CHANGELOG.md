@@ -1,5 +1,127 @@
 # Changelog
 
+## 2026-11-27 refactor: one source tree (no behaviour change)
+
+- Sources live in `src/` (`jungle`, `precursor`, `goblin`, `divan`, `bal`, `placer`, `shared`, `governor`): every shared
+  file once instead of six copies (-42k lines). The standalone module scripts are gone; only `nuc_run` exists.
+- `node dev/build_nuc_run.js --alpha` writes `nuc_run_alpha/` with the alpha names (no more names patch).
+- Files of 300 lines or less are packed into `packed.js` automatically: the bundle is 25 files (was 40).
+- `travel.js`, Bal's `main.js`, Divan's `run.js` and Jungle's `grapple.js` are split into topic files spliced back by
+  `// #include` at build time; the built files are byte-identical to before the split.
+- Lobby-wide memory is one `globalThis.__nucLobby` object instead of 30 globals.
+- Removed: the Etherwarp "Blatant Mode" auto-switch (never found the setting; set 1 Tick yourself), Bal's no-hit aim
+  fallback (damage events never arrive), zero-valued constants and the code they kept alive, unused names and exports.
+- Tests: `dev/golden.sh` compares every dry run's full output against a baseline; all 604 scenarios pass and match.
+
+## 2026-11-27 01:55: failed landings and chains polinex won't carry
+
+- A warp etherwarp says it couldn't land is banned for the rest of the trip, with the blocks next to it (1.5 across,
+  1.5 up or down), while we cast from within 4 of where it failed. From elsewhere it may still land. 11-27 01:35
+  Bal: fell from the hole spot to y 31 and cast 20 warps onto the same 4 blocks over the hole floor, none landed.
+- 2 chains in one trip that polinex wouldn't start, gave up on or never landed: no more chains and no handing the trip
+  to polinex's blatant follower for the rest of it, our own warps one at a time instead. The same pit tried 10 chains
+  (~600ms of nothing each), each onto a new end so the per-end off never caught it.
+## 2026-11-26 20:42: warps from a slab's top
+
+- Before a warp cast from standing on a bottom slab, the landing is checked from there (`etherwarp.canReach`). Out
+  of sight (the eye is half a block under the full-block height the route was planned from), the trip steps onto a
+  full block beside the slab by keys, casts from there, and the kept route's landing moves onto that block, so later
+  trips land on it. 11-26 user log: a kept jungle route landed on a jungle slab at (480, 112, 450); from its top
+  polinex re-routed the next warp as a 2-block hop and stalled ("no position change for 300 ms"), 1-1.5s stood on the
+  slab on 5 of 7 trips.
+- No full block beside it: cast from the slab as before.
+
+## 2026-11-26 20:31: loot retry when the crystal widget stays on Placed
+
+- 3s after a 5/5 placement, if the tab list's crystal widget still shows any crystal Placed, the placer goes back for
+  the loot: it steps one block off where it stands by keys (forward, then left, then right on the next tries), waits on
+  the spot, and the check runs again. Up to 3 retries, then the next run starts as before. A retry that fails never
+  stops the loop. 11-26 20:14: an item of the bundle stayed on the floor, the widget kept Placed for 100s, and goblin,
+  jungle and precursor were all refused until it reset.
+- No wait when the widget has reset by then (it usually does within 0.5s).
+
+## 2026-11-26: Blatant Etherwarp sends kept warps as 1 Tick chains
+
+- Two or more warps in a row on a route (kept-route replays included) go to polinex's `etherwarp.blatantTo` as one
+  trip onto the run's last landing, so its 1 Tick follower sends them a tick apart without waiting on each teleport.
+  Cast one by one, each warp paid polinex re-routing it (~0.3s) plus a round trip (11-26 jungle replay: 8 warps
+  0.38s each). Runs stop at unloaded landings and within 12 of a zone; those warps still go one at a time.
+- A chain polinex gives up on carries on one warp at a time from the furthest of its landings we stand on, no replan,
+  and that run isn't chained again in the lobby.
+- A single blatant warp that lands is seen in the landing tick (the setback put us there), and the next warp goes out
+  in that tick.
+- Blatant mode puts polinex's Etherwarp "Blatant Mode" to 1 Tick when it's on Rotate or 2 Tick (0 Tick is left).
+- No fresh looks past a kept route with blatant on (seeded look, slow-route explore, step-aside, way-in try): it
+  replays what's kept. The looks ran native plans beside the replay and its casts waited on them (11-26: 588ms).
+- 17:48: a chain that stalls is dropped sooner (no warp sent in 0.6s, nothing landed 0.6s after the first, or 0.45s
+  still after a landing), and carries on forward from where polinex left us, never from a warp behind us (17:34
+  goblin warped back 4 warps). Use counts are one per packet (every module's hook saw each one: 6 a warp). Blatant
+  routes don't walk their short warps (their walk queries held jungle's first cast 0.6s). A route of our own where
+  polinex can take the whole trip is handed over at its first warp, not chained.
+- 18:57: a chain's stall is timed from standing still on the ground (0.7s), not from the teleport: polinex waits out
+  the fall onto its landing, ~5 ticks at 14-22 fps, and 15 of 45 chains were dropped mid-fall (18:35-18:47). A stall
+  only turns that run's chain off for the lobby on its second time (18:41: one stall left jungle casting 4-5 singles
+  every trip after); polinex refusing or never sending still turns it off at once.
+- 19:30: a chain onto the trip's goal that arrives before its landing is seen keeps its warps; it was kept as one
+  126 block warp (19:01 bal -> goblin king), the replay couldn't land it and the route was forgotten. Routes with a
+  warp past etherwarp's reach (+15) are never kept or replayed.
+- 19:30: blatant trips with no kept route to replay hand over to polinex's blatantTo even while a kept route is near
+  and our planner is running (bal's pit -> goblin: planned 3.5s to no_path every run after 19:09, polinex routed it
+  in 1.3s at 19:01).
+- 19:30: a landing polinex couldn't chain onto (no warp sent, nothing landed) is off for chains from any warp in the
+  lobby (19:20 goblin: (361, 137, 598) tried from 4 warps in one trip, ~0.65s each).
+- 19:30: a fall off the walk within 4s of a grapple hop isn't blamed on the route or the spot (19:04 jungle: twice
+  at (360, 103, 311), every kept route in was dropped, later trips planned afresh 17-21s).
+- 19:44: blatant routes are warps only (user 11-26): a walk from a warp's landing to the next warp's cast spot goes
+  as a warp onto where it ended, on replay and when kept. Routes kept before 17:48 carried walks the short-warp walker
+  made (divan 13.8 blocks ~1s, precursor 16 blocks ~1.2s), each splitting a chain. Walks at a trip's start or end,
+  under 2 blocks, past a warp's reach or in a walk-only zone stay; a converted warp that misses is walked again for
+  the lobby.
+- 19:30 governor: a direct leg that stood still and was warped round goes by the nucleus for 10 min (bal -> goblin
+  priced ~2.9s went straight and stood 3.5s on 5 runs).
+- Logs: `1t chain landed on ... N use(s) sent, the first Xms after the call, then a/b/c ms apart` per chain, and the
+  TRIP line adds chain counts, the widest gap, and single casts' call-to-send and send-to-land times.
+
+## 2026-11-26: Blatant Etherwarp keeps its own routes
+
+- With Blatant Etherwarp on, routes kept with it off are never replayed (their instant transmission hops were cast as IT
+  in blatant mode: 15:51 divan, bal, jungle and precursor all IT'd). Blatant trips are planned warps-only and kept
+  apart, and its replays only take those. Turned off again, the old routes are all still there.
+- Each mode keeps up to 60 routes (15 saved per area across a reload); one mode's trips don't push the other's out.
+- A trip that used instant transmission isn't kept as a blatant route (blatant turned on part way through).
+
+## 2026-11-26: Bal not spawned as we come in: down the hole, not onto the ledge
+
+- On the way in (within 40 of his spawn), his dormant cube (hp 0.1) or nothing of him for 1s (no cube, no tag, none
+  seen in 30s) sends the run on down the hole under his spawn instead of landing, settling and waiting on the ledge
+  first. Spawned (hp 1 is his first growth step, always growing a second later) still lands on the ledge and fights.
+  Landed before his cube loaded: the same call from the ledge in its first 4s. Only on the way in, never on the way
+  back up for him. Waiting down there and coming back up when he grows is the hole trip as before (user 11-26).
+
+## 2026-11-26: Contested Bal spotted after one kill, no long walk after a teleport leg gives up
+
+- One kill by other players within ~10s of when he was due grown (or 5s before) marks the lobby contested on its own,
+  not only two in 20 min (00:18 he died 4s after he was due; contested was only set at 00:22, after a second one, and
+  the 00:21 plan put him last behind jungle).
+- A long teleport leg that gives up mid-air far short of the rest of its route plans again from where we are, instead of
+  walking on toward the next node (00:18 bal: 215 away, into a dead end).
+
+## 2026-11-25: A quick kept route gets looked past too
+
+- Only slow kept routes were ever planned past, so a quicker way beside a quick one was never found (m10DR: the king trip
+  replayed a ledge route at ~7.5s; a dug tunnel beside it does ~6s). On a kept route's 2nd use, then every 4th, up to
+  twice a lobby per goal, one trip plans afresh with the terrain search kept off the kept route's points (at their
+  height, so a floor under a ledge stays open). It goes back onto the kept route 8s behind it.
+- What a look finds is kept at its planned share of the kept route's time, not its own trip's (planning makes a fresh
+  trip slow: the den's tunnel route took 18.2s fresh, 14.2s replayed). Replays time it from there.
+- Not on a kept route of one long IT chain (under 3 landings between its ends): nothing to plan around, and its price is
+  far under its time (23:48 bal: a look cost ~3s).
+
+## 2026-11-25: Bal found with a flat hp isn't left as a dud
+
+- The bal run tells Nuc Run when it reads his cube, not only when his hp moves. A flat 200 sent nothing, so on getting
+  back from a long hole trip (45s+) the "nothing of him" rule called a kill and left him (22:45, 22:48).
+
 ## 2026-11-25: Bal: no digging on a guess, back to him after a pause, no route loop, no slide off the roof
 
 - Tools are dug ahead only when his next spawn is timed. "Likely killed" is a guess: 15:54 and 15:58 he was alive while we

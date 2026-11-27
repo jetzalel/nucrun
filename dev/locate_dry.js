@@ -316,7 +316,8 @@ function load(file, cache = {}) {
   const key = file;
   if (cache[key]) return cache[key].exports;
   const code = fs.readFileSync(path.join(dir, file), "utf8");
-  const mod = { exports: {}, create: makeModule, export: (h) => { mainModule = h; } };
+  // the area's first module is its waypoint watcher, the one the governor keeps on
+  const mod = { exports: {}, create: (cfg) => { const h = makeModule(cfg); if (!mainModule) mainModule = h; return h; } };
   cache[key] = mod;
   const req = (p) => load(p.replace("./", "").replace(/\.js$/, "") + ".js", cache);
   new Function("module", "exports", "require", code)(mod, mod.exports, req);

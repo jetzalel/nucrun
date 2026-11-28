@@ -6,6 +6,7 @@ module.exports = function (script, require, module, exports) {
 const createTravel = require("./travel");
 // the module's own walks and planner warps, planned off the game thread (see walker.js)
 const walker = require("./walker");
+const { rand, skewed, tailed, flatDist, fmt, createRunKit } = require("./runkit");
 const createRunStats = require("./runstat");
 
 const CRYSTALS = ["Amber", "Amethyst", "Jade", "Sapphire", "Topaz"];
@@ -64,8 +65,7 @@ const AIM_EDGE = 0.14;
 const AIM_SAMPLES = 3;
 // any of those within this much turn of the least
 const AIM_NEAR_DEG = 4;
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
+// see walkFailed()
 const WALK_RETRIES = 1;
 // once all five are in, the bundle's loot lands on the floor south of the middle; walking onto it picks a few up and
 // the rest goes straight to the inventory (user, 2026-10-20: stood at 513.4, 106, 551.9)
@@ -89,16 +89,6 @@ const NOT_FOUND = /ha(ve|s)n'?t (found|obtained)|have not found this crystal|don
 // the slot's own label for a crystal you haven't got yet
 const UNCOLLECTED = /find this crystal/i;
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-// mostly near `mid`, now and then a good deal longer, never under `min`
-const tailed = (mid, min, max) => {
-  const spread = (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
-  const slow = Math.random() < 0.07 ? rand(1.8, 4) : 1;
-  return Math.max(min * rand(1, 1.15), Math.min(max, mid * Math.exp(spread * 0.9) * slow));
-};
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 // a stand's own text, without the default "Armor Stand" name the blank ones report
 // the tab list's crystal widget: "Sapphire: ✔ Placed", "Sapphire: ✖ Not Placed" (have it)
@@ -301,6 +291,7 @@ function logEntities(log) {
 
 module.exports = function createRunner(tracer, onEnd) {
   let run = null;
+  const { walk, walkSettled, walkDone, elapsed } = createRunKit(walker, tracer, () => run);
   const stepper = walker.stepOff.createStepper();
   const stats = createRunStats({ tag: "[NUC]", title: "Crystal Placer" });
 
@@ -360,16 +351,6 @@ module.exports = function createRunner(tracer, onEnd) {
     tracer.log("RUN", `step ${step}`);
   }
 
-  const elapsed = () => Date.now() - run.stepAt;
-
-  // walker.failed() / finished() can still hold the previous walk's result for a tick or two after a new walkTo, so
-  // both only count once the walk has settled, and a failed walk is asked for once more
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
   function walkFailed() {
     const w = run.walk;
     if (!w || !walkSettled() || !walker.failed()) return false;

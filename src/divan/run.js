@@ -3,6 +3,7 @@
 const solver = require("./solver");
 // the module's own walks and planner warps, planned off the game thread (see walker.js)
 const walker = require("./walker");
+const { skewed, flatDist, fmt, normYaw, yawDelta, yawTo, createRunKit } = require("./runkit");
 const pathq = require("./pathq");
 const crystal = require("./crystal");
 const createTravel = require("./travel");
@@ -270,18 +271,8 @@ const BOX_HINT_DY = 11;
 
 const MIN_HEALTH = 10;
 
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const fmtB = (p) => `(${p.x}, ${p.y}, ${p.z})`;
-// player.yaw() comes back unwound (-190 for 170)
-const normYaw = (a) => ((a % 360) + 360) % 360;
-const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
-
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
-const WALK_RETRIES = 1;
 // keepers handed their item stay handed in until the crystal is claimed: a retried run that forgot them sent the
 // detector macro after three items that no longer exist (11-04 01:59, 360s, then divan skipped)
 const HANDED_KEEP_MS = 15 * 60 * 1000;
@@ -307,6 +298,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   const loadout = createLoadoutSwap({ log: tracer.log, say: (m) => script.chat(`§aMines Run: ${m}`) });
   let run = null;
+  const { walk, walkSettled, walkDone, walkFailed, elapsed, releaseControls } = createRunKit(walker, tracer, () => run);
   // storages found with no tools in them aren't opened again until nuc run is started anew (a resume keeps them)
   const emptyStorages = new Set();
   let emptySince = null;

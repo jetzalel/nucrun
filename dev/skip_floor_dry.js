@@ -45,7 +45,7 @@ global.player = {
 const tracer = { log: (k, m) => lines.push(`${k} ${m}`), start() {}, stop() {}, setRodOut() {}, pet: () => "Mole", riding: () => riding, rodOut: () => false };
 const stub = () => ({ begin() {}, step() {}, end() {} });
 const mod = { exports: {} };
-new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, (n) => (n === "./runstat" ? stub : n === "./walker" ? { stop() {}, ether: { stop() {} } } : {}));
+new Function("module", "exports", "require", fs.readFileSync(file, "utf8"))(mod, mod.exports, (n) => (n === "./runstat" ? stub : n === "./walker" ? { stop() {}, ether: { stop() {} } } : n === "./runkit" ? require(require("path").join(require("path").dirname(file), "runkit.js")) : {}));
 const skip = mod.exports(tracer, () => {});
 // corner: riding flush with the west wall at the north end (z 0.14, 11-23 m101DT); the armadillo slides along it the way
 // we look, 0.1 a tick, slower into the wall. cornerstuck: it never moves

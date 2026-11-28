@@ -3,8 +3,9 @@
 // each harness fakes the polinex globals (player, world, nav, etherwarp, entities, chat) with a tiny flat world,
 // loads the real module files and runs them tick by tick. they catch logic mistakes (wrong step, stale flag, missed
 // chat line), not terrain or lag ones, so in-game testing still decides
-const { spawnSync } = require("child_process");
+const { spawn } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 const vm = require("vm");
 
@@ -644,15 +645,27 @@ function runInContext(file, args, env) {
   return { status: 0, stdout: output.join("\n"), stderr: "" };
 }
 
+// the cases are separate processes, so they run JOBS at a time (default: one per core) and print in list order
+function spawnCase(file, args, env) {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [dev(file), ...args], { env: { ...process.env, ...env }, timeout: 60000 });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.on("data", (d) => { stdout += d; });
+    child.stderr.on("data", (d) => { stderr += d; });
+    child.on("error", (error) => resolve({ error, status: null, stdout, stderr }));
+    child.on("close", (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
 let failed = 0;
 let subprocessBlocked = false;
 // node dev/run_all.js <text>: only the scenarios whose label contains it
 const only = process.argv[2] || "";
 const picked = CASES.filter(([label]) => label.includes(only));
-for (const [label, file, args, env, checks, forbidden = []] of picked) {
+
+function report([label, file, args, env, checks, forbidden = []], r) {
   const caseNo = CASES.findIndex((c) => c[0] === label && c[2] === args);
-  let r = subprocessBlocked ? runInContext(file, args, env) : spawnSync(process.execPath, [dev(file), ...args], { env: { ...process.env, ...env }, encoding: "utf8", timeout: 60000 });
-  if (r.error && r.error.code === "EPERM") { subprocessBlocked = true; r = runInContext(file, args, env); }
   const out = `${r.stdout || ""}${r.stderr || ""}`;
   // GOLDEN=<dir>: each case's output saved there, so a refactor can be diffed against it and not only the checks
   if (process.env.GOLDEN) fs.writeFileSync(path.join(process.env.GOLDEN, `${String(caseNo).padStart(3, "0")}.txt`), `${label}\n${out.split(repo).join("<repo>").split(path.resolve(__dirname, "..")).join("<repo>")}`);
@@ -667,5 +680,24 @@ for (const [label, file, args, env, checks, forbidden = []] of picked) {
     for (const re of bad) console.log(`      should not have ${re}`);
   }
 }
-console.log(`\n${picked.length - failed}/${picked.length} passed`);
-process.exit(failed ? 1 : 0);
+
+async function main() {
+  const jobs = Math.max(1, Number(process.env.JOBS) || os.availableParallelism());
+  const results = new Array(picked.length);
+  let next = 0;
+  let printed = 0;
+  async function worker() {
+    while (next < picked.length) {
+      const i = next++;
+      const [, file, args, env] = picked[i];
+      let r = subprocessBlocked ? runInContext(file, args, env) : await spawnCase(file, args, env);
+      if (r.error && r.error.code === "EPERM") { subprocessBlocked = true; r = runInContext(file, args, env); }
+      results[i] = r;
+      while (printed < picked.length && results[printed]) { report(picked[printed], results[printed]); results[printed++] = true; }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(jobs, picked.length) }, worker));
+  console.log(`\n${picked.length - failed}/${picked.length} passed`);
+  process.exit(failed ? 1 : 0);
+}
+main();

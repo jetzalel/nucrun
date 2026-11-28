@@ -8,6 +8,7 @@ const crystal = require("./crystal");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
+const { rand, skewed, flatDist, floorAlong, normYaw, yawDelta, fmt, yawTo, crystalStillNeeded, createRunKit } = require("./runkit");
 // polinex's structure scanner name for the city (feature list: "Precursor City")
 const STRUCTURE = /precursor/i;
 const ROBOT_NAME = /professor robot/i;
@@ -39,10 +40,7 @@ const GIVE_CONFIRM_MS = 1500;
 const CROSSHAIR_WAIT_MS = 600;
 const AFTER_GIVE_MS = [150, 300];
 
-const COAST_MIN_SPEED = 0.02;
-const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
-const STALL_MOVE = 0.01;
 const CRYSTAL_ARRIVAL = 0.3;
 // nav can park beside the spot without ever reporting finished (stood 13s at 0.41 once)
 const CRYSTAL_NAV_PARKED = 0.6;
@@ -66,47 +64,14 @@ const CRYSTAL_REFUSED = /haven'?t earned this crystal/i;
 const CRYSTAL_CLAIMED = /crystal found/i;
 const MIN_HEALTH = 10;
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-
-function floorAlong(a, b) {
-  const steps = Math.ceil(flatDist(a, b) * 2);
-  const y = Math.floor(a.y) - 1;
-  for (let i = 1; i <= steps; i++) {
-    const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps;
-    if (!world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y - 1, z })) return false;
-  }
-  return true;
-}
-// player.yaw() comes back unwound (-190 for 170)
-const normYaw = (a) => ((a % 360) + 360) % 360;
-const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
-const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
-
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
-const WALK_RETRIES = 1;
 
 // opts.grab: { item, on(), amount(), slot() }, the Precursor Grabber settings
-// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
-// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
-function crystalStillNeeded(name) {
-  const lines = Array.from(skyblock.tablist() || []).map(String);
-  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
-  if (i < 0) return true;
-  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
-  if (/not placed/i.test(text)) return false;
-  if (/not found/i.test(text)) return true;
-  if (/placed|found/i.test(text)) return false;
-  return !/✔|✓/.test(text);
-}
-
 module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opts = {}) {
   // the last hand-in this script saw, across runs (a retry from the governor comes back to an already handed in robot)
   let lastGiveAt = 0;
   const stats = createRunStats({ tag: "[PCR]", title: "Precursor" });
   let run = null;
+  const { walk, walkSettled, walkDone, walkFailed, elapsed, trackStall, coastRelease, releaseControls } = createRunKit(walker, tracer, () => run);
   // started before Professor Robot was logged: travelling to the structure scanner's Precursor City until he is
   let locating = null;
   // the item grabber at the nucleus, before the run (or its locating trip) starts
@@ -115,30 +80,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
   function say(msg) {
     script.chat(`§bPrecursor: §f${msg}`);
     tracer.log("RUN", msg);
-  }
-
-  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
-  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
-  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // walker.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
-
-  function walkFailed() {
-    const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
-    if (w.retries >= WALK_RETRIES) return true;
-    w.retries++;
-    w.at = Date.now();
-    walker.stop();
-    const ok = walker.walkTo(w.target, w.options);
-    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
-    return !ok;
   }
 
   // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
@@ -202,16 +143,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     run.stall = 0;
     run.lastPos = player.pos();
     say(`step ${step}`);
-  }
-
-  const elapsed = () => Date.now() - run.stepAt;
-
-  // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
-  function releaseControls() {
-    walker.stop();
-    rotation.generalStopRotation();
-    rotation.pathFindStopRotation();
-    player.resetWASD();
   }
 
   function findRobot(origin) {
@@ -307,18 +238,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     return { box: res.box, spot: best };
   }
 
-  function trackStall() {
-    const p = player.pos();
-    run.stall = flatDist(p, run.lastPos) < STALL_MOVE ? run.stall + 1 : 0;
-    run.lastPos = p;
-    return run.stall;
-  }
-
-  function yawTo(t) {
-    const p = player.pos();
-    return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
-  }
-
   // turns toward the planned barrier while coasting in, so the claim aim has little left to do
   function startClaimLook(why) {
     if (run.claimLookAt) return;
@@ -334,24 +253,6 @@ module.exports = function createRunner(tracer, getOrigin, getCrystal, onEnd, opt
     if (!player.onGround() || run.stepTicks % 2) return false;
     const r = crystal.reachNow(run.box, { reach: crystal.STOP_REACH, coasting: true });
     return !!r && (!r.jump || run.claimSpot.jump);
-  }
-
-  // releases W on the tick whose predicted coasting stop lands closest to the target; true once released
-  function coastRelease(target) {
-    const stop = player.predictStop();
-    if (!stop) return false;
-    const p = player.pos();
-    const mx = player.motionX(), mz = player.motionZ(), speed = Math.hypot(mx, mz);
-    if (speed <= COAST_MIN_SPEED) return false;
-    const stepX = player.x() - player.prevX(), stepZ = player.z() - player.prevZ();
-    const stopDist = flatDist(stop, target);
-    const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
-    if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
-    tracer.log("WALK", `releasing early at ${fmt(p)} speed=${speed.toFixed(3)}, coasting to (${stop.x.toFixed(3)}, ${stop.z.toFixed(3)})`);
-    walker.stop();
-    player.resetWASD();
-    player.setKey("sprint", false);
-    return true;
   }
 
   function startCrystalNav(why) {

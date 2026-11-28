@@ -5,6 +5,7 @@ module.exports = function (script, require, module, exports) {
 const createTravel = require("./travel");
 // the module's own walks and planner warps, planned off the game thread (see walker.js)
 const walker = require("./walker");
+const { skewed, flatDist, fmt, createRunKit } = require("./runkit");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
@@ -86,12 +87,6 @@ const inTemple = (o, p) => p.x >= o.x + TEMPLE_BOX.x0 && p.x <= o.x + TEMPLE_BOX
 // temple 13s before a hop was looked for
 const HOPS_NEAR = 100;
 const hopsAllowed = (o, p) => inTemple(o, p) || (temple.inside() && Math.hypot(p.x - o.x, p.z - o.z) <= HOPS_NEAR);
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
-const WALK_RETRIES = 1;
 
 // opts.grab: { item, on(), amount(), slot() }, the Jungle Grabber settings
 module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts = {}) {
@@ -99,6 +94,7 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   temple.attach(tracer.log);
   const strides = createStrides(tracer.log, createGrapple.topIn);
   let run = null;
+  const { walk, walkSettled, walkDone, walkFailed, elapsed } = createRunKit(walker, tracer, () => run);
   let doorOpenedAt = 0;
   on("chatReceive", (message) => {
     const text = util.stripColor(message || "");
@@ -143,30 +139,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
   function say(msg) {
     script.chat(`§bJungle Run: §f${msg}`);
     tracer.log("RUN", msg);
-  }
-
-  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
-  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
-  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // walker.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
-
-  function walkFailed() {
-    const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
-    if (w.retries >= WALK_RETRIES) return true;
-    w.retries++;
-    w.at = Date.now();
-    walker.stop();
-    const ok = walker.walkTo(w.target, w.options);
-    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
-    return !ok;
   }
 
   // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
@@ -228,9 +200,6 @@ module.exports = function createRunner(tracer, skip, getWaypoints, onEnd, opts =
     run.stepTicks = 0;
     say(`step ${step}`);
   }
-
-  const elapsed = () => Date.now() - run.stepAt;
-  const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 
   // the waypoint may be the block to land on or the air above it, same as the skip's red check
   function landingBlock(wp) {

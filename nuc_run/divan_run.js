@@ -5,6 +5,7 @@ module.exports = function (script, require, module, exports) {
 const solver = require("./solver");
 // the module's own walks and planner warps, planned off the game thread (see walker.js)
 const walker = require("./walker");
+const { skewed, flatDist, fmt, normYaw, yawDelta, yawTo, createRunKit } = require("./runkit");
 const pathq = require("./pathq");
 const crystal = require("./crystal");
 const createTravel = require("./travel");
@@ -272,18 +273,8 @@ const BOX_HINT_DY = 11;
 
 const MIN_HEALTH = 10;
 
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const d3 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
 const fmtB = (p) => `(${p.x}, ${p.y}, ${p.z})`;
-// player.yaw() comes back unwound (-190 for 170)
-const normYaw = (a) => ((a % 360) + 360) % 360;
-const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
-
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
-const WALK_RETRIES = 1;
 // keepers handed their item stay handed in until the crystal is claimed: a retried run that forgot them sent the
 // detector macro after three items that no longer exist (11-04 01:59, 360s, then divan skipped)
 const HANDED_KEEP_MS = 15 * 60 * 1000;
@@ -309,6 +300,7 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
   const stats = createRunStats({ tag: "[MOD]", title: "Mines of Divan" });
   const loadout = createLoadoutSwap({ log: tracer.log, say: (m) => script.chat(`§aMines Run: ${m}`) });
   let run = null;
+  const { walk, walkSettled, walkDone, walkFailed, elapsed, releaseControls } = createRunKit(walker, tracer, () => run);
   // storages found with no tools in them aren't opened again until nuc run is started anew (a resume keeps them)
   const emptyStorages = new Set();
   let emptySince = null;
@@ -406,30 +398,6 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     tracer.log("RUN", msg);
   }
 
-  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
-  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
-  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // walker.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
-
-  function walkFailed() {
-    const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
-    if (w.retries >= WALK_RETRIES) return true;
-    w.retries++;
-    w.at = Date.now();
-    walker.stop();
-    const ok = walker.walkTo(w.target, w.options);
-    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
-    return !ok;
-  }
-
   // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
   // stops the player or the game caused, and missing items, never retry
   const RECOVER = {
@@ -522,16 +490,6 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     run.stepAt = Date.now();
     run.stepTicks = 0;
     say(`step ${step}`);
-  }
-
-  const elapsed = () => Date.now() - run.stepAt;
-
-  // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
-  function releaseControls() {
-    walker.stop();
-    rotation.generalStopRotation();
-    rotation.pathFindStopRotation();
-    player.resetWASD();
   }
 
   function stopWarps() {
@@ -856,11 +814,6 @@ module.exports = function createRunner(tracer, getCenter, onEnd, options) {
     if (macro.get(NATIVE_MACRO)) return { name: NATIVE_MACRO };
     const names = Array.from(macro.list() || []);
     return { why: `no ${NATIVE_MACRO} (macros: ${names.join(", ") || "none"})` };
-  }
-
-  function yawTo(t) {
-    const p = player.pos();
-    return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
   }
 
   // ---------------------------------------------------------------------------------------------------------

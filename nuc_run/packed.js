@@ -881,7 +881,7 @@ return module.exports;
 "precursor_main": function (script, require, module, exports) {
 // precursor city part of the nuc run: logs where Professor Robot stands, then the run hands him the
 // Precursor Apparatus, walks into reach of the Sapphire crystal's barrier box and claims it
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
 const crystal = require("./crystal");
@@ -905,7 +905,7 @@ module.create({
   category: "QOL",
 });
 
-const tracer = createTracer();
+const tracer = createTracer("[PCR]");
 const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the run: /gfs the Precursor Apparatus, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuses to take from sacks or buy when you carry none", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-8) the Precursor Apparatus is moved to", 1, 8, 6, 1);
@@ -1045,86 +1045,11 @@ on("render3d", () => {
 });
 return module.exports;
 },
-// from src/precursor/trace.js
-"precursor_trace": function (script, require, module, exports) {
-// debug trace for precursor runs; grep latest.log for "[PCR]"
-const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
-// hypixel resends the stat bar as overlay chat every few ticks
-const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
-const FULL_LINE_EVERY = 10;
-
-const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
-const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
-// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
-const detailed = () => !script.detailedTrace || script.detailedTrace();
-
-module.exports = function createTracer() {
-  let label = null;
-  let t0 = 0;
-  let tickNo = 0;
-  let lastLine = "";
-  let linesSinceFull = 0;
-  const recentChat = [];
-
-  function log(kind, msg) {
-    if (!label) return;
-    script.log(`[PCR] ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
-  }
-
-  function traceTick() {
-    const p = player.pos();
-    const keys = KEYS.filter(([k]) => player.isKeyDown(k)).map(([, c]) => c).join("") || "-";
-    const line = `pos=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) look=${r1(player.yaw())}/${r1(player.pitch())} `
-      + `mot=(${r3(player.motionX())},${r3(player.motionZ())}) ground=${player.onGround()} keys=${keys} held=${player.heldItemSlot()}`;
-    // only log a tick when something moved, plus a reminder line now and then
-    if (line === lastLine && ++linesSinceFull < FULL_LINE_EVERY) return;
-    linesSinceFull = 0;
-    lastLine = line;
-    log("T", line);
-  }
-
-  return {
-    start(name) {
-      label = name;
-      t0 = Date.now();
-      lastLine = "";
-      script.log(`[PCR] ===== ${name} started =====`);
-    },
-    stop(reason) {
-      if (!label) return;
-      script.log(`[PCR] ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
-      label = null;
-    },
-    active: () => label !== null,
-    log,
-    chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
-
-    onTick() {
-      tickNo++;
-      if (label && detailed()) traceTick();
-    },
-
-    // network thread: only record here, the run reads it from tick
-    onChat(message) {
-      const text = util.stripColor(String(message || "")).trim();
-      if (!text || OVERLAY_CHAT.test(text)) return;
-      recentChat.push({ ms: Date.now(), text });
-      if (recentChat.length > 30) recentChat.shift();
-      log("CHAT", JSON.stringify(text));
-    },
-
-    onDeath(message) {
-      log("DEATH", JSON.stringify(String(message || "")));
-    },
-  };
-};
-return module.exports;
-},
 // from src/goblin/main.js
 "goblin_main": function (script, require, module, exports) {
 // goblin holdout part of the nuc run: logs where King Yolkar stands, finds the Amber crystal's throne by scanning for
 // the cauldron braziers under it (a hint for its barrier box), and the run hands over the egg and claims the Amber crystal
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
 const crystal = require("./crystal");
@@ -1172,7 +1097,7 @@ module.create({
   category: "QOL",
 });
 
-const tracer = createTracer();
+const tracer = createTracer("[GBH]");
 const grabOn = BooleanSetting("Goblin Grabber", "At the nucleus before the run: /gfs the Goblin Egg, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Egg Amount", "How many Goblin Eggs to take from sacks or buy when you carry none (up to a stack, they're cheap)", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-8) the Goblin Egg is moved to", 1, 8, 8, 1);
@@ -1406,81 +1331,6 @@ on("render3d", () => {
   for (const m of den.markers) esp.blockOutline(m.x, m.y, m.z, argb(0xFF, MARKER_COLOR));
   esp.blockFill(den.seat.x, den.seat.y, den.seat.z, argb(0x80, AIM_COLOR));
 });
-return module.exports;
-},
-// from src/goblin/trace.js
-"goblin_trace": function (script, require, module, exports) {
-// debug trace for goblin holdout runs; grep latest.log for "[GBH]"
-const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
-// hypixel resends the stat bar as overlay chat every few ticks
-const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
-const FULL_LINE_EVERY = 10;
-
-const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
-const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
-// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
-const detailed = () => !script.detailedTrace || script.detailedTrace();
-
-module.exports = function createTracer() {
-  let label = null;
-  let t0 = 0;
-  let tickNo = 0;
-  let lastLine = "";
-  let linesSinceFull = 0;
-  const recentChat = [];
-
-  function log(kind, msg) {
-    if (!label) return;
-    script.log(`[GBH] ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
-  }
-
-  function traceTick() {
-    const p = player.pos();
-    const keys = KEYS.filter(([k]) => player.isKeyDown(k)).map(([, c]) => c).join("") || "-";
-    const line = `pos=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) look=${r1(player.yaw())}/${r1(player.pitch())} `
-      + `mot=(${r3(player.motionX())},${r3(player.motionZ())}) ground=${player.onGround()} keys=${keys} held=${player.heldItemSlot()}`;
-    // only log a tick when something moved, plus a reminder line now and then
-    if (line === lastLine && ++linesSinceFull < FULL_LINE_EVERY) return;
-    linesSinceFull = 0;
-    lastLine = line;
-    log("T", line);
-  }
-
-  return {
-    start(name) {
-      label = name;
-      t0 = Date.now();
-      lastLine = "";
-      script.log(`[GBH] ===== ${name} started =====`);
-    },
-    stop(reason) {
-      if (!label) return;
-      script.log(`[GBH] ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
-      label = null;
-    },
-    active: () => label !== null,
-    log,
-    chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
-
-    onTick() {
-      tickNo++;
-      if (label && detailed()) traceTick();
-    },
-
-    // network thread: only record here, the run reads it from tick
-    onChat(message) {
-      const text = util.stripColor(String(message || "")).trim();
-      if (!text || OVERLAY_CHAT.test(text)) return;
-      recentChat.push({ ms: Date.now(), text });
-      if (recentChat.length > 30) recentChat.shift();
-      log("CHAT", JSON.stringify(text));
-    },
-
-    onDeath(message) {
-      log("DEATH", JSON.stringify(String(message || "")));
-    },
-  };
-};
 return module.exports;
 },
 // from src/divan/main.js
@@ -1828,48 +1678,22 @@ return module.exports;
 },
 // from src/divan/trace.js
 "divan_trace": function (script, require, module, exports) {
-// debug trace for mines of divan runs; grep latest.log for "[MOD]"
-const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
-// hypixel resends the stat bar as overlay chat every few ticks; the detector reading rides on the same line
-const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
+// debug trace for mines of divan runs ("[MOD]"), plus the metal detector's reading and the jade hand-in
+const createTracer = require("./tracer");
+
+// the detector reading rides on hypixel's stat bar line, resent as overlay chat every few ticks
 const TREASURE = /TREASURE:\s*([\d.,]+)\s*m/i;
-const FULL_LINE_EVERY = 10;
 // the line under "CRYSTAL FOUND", or the placing: either uses up the hand-ins, wherever it happened
 const JADE_USED = /^Jade Crystal$|^\W*You placed the Jade Crystal!/i;
 
 const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
-const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
-// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
-const detailed = () => !script.detailedTrace || script.detailedTrace();
 
-module.exports = function createTracer() {
-  let label = null;
-  let t0 = 0;
-  let tickNo = 0;
-  let lastLine = "";
-  let linesSinceFull = 0;
+module.exports = function createDivanTracer() {
+  const base = createTracer("[MOD]");
   let lastReadingLogged = null;
-  const recentChat = [];
   // latest detector reading and when it arrived; written from whichever thread posts the event, read in tick
   let reading = null;
   let jadeUsedAt = 0;
-
-  function log(kind, msg) {
-    if (!label) return;
-    script.log(`[MOD] ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
-  }
-
-  function traceTick() {
-    const p = player.pos();
-    const keys = KEYS.filter(([k]) => player.isKeyDown(k)).map(([, c]) => c).join("") || "-";
-    const line = `pos=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) look=${r1(player.yaw())}/${r1(player.pitch())} `
-      + `mot=(${r3(player.motionX())},${r3(player.motionZ())}) ground=${player.onGround()} keys=${keys} held=${player.heldItemSlot()}`;
-    // only log a tick when something moved, plus a reminder line now and then
-    if (line === lastLine && ++linesSinceFull < FULL_LINE_EVERY) return;
-    linesSinceFull = 0;
-    lastLine = line;
-    log("T", line);
-  }
 
   function onTreasureText(text) {
     const m = TREASURE.exec(text);
@@ -1879,55 +1703,36 @@ module.exports = function createTracer() {
     return true;
   }
 
-  return {
+  return Object.assign({}, base, {
     start(name) {
-      label = name;
-      t0 = Date.now();
-      lastLine = "";
       lastReadingLogged = null;
-      script.log(`[MOD] ===== ${name} started =====`);
+      base.start(name);
     },
-    stop(reason) {
-      if (!label) return;
-      script.log(`[MOD] ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
-      label = null;
-    },
-    active: () => label !== null,
-    log,
-    chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
     reading: () => reading,
     jadeUsedAt: () => jadeUsedAt,
 
     onTick() {
-      tickNo++;
-      if (!label) return;
-      if (detailed()) traceTick();
+      base.onTick();
+      if (!base.active()) return;
       if (reading && reading !== lastReadingLogged) {
         lastReadingLogged = reading;
         const p = player.pos();
-        log("DETECTOR", `${reading.d}m at (${r3(p.x)},${r3(p.y)},${r3(p.z)})`);
+        base.log("DETECTOR", `${reading.d}m at (${r3(p.x)},${r3(p.y)},${r3(p.z)})`);
       }
     },
 
     // network thread: only record here, the run reads it from tick
     onChat(message) {
       const text = util.stripColor(String(message || "")).trim();
-      if (!text) return;
-      if (onTreasureText(text) || OVERLAY_CHAT.test(text)) return;
+      if (!text || onTreasureText(text)) return;
       if (JADE_USED.test(text)) jadeUsedAt = Date.now();
-      recentChat.push({ ms: Date.now(), text });
-      if (recentChat.length > 30) recentChat.shift();
-      log("CHAT", JSON.stringify(text));
+      base.onChat(message);
     },
 
     onActionBar(message) {
       onTreasureText(util.stripColor(String(message || "")));
     },
-
-    onDeath(message) {
-      log("DEATH", JSON.stringify(String(message || "")));
-    },
-  };
+  });
 };
 return module.exports;
 },
@@ -1935,12 +1740,12 @@ return module.exports;
 "placer_main": function (script, require, module, exports) {
 // crystal placer: places all five crystals in the crystal nucleus. the governor starts it once all five are
 // collected; it also works as a module of its own
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 
-const tracer = createTracer();
+const tracer = createTracer("[NUC]");
 const runner = createRunner(tracer, () => runModule.toggle(false));
 
 // one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind
@@ -1980,81 +1785,6 @@ on("render3d", () => {
     esp.blockOutline(t.x, t.y, t.z, argb(0xFF, 0xFFFFFF));
   }
 });
-return module.exports;
-},
-// from src/placer/trace.js
-"placer_trace": function (script, require, module, exports) {
-// debug trace for crystal placer runs; grep latest.log for "[NUC]"
-const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
-// hypixel resends the stat bar as overlay chat every few ticks
-const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
-const FULL_LINE_EVERY = 10;
-
-const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
-const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
-// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
-const detailed = () => !script.detailedTrace || script.detailedTrace();
-
-module.exports = function createTracer() {
-  let label = null;
-  let t0 = 0;
-  let tickNo = 0;
-  let lastLine = "";
-  let linesSinceFull = 0;
-  const recentChat = [];
-
-  function log(kind, msg) {
-    if (!label) return;
-    script.log(`[NUC] ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
-  }
-
-  function traceTick() {
-    const p = player.pos();
-    const keys = KEYS.filter(([k]) => player.isKeyDown(k)).map(([, c]) => c).join("") || "-";
-    const line = `pos=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) look=${r1(player.yaw())}/${r1(player.pitch())} `
-      + `mot=(${r3(player.motionX())},${r3(player.motionZ())}) ground=${player.onGround()} keys=${keys} held=${player.heldItemSlot()}`;
-    // only log a tick when something moved, plus a reminder line now and then
-    if (line === lastLine && ++linesSinceFull < FULL_LINE_EVERY) return;
-    linesSinceFull = 0;
-    lastLine = line;
-    log("T", line);
-  }
-
-  return {
-    start(name) {
-      label = name;
-      t0 = Date.now();
-      lastLine = "";
-      script.log(`[NUC] ===== ${name} started =====`);
-    },
-    stop(reason) {
-      if (!label) return;
-      script.log(`[NUC] ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
-      label = null;
-    },
-    active: () => label !== null,
-    log,
-    chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
-
-    onTick() {
-      tickNo++;
-      if (label && detailed()) traceTick();
-    },
-
-    // network thread: only record here, the run reads it from tick
-    onChat(message) {
-      const text = util.stripColor(String(message || "")).trim();
-      if (!text || OVERLAY_CHAT.test(text)) return;
-      recentChat.push({ ms: Date.now(), text });
-      if (recentChat.length > 30) recentChat.shift();
-      log("CHAT", JSON.stringify(text));
-    },
-
-    onDeath(message) {
-      log("DEATH", JSON.stringify(String(message || "")));
-    },
-  };
-};
 return module.exports;
 },
 // from src/shared/grab.js
@@ -2925,6 +2655,128 @@ if (typeof on === "function" && !G.idleHooked) {
 module.exports = { submit, pump, cancel, has, busy, hold, stats, slow, markSlow, probeAt };
 return module.exports;
 },
+// from src/shared/runkit.js
+"shared_runkit": function (script, require, module, exports) {
+// what the areas' runs share: random waits, flat distance and yaw, the tab's crystal state, and (createRunKit) the
+// module's own walks retried once, coasting and stall checks. the kit takes the area's walker and tracer, not require
+
+const COAST_MIN_SPEED = 0.02;
+const COAST_RELEASE_WINDOW = 0.3;
+const STALL_MOVE = 0.01;
+// see walk() / walkFailed()
+const WALK_SETTLE_MS = 250;
+const WALK_RETRIES = 1;
+
+const rand = (a, b) => a + Math.random() * (b - a);
+const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
+// mostly near `mid`, now and then a good deal longer, never under `min`
+const tailed = (mid, min, max) => {
+  const spread = (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
+  const slow = Math.random() < 0.07 ? rand(1.8, 4) : 1;
+  return Math.max(min * rand(1, 1.15), Math.min(max, mid * Math.exp(spread * 0.9) * slow));
+};
+const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
+
+function floorAlong(a, b) {
+  const steps = Math.ceil(flatDist(a, b) * 2);
+  const y = Math.floor(a.y) - 1;
+  for (let i = 1; i <= steps; i++) {
+    const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps;
+    if (!world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y - 1, z })) return false;
+  }
+  return true;
+}
+// player.yaw() comes back unwound (-190 for 170)
+const normYaw = (a) => ((a % 360) + 360) % 360;
+const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
+const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
+
+function yawTo(t) {
+  const p = player.pos();
+  return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
+}
+
+// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
+// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
+function crystalStillNeeded(name) {
+  const lines = Array.from(skyblock.tablist() || []).map(String);
+  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
+  if (i < 0) return true;
+  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
+  if (/not placed/i.test(text)) return false;
+  if (/not found/i.test(text)) return true;
+  if (/placed|found/i.test(text)) return false;
+  return !/✔|✓/.test(text);
+}
+
+function createRunKit(walker, tracer, getRun) {
+  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
+  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
+  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
+  function walk(target, options) {
+    getRun().walk = { target, options, at: Date.now(), retries: 0 };
+    return walker.walkTo(target, options);
+  }
+
+  const walkSettled = () => { const run = getRun(); return !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS; };
+  // walker.finished() has the same stale tick or two as failed()
+  const walkDone = () => !!getRun().walk && walkSettled() && walker.finished();
+
+  function walkFailed() {
+    const run = getRun();
+    const w = run && run.walk;
+    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
+    if (w.retries >= WALK_RETRIES) return true;
+    w.retries++;
+    w.at = Date.now();
+    walker.stop();
+    const ok = walker.walkTo(w.target, w.options);
+    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
+    return !ok;
+  }
+
+  const elapsed = () => Date.now() - getRun().stepAt;
+
+  function trackStall() {
+    const run = getRun();
+    const p = player.pos();
+    run.stall = flatDist(p, run.lastPos) < STALL_MOVE ? run.stall + 1 : 0;
+    run.lastPos = p;
+    return run.stall;
+  }
+
+  // releases W on the tick whose predicted coasting stop lands closest to the target; true once released
+  function coastRelease(target) {
+    const stop = player.predictStop();
+    if (!stop) return false;
+    const p = player.pos();
+    const mx = player.motionX(), mz = player.motionZ(), speed = Math.hypot(mx, mz);
+    if (speed <= COAST_MIN_SPEED) return false;
+    const stepX = player.x() - player.prevX(), stepZ = player.z() - player.prevZ();
+    const stopDist = flatDist(stop, target);
+    const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
+    if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
+    tracer.log("WALK", `releasing early at ${fmt(p)} speed=${speed.toFixed(3)}, coasting to (${stop.x.toFixed(3)}, ${stop.z.toFixed(3)})`);
+    walker.stop();
+    player.resetWASD();
+    player.setKey("sprint", false);
+    return true;
+  }
+
+  // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
+  function releaseControls() {
+    walker.stop();
+    rotation.generalStopRotation();
+    rotation.pathFindStopRotation();
+    player.resetWASD();
+  }
+
+  return { walk, walkSettled, walkDone, walkFailed, elapsed, trackStall, coastRelease, releaseControls };
+}
+
+module.exports = { rand, skewed, tailed, flatDist, floorAlong, normYaw, yawDelta, fmt, yawTo, crystalStillNeeded, createRunKit };
+return module.exports;
+},
 // from src/shared/runstat.js
 "shared_runstat": function (script, require, module, exports) {
 // shared nuc run stats (identical copy in each module that runs; edit every copy together).
@@ -3041,6 +2893,90 @@ module.exports = function createRunStats(opts) {
 };
 
 module.exports.listen = (fn) => listeners.push(fn);
+return module.exports;
+},
+// from src/shared/serverid.js
+"shared_serverid": function (script, require, module, exports) {
+// the lobby's server id: polinex's skyblock.lobby().serverId, or (11-22: it read null all session, so no route was ever
+// kept) the scoreboard's date line "11/22/26 m74CV", or failing both the structure scanner's points. one reader for every
+// file (also globalThis.__nucServerId for the governor), the scoreboard and scanner read at most every 0.5s
+const serverId = globalThis.__nucServerId || (globalThis.__nucServerId = (() => {
+  let at = 0, id = null;
+  const scan = { pts: {}, id: null, newAt: 0 };
+  const SCAN_SAME = 8;
+  // polinex's serverId drops out for seconds at a time (11-22 bug report: m1BJ -> none -> m1BJ, 22 times in an hour);
+  // the last real one is kept through that, unless the scanner saw the structures move since (a real new lobby)
+  const SERVER_HOLD_MS = 120000;
+  let lastServer = null;
+  return () => {
+    try {
+      const l = skyblock.lobby && skyblock.lobby();
+      if (l && l.serverId) {
+        lastServer = { id: l.serverId, at: Date.now() };
+        return l.serverId;
+      }
+    } catch (e) { /* no lobby api */ }
+    if (lastServer && Date.now() - lastServer.at < SERVER_HOLD_MS) {
+      if (Date.now() - at >= 500) {
+        at = Date.now();
+        scanId();
+      }
+      if (!(scan.newAt > lastServer.at)) return lastServer.id;
+      lastServer = null;
+      return (id = scan.id);
+    }
+    if (Date.now() - at < 500) return id;
+    at = Date.now();
+    id = null;
+    try {
+      for (const line of (skyblock.scoreboard && skyblock.scoreboard()) || []) {
+        const m = /\d\d\/\d\d\/\d\d\s+([A-Za-z]+\d+[A-Za-z0-9]*)/.exec(String(line).replace(/[^\x20-\x7E]/g, ""));
+        if (m) return (id = m[1]);
+      }
+    } catch (e) { /* no scoreboard */ }
+    // no server id anywhere (11-22: polinex's streamer mode, hide server, blanks both): the structures' places, random
+    // per lobby. the id is the first structure seen there; two names moving (or one, with nothing else matching) is a
+    // new lobby. bal's point drifts, so it's left out
+    return (id = scanId());
+  };
+  function scanId() {
+    let list;
+    try {
+      list = skyblock.chStructures ? skyblock.chStructures() : null;
+    } catch (e) {
+      return scan.id;
+    }
+    const seen = {};
+    for (const s of list || []) {
+      if (!s || !s.name || /\bbal\b/i.test(s.name) || typeof s.x !== "number") continue;
+      (seen[s.name] = seen[s.name] || []).push({ x: s.x, z: s.z });
+    }
+    const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z) <= SCAN_SAME;
+    let moved = 0, matched = 0;
+    for (const name of Object.keys(seen)) {
+      const was = scan.pts[name];
+      if (!was) continue;
+      if (seen[name].some((p) => was.some((q) => near(p, q)))) matched++;
+      else moved++;
+    }
+    if (scan.id && (moved >= 2 || (moved >= 1 && !matched))) {
+      scan.pts = {};
+      scan.id = null;
+      scan.newAt = Date.now();
+    }
+    for (const name of Object.keys(seen)) {
+      const was = scan.pts[name] || (scan.pts[name] = []);
+      for (const p of seen[name]) if (!was.some((q) => near(p, q))) was.push(p);
+    }
+    if (!scan.id) {
+      const first = Object.keys(seen).sort()[0];
+      if (first) scan.id = `scan:${first}@${Math.round(seen[first][0].x)},${Math.round(seen[first][0].z)}`;
+    }
+    return scan.id;
+  }
+})());
+
+module.exports = serverId;
 return module.exports;
 },
 // from src/shared/storage.js
@@ -3252,6 +3188,81 @@ function createStorageGrab(opts) {
 }
 
 module.exports = { createStorageGrab, parseStorages };
+return module.exports;
+},
+// from src/shared/tracer.js
+"shared_tracer": function (script, require, module, exports) {
+// debug trace for an area's runs, every line tagged (goblin "[GBH]", precursor "[PCR]", placer "[NUC]", divan "[MOD]")
+const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
+// hypixel resends the stat bar as overlay chat every few ticks
+const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
+const FULL_LINE_EVERY = 10;
+
+const r3 = (n) => (Math.round(n * 1000) / 1000).toFixed(3);
+const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
+// the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
+const detailed = () => !script.detailedTrace || script.detailedTrace();
+
+module.exports = function createTracer(tag) {
+  let label = null;
+  let t0 = 0;
+  let tickNo = 0;
+  let lastLine = "";
+  let linesSinceFull = 0;
+  const recentChat = [];
+
+  function log(kind, msg) {
+    if (!label) return;
+    script.log(`${tag} ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
+  }
+
+  function traceTick() {
+    const p = player.pos();
+    const keys = KEYS.filter(([k]) => player.isKeyDown(k)).map(([, c]) => c).join("") || "-";
+    const line = `pos=(${r3(p.x)},${r3(p.y)},${r3(p.z)}) look=${r1(player.yaw())}/${r1(player.pitch())} `
+      + `mot=(${r3(player.motionX())},${r3(player.motionZ())}) ground=${player.onGround()} keys=${keys} held=${player.heldItemSlot()}`;
+    // only log a tick when something moved, plus a reminder line now and then
+    if (line === lastLine && ++linesSinceFull < FULL_LINE_EVERY) return;
+    linesSinceFull = 0;
+    lastLine = line;
+    log("T", line);
+  }
+
+  return {
+    start(name) {
+      label = name;
+      t0 = Date.now();
+      lastLine = "";
+      script.log(`${tag} ===== ${name} started =====`);
+    },
+    stop(reason) {
+      if (!label) return;
+      script.log(`${tag} ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
+      label = null;
+    },
+    active: () => label !== null,
+    log,
+    chatSince: (ms, re) => recentChat.find((c) => c.ms >= ms && re.test(c.text)) || null,
+
+    onTick() {
+      tickNo++;
+      if (label && detailed()) traceTick();
+    },
+
+    // network thread: only record here, the run reads it from tick
+    onChat(message) {
+      const text = util.stripColor(String(message || "")).trim();
+      if (!text || OVERLAY_CHAT.test(text)) return;
+      recentChat.push({ ms: Date.now(), text });
+      if (recentChat.length > 30) recentChat.shift();
+      log("CHAT", JSON.stringify(text));
+    },
+
+    onDeath(message) {
+      log("DEATH", JSON.stringify(String(message || "")));
+    },
+  };
+};
 return module.exports;
 },
 // from src/shared/zones.js

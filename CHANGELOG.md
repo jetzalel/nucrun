@@ -1,5 +1,12 @@
 # Changelog
 
+## 2026-11-28 shared helpers (no behaviour change)
+
+- New shared files: `serverid.js` (the lobby-id reader that routemem, walker and travel each had a copy of),
+  `tracer.js` (the tracer behind Goblin, Precursor, Placer and Divan) and `runkit.js` (the walk, stall and release
+  helpers the run files repeated). The bundle is still 25 files.
+- `dev/run_all.js` runs cases in parallel (`JOBS`, default one per core): 46s to about 10s.
+
 ## 2026-11-27 04:30: jungle no-warp edge on green's z
 
 - The Jungle Temple's bomb zone ends one block further out: its far z side is the scanner's edge minus 8 (was 7), so

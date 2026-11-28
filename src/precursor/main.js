@@ -1,6 +1,6 @@
 // precursor city part of the nuc run: logs where Professor Robot stands, then the run hands him the
 // Precursor Apparatus, walks into reach of the Sapphire crystal's barrier box and claims it
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
 const crystal = require("./crystal");
@@ -24,7 +24,7 @@ module.create({
   category: "QOL",
 });
 
-const tracer = createTracer();
+const tracer = createTracer("[PCR]");
 const grabOn = BooleanSetting("Precursor Grabber", "At the nucleus before the run: /gfs the Precursor Apparatus, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Apparatus Amount", "How many Precursor Apparatuses to take from sacks or buy when you carry none", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Apparatus Slot", "Hotbar slot (1-8) the Precursor Apparatus is moved to", 1, 8, 6, 1);

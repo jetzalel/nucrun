@@ -1,6 +1,6 @@
 // goblin holdout part of the nuc run: logs where King Yolkar stands, finds the Amber crystal's throne by scanning for
 // the cauldron braziers under it (a hint for its barrier box), and the run hands over the egg and claims the Amber crystal
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 const { createAnchor } = require("./locate");
 const crystal = require("./crystal");
@@ -48,7 +48,7 @@ module.create({
   category: "QOL",
 });
 
-const tracer = createTracer();
+const tracer = createTracer("[GBH]");
 const grabOn = BooleanSetting("Goblin Grabber", "At the nucleus before the run: /gfs the Goblin Egg, or insta-buy it from the bazaar if your sacks have none", false);
 const grabAmount = SliderSetting("Egg Amount", "How many Goblin Eggs to take from sacks or buy when you carry none (up to a stack, they're cheap)", 1, 64, 1, 1);
 const grabSlot = SliderSetting("Egg Slot", "Hotbar slot (1-8) the Goblin Egg is moved to", 1, 8, 8, 1);

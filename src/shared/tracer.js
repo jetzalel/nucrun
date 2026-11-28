@@ -1,4 +1,4 @@
-// debug trace for crystal placer runs; grep latest.log for "[NUC]"
+// debug trace for an area's runs, every line tagged (goblin "[GBH]", precursor "[PCR]", placer "[NUC]", divan "[MOD]")
 const KEYS = [["forward", "W"], ["left", "A"], ["backward", "S"], ["right", "D"], ["jump", "J"], ["sneak", "N"], ["sprint", "R"]];
 // hypixel resends the stat bar as overlay chat every few ticks
 const OVERLAY_CHAT = /^[\d,]+\/[\d,]+ /;
@@ -9,7 +9,7 @@ const r1 = (n) => (Math.round(n * 10) / 10).toFixed(1);
 // the per-tick lines are most of latest.log; in the nuc_run bundle they only run with its Detailed Trace setting on
 const detailed = () => !script.detailedTrace || script.detailedTrace();
 
-module.exports = function createTracer() {
+module.exports = function createTracer(tag) {
   let label = null;
   let t0 = 0;
   let tickNo = 0;
@@ -19,7 +19,7 @@ module.exports = function createTracer() {
 
   function log(kind, msg) {
     if (!label) return;
-    script.log(`[NUC] ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
+    script.log(`${tag} ${((Date.now() - t0) / 1000).toFixed(2)}s #${tickNo} ${kind} ${msg}`);
   }
 
   function traceTick() {
@@ -39,11 +39,11 @@ module.exports = function createTracer() {
       label = name;
       t0 = Date.now();
       lastLine = "";
-      script.log(`[NUC] ===== ${name} started =====`);
+      script.log(`${tag} ===== ${name} started =====`);
     },
     stop(reason) {
       if (!label) return;
-      script.log(`[NUC] ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
+      script.log(`${tag} ===== ${label} stopped after ${((Date.now() - t0) / 1000).toFixed(2)}s: ${reason} =====`);
       label = null;
     },
     active: () => label !== null,

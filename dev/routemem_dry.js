@@ -5,7 +5,7 @@ const fs = require("fs");
 global.on = () => {};
 global.skyblock = { chStructures: () => [{ name: "Goblin King", x: 520, y: 89, z: 643 }] };
 const m = { exports: {} };
-new Function("module", "exports", "require", fs.readFileSync(process.argv[2], "utf8"))(m, m.exports, () => ({}));
+new Function("module", "exports", "require", fs.readFileSync(process.argv[2], "utf8"))(m, m.exports, (p) => require(require("path").resolve(require("path").dirname(process.argv[2]), p)));
 const { cutBacktracks, cutRepeats, record, find, clearLobby } = m.exports;
 
 const W = (x, y, z) => ({ x, y, z, type: "WALK" });

@@ -44,7 +44,7 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 | `bal_dry.js` | Bal: a Yog (1024 hp) near his spawn. `NOTAG=1` without his nametag, `ONLYYOG=1` with Bal not loaded, `NOTEARNED=1` every claim click not earned (`late`: only the first) |
 | `debuglog_dry.js` | `src/governor/debuglog.js` with a fake clock and player through one run and its tail (header, chat, screens, action bar repeats, teleports, held item, hp, snapshots, a read that throws, marks), a second run, switching it off; then `dev/debuglog.js` cutting runs out of a fake `latest.log` |
 | `instantrot_dry.js` | Shared `instantrot.js` alone: not blatant (left alone), two modules holding it off, already off before (left off), a reload putting it back on from the store key, no such module |
-| `serverid_dry.js` | The shared server id reader (`globalThis.__nucServerId`, defined in `routemem.js`, `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line, read at most every 0.5 s |
+| `serverid_dry.js` | The shared server id reader (`serverid.js`, which sets `globalThis.__nucServerId`): Polinex's `serverId`, else the scoreboard's date line, read at most every 0.5 s |
 | `storage_dry.js` | `storage.js` alone: tools spread over storages, a full inventory, nothing anywhere, a tool already carried, a storage that never opens |
 | `waysin_dry.js` | `src/jungle/waysin.js` alone: the quickest way in per guardian origin, kept across a reload, a gone floor skipped |
 | `handback_race_dry.js` | `src/governor/handback.js` alone: Divan's ask to turn the detector macro back on before or after the governor sees the takeover end, a cancelled ask, the panic key |

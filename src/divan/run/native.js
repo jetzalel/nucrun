@@ -66,11 +66,6 @@
     return { why: `no ${NATIVE_MACRO} (macros: ${names.join(", ") || "none"})` };
   }
 
-  function yawTo(t) {
-    const p = player.pos();
-    return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
-  }
-
   // ---------------------------------------------------------------------------------------------------------
   // what to do next, from the inventory and what the keepers have said so far
   function decide() {

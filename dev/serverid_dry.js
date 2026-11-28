@@ -1,4 +1,4 @@
-// the shared server id reader (routemem.js, walker.js, travel.js): polinex's serverId, else the scoreboard's date line
+// the shared server id reader (serverid.js): polinex's serverId, else the scoreboard's date line
 // usage: node dev/serverid_dry.js <module dir>
 const path = require("path");
 require("./fake_polinex");

@@ -4,6 +4,9 @@
 const fakePolinex = require("./fake_polinex");
 const fs = require("fs");
 const source = fs.readFileSync(process.argv[2], "utf8");
+// routemem's one require is ./serverid, its sibling, evaluated afresh per load as when it was inlined
+const serverIdSource = fs.readFileSync(require("path").join(require("path").dirname(process.argv[2]), "serverid.js"), "utf8");
+const requireSibling = () => { const m = { exports: {} }; new Function("module", "exports", serverIdSource)(m, m.exports); return m.exports; };
 global.on = () => {};
 let structs = [{ name: "Goblin King", x: 520, y: 89, z: 643 }, { name: "Mines of Divan", x: 753, y: 88, z: 475 }];
 global.skyblock = { chStructures: () => structs };
@@ -16,7 +19,7 @@ function storeFor(ns) {
 }
 function load(ns) {
   const m = { exports: {} };
-  new Function("script", "module", "exports", "require", source)(storeFor(ns), m, m.exports, () => ({}));
+  new Function("script", "module", "exports", "require", source)(storeFor(ns), m, m.exports, requireSibling);
   return m.exports;
 }
 function reload() {
@@ -108,7 +111,7 @@ fakePolinex.lobby("mini1A");
 
 if (globalThis.__nucLobby) delete globalThis.__nucLobby.routes;
 const plain = { exports: {} };
-new Function("module", "exports", "require", source)(plain, plain.exports, () => ({}));
+new Function("module", "exports", "require", source)(plain, plain.exports, requireSibling);
 plain.exports.record(DIVAN, divanRoute, 14000);
 check("no script store (dev harness): still keeps routes in memory", plain.exports.count() === 1);
 

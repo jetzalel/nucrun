@@ -1,11 +1,11 @@
 // crystal placer: places all five crystals in the crystal nucleus. the governor starts it once all five are
 // collected; it also works as a module of its own
-const createTracer = require("./trace");
+const createTracer = require("./tracer");
 const createRunner = require("./run");
 
 const argb = (a, rgb) => ((a << 24) | rgb) | 0;
 
-const tracer = createTracer();
+const tracer = createTracer("[NUC]");
 const runner = createRunner(tracer, () => runModule.toggle(false));
 
 // one module that runs the placer: a separate marker module turned out to be the one people turned on (its keybind

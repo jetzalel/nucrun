@@ -150,35 +150,19 @@ const UNSTICK_MAX = 2;
 const CORNER_GIVE_UP_TICKS = 60;
 const MAX_CLICKS_PER_STEP = 12;
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const frac = (n) => n - Math.floor(n);
-// player.yaw() comes back unwound (-190 for 170), so every comparison goes through these
-const normYaw = (a) => ((a % 360) + 360) % 360;
-const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
 
 const createRunStats = require("./runstat");
 // the module's own walks and planner warps, planned off the game thread (see walker.js)
 const walker = require("./walker");
+const { rand, flatDist, normYaw, yawDelta, yawTo, crystalStillNeeded, createRunKit } = require("./runkit");
 const crystal = require("./crystal");
-
-// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
-// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
-function crystalStillNeeded(name) {
-  const lines = Array.from(skyblock.tablist() || []).map(String);
-  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
-  if (i < 0) return true;
-  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
-  if (/not placed/i.test(text)) return false;
-  if (/not found/i.test(text)) return true;
-  if (/placed|found/i.test(text)) return false;
-  return !/✔|✓/.test(text);
-}
 
 module.exports = function createSkip(tracer, onEnd) {
   // no retries from inside the wall (not safe); only a wall mount that put us back in red wedges again
   const stats = createRunStats({ tag: "[JTS]", title: "Jungle Skip" });
   let run = null;
+  const { trackStall } = createRunKit(walker, tracer, () => run);
 
   function say(msg) {
     script.chat(`§bJungle Skip: §f${msg}`);
@@ -375,13 +359,6 @@ module.exports = function createSkip(tracer, onEnd) {
     run.jumpTimer = run.jumpDown ? 2 + Math.floor(Math.random() * 2) : 1 + Math.floor(Math.random() * 2);
   }
 
-  function trackStall() {
-    const p = player.pos();
-    run.stall = flatDist(p, run.lastPos) < STALL_MOVE ? run.stall + 1 : 0;
-    run.lastPos = p;
-    return run.stall;
-  }
-
   function cornerHeading() {
     return run.heading ?? normYaw(player.yaw());
   }
@@ -420,13 +397,6 @@ module.exports = function createSkip(tracer, onEnd) {
     }
     run.mountLookStartedAt = run.stepTicks;
     look(run.mountYaw, run.mountPitch, `mount (${why})`);
-  }
-
-  // nav's path goes through block centres and once swung a block east in a straight corridor, losing sprint speed
-  // on the swerve; skip every node that has a clear straight walk past it so open ground becomes one line
-  function yawTo(t) {
-    const p = player.pos();
-    return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
   }
 
   // turns toward the planned barrier while coasting in, so the claim aim has little left to do

@@ -84,30 +84,6 @@
     tracer.log("RUN", msg);
   }
 
-  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
-  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
-  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // walker.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
-
-  function walkFailed() {
-    const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
-    if (w.retries >= WALK_RETRIES) return true;
-    w.retries++;
-    w.at = Date.now();
-    walker.stop();
-    const ok = walker.walkTo(w.target, w.options);
-    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
-    return !ok;
-  }
-
   // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
   // stops the player or the game caused, and missing items, never retry
   const RECOVER = {
@@ -200,16 +176,6 @@
     run.stepAt = Date.now();
     run.stepTicks = 0;
     say(`step ${step}`);
-  }
-
-  const elapsed = () => Date.now() - run.stepAt;
-
-  // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
-  function releaseControls() {
-    walker.stop();
-    rotation.generalStopRotation();
-    rotation.pathFindStopRotation();
-    player.resetWASD();
   }
 
   function stopWarps() {

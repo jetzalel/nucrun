@@ -10,6 +10,7 @@ const pathq = require("./pathq");
 const createRunStats = require("./runstat");
 const { createLocate } = require("./locate");
 const { createItemGrab } = require("./grab");
+const { rand, skewed, tailed, flatDist, floorAlong, normYaw, yawDelta, fmt, yawTo, crystalStillNeeded, createRunKit } = require("./runkit");
 // polinex's structure scanner name for king yolkar (feature list: "Goblin Queen/King"; the queen is the den, ~140 away)
 const STRUCTURE = /yolkar|goblin king|^king\b/i;
 const KING_NAME = /king yolkar/i;
@@ -44,10 +45,7 @@ const DEN_WAIT_MS = 8000;
 const DEN_TRAVEL_TIMEOUT_MS = 45000;
 const DEN_ARRIVAL = 1.5;
 
-const COAST_MIN_SPEED = 0.02;
-const COAST_RELEASE_WINDOW = 0.3;
 const SETTLED_SPEED = 0.01;
-const STALL_MOVE = 0.01;
 const SPOT_ARRIVAL = 0.3;
 const SPOT_CLOSE_ENOUGH = 0.5;
 const FACE_BEFORE_WALK = 20;
@@ -72,33 +70,6 @@ const CRYSTAL_CLAIMED = /crystal found/i;
 const CRYSTAL_ALREADY = /already placed this crystal/i;
 const MIN_HEALTH = 10;
 
-const rand = (a, b) => a + Math.random() * (b - a);
-const skewed = (a, b) => a + (b - a) * [Math.random(), Math.random(), Math.random(), Math.random()].sort((x, y) => x - y)[1];
-// mostly near `mid`, now and then a good deal longer, never under `min`
-const tailed = (mid, min, max) => {
-  const spread = (Math.random() + Math.random() + Math.random()) * 2 / 3 - 1;
-  const slow = Math.random() < 0.07 ? rand(1.8, 4) : 1;
-  return Math.max(min * rand(1, 1.15), Math.min(max, mid * Math.exp(spread * 0.9) * slow));
-};
-const flatDist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
-
-function floorAlong(a, b) {
-  const steps = Math.ceil(flatDist(a, b) * 2);
-  const y = Math.floor(a.y) - 1;
-  for (let i = 1; i <= steps; i++) {
-    const x = a.x + (b.x - a.x) * i / steps, z = a.z + (b.z - a.z) * i / steps;
-    if (!world.isSolid({ x, y, z }) && !world.isSolid({ x, y: y - 1, z })) return false;
-  }
-  return true;
-}
-// player.yaw() comes back unwound (-190 for 170)
-const normYaw = (a) => ((a % 360) + 360) % 360;
-const yawDelta = (to, from) => ((to - from) % 360 + 540) % 360 - 180;
-const fmt = (p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)}, ${p.z.toFixed(2)})`;
-
-// see walk() / walkFailed()
-const WALK_SETTLE_MS = 250;
-const WALK_RETRIES = 1;
 // times a run goes back to travel after landing out of reach (king or claim spot)
 const RETRAVELS = 2;
 
@@ -139,19 +110,6 @@ const SPEED_MIN_BPS = 2;
 const SPEED_EMA = 0.05;
 
 // opts.grab: { item, on(), amount(), slot() }, the Goblin Grabber settings
-// the crystal's own tab entry ("Amber: ✖ Not Found" / "✖ Not Placed" / "Placed"); the words decide, "Not Placed"
-// has a ✖ too. true while it's still not found (or the tab list doesn't show it)
-function crystalStillNeeded(name) {
-  const lines = Array.from(skyblock.tablist() || []).map(String);
-  const i = lines.findIndex((l) => new RegExp(`^\\s*${name}\\s*:`, "i").test(l));
-  if (i < 0) return true;
-  const text = /:\s*\S/.test(lines[i]) ? lines[i] : `${lines[i]} ${lines[i + 1] || ""}`;
-  if (/not placed/i.test(text)) return false;
-  if (/not found/i.test(text)) return true;
-  if (/placed|found/i.test(text)) return false;
-  return !/✔|✓/.test(text);
-}
-
 module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}) {
   const loadNum = (k, d) => { const v = Number(script.get(k)); return v > 0 ? v : d; };
   let walkBps = loadNum("walkBps", WALK_BPS_GUESS);
@@ -159,6 +117,7 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   let lastSpeedSave = 0;
   const stats = createRunStats({ tag: "[GBH]", title: "Goblin" });
   let run = null;
+  const { walk, walkSettled, walkDone, walkFailed, elapsed, trackStall, coastRelease, releaseControls } = createRunKit(walker, tracer, () => run);
   // started before King Yolkar was logged: travelling to the structure scanner's King Yolkar until he is
   let locating = null;
   // the item grabber at the nucleus, before the run (or its locating trip) starts
@@ -167,30 +126,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
   function say(msg) {
     script.chat(`§6Goblin Run: §f${msg}`);
     tracer.log("RUN", msg);
-  }
-
-  // walker.failed() can still hold the previous walk's result for a tick or two after a new walkTo (precursor stopped
-  // 0.4s into a slab walk that worked fine the next run), and a real miss often works on a second ask: a failure only
-  // counts once the walk has settled, and the same walk is asked for again once before the run gives up
-  function walk(target, options) {
-    run.walk = { target, options, at: Date.now(), retries: 0 };
-    return walker.walkTo(target, options);
-  }
-
-  const walkSettled = () => !run.walk || Date.now() - run.walk.at >= WALK_SETTLE_MS;
-  // walker.finished() has the same stale tick or two as failed()
-  const walkDone = () => !!run.walk && walkSettled() && walker.finished();
-
-  function walkFailed() {
-    const w = run && run.walk;
-    if (!w || Date.now() - w.at < WALK_SETTLE_MS || !walker.failed()) return false;
-    if (w.retries >= WALK_RETRIES) return true;
-    w.retries++;
-    w.at = Date.now();
-    walker.stop();
-    const ok = walker.walkTo(w.target, w.options);
-    tracer.log("WARN", `nav failed toward ${fmt(w.target)} from ${fmt(player.pos())}, asking again (retry ${w.retries}) started=${ok}`);
-    return !ok;
   }
 
   // a failed step goes back to an earlier one (RECOVER) instead of ending the run, within runstat.js's budget;
@@ -260,16 +195,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     run.stall = 0;
     run.lastPos = player.pos();
     say(`step ${step}`);
-  }
-
-  const elapsed = () => Date.now() - run.stepAt;
-
-  // the etherwarp follower aims on its own; a leftover general or nav rotation fights it and no warp ever fires
-  function releaseControls() {
-    walker.stop();
-    rotation.generalStopRotation();
-    rotation.pathFindStopRotation();
-    player.resetWASD();
   }
 
   function findKing(origin) {
@@ -450,18 +375,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     return e ? `${e.id} "${util.stripColor(e.name || "")}"${e.player ? " (player)" : ""}` : "nothing";
   }
 
-  function trackStall() {
-    const p = player.pos();
-    run.stall = flatDist(p, run.lastPos) < STALL_MOVE ? run.stall + 1 : 0;
-    run.lastPos = p;
-    return run.stall;
-  }
-
-  function yawTo(t) {
-    const p = player.pos();
-    return normYaw(Math.atan2(-(t.x - p.x), t.z - p.z) * 180 / Math.PI);
-  }
-
   // turns toward the planned barrier while coasting in, so the claim aim has little left to do
   function startClaimLook(why) {
     if (run.claimLookAt || !run.claimSpot.aim) return;
@@ -472,24 +385,6 @@ module.exports = function createRunner(tracer, getKing, getDen, onEnd, opts = {}
     tracer.log("ROTATE", `toward the box (${why})`);
   }
 
-
-  // releases W on the tick whose predicted coasting stop lands closest to the target; true once released
-  function coastRelease(target) {
-    const stop = player.predictStop();
-    if (!stop) return false;
-    const p = player.pos();
-    const mx = player.motionX(), mz = player.motionZ(), speed = Math.hypot(mx, mz);
-    if (speed <= COAST_MIN_SPEED) return false;
-    const stepX = player.x() - player.prevX(), stepZ = player.z() - player.prevZ();
-    const stopDist = flatDist(stop, target);
-    const nextDist = flatDist({ x: stop.x + stepX, z: stop.z + stepZ }, target);
-    if (stopDist >= COAST_RELEASE_WINDOW || nextDist < stopDist) return false;
-    tracer.log("WALK", `releasing early at ${fmt(p)} speed=${speed.toFixed(3)}, coasting to (${stop.x.toFixed(3)}, ${stop.z.toFixed(3)})`);
-    walker.stop();
-    player.resetWASD();
-    player.setKey("sprint", false);
-    return true;
-  }
 
   function startSpotNav(why) {
     player.resetWASD();

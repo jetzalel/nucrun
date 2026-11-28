@@ -7,7 +7,11 @@ claim the Topaz crystal from the cage roof. Grep `latest.log` for `[BAL]`.
 
 | File | What it does |
 |---|---|
-| `main.js` | Cage anchor, Bal tracking, modules and the run (travel → wait → fight → claim) |
+| `main.js` | Cage anchor, Bal tracking, modules and the run (travel → wait → fight → claim); parts by topic in `main/` |
+| `crystal.js` | Shared crystal box claim (`src/shared/`) |
+| `walker.js` | Shared walking and etherwarp helpers (`src/shared/`) |
+| `loadout.js` | Shared Loadout Swap wrapper (`src/shared/`) |
+| `instantrot.js` | Shared: holds Polinex's Instant Rotations off at the ledge (`src/shared/`) |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 

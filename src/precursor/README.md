@@ -11,7 +11,8 @@ which is responsible for having the apparatus in the inventory. First in-game ru
 | `main.js` | Logs Professor Robot's spot, finds the crystal's barrier box, modules, event hooks, waypoints |
 | `run.js` | **Precursor Run**: robot → apparatus → into reach of the crystal box → claim |
 | `crystal.js` | Shared crystal box: find it, plan where to stand, aim and click (`src/shared/`) |
-| `trace.js` | `[PCR]` debug trace in `latest.log` and the chat buffer the run reads |
+| `tracer.js` | Shared `[PCR]` debug trace in `latest.log` and the chat buffer the run reads (`src/shared/`) |
+| `runkit.js` | Shared walk, stall and release helpers (`src/shared/`) |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 | `locate.js` | Shared structure scanner anchor + locate (`src/shared/`) |

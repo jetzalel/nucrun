@@ -9,7 +9,8 @@ the Governor once all five are collected; for now it runs on its own.
 | --- | --- |
 | `main.js` | **Crystal Placer**: the one module, runs the placer and marks the barrier being clicked |
 | `run.js` | The run: travel → find → (warp or walk → click) per slot → loot → summary |
-| `trace.js` | `[NUC]` trace lines in `latest.log` |
+| `tracer.js` | Shared `[NUC]` trace lines in `latest.log` (`src/shared/`) |
+| `runkit.js` | Shared walk, stall and release helpers (`src/shared/`) |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 

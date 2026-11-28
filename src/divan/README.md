@@ -9,15 +9,17 @@ Keeper, claim the Jade crystal. The run ends at the crystal (the governor will o
 | File | What it does |
 |---|---|
 | `main.js` | Finds the mines from its Keepers, modules, buttons, event hooks, waypoints |
-| `run.js` | **Mines of Divan Run**: travel → detector → hunt → keepers → claim |
+| `run.js` | **Mines of Divan Run**: travel → detector → hunt → keepers → claim; parts by topic in `run/` |
+| `storage_check.js` | Which slots of an open `/ec` page or backpack are full or empty |
+| `tracer.js` | Shared base of the trace (`src/shared/`) |
 | `solver.js` | Keeper offsets, the 42 treasure spots, the detector maths |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 | `locate.js` | Shared structure scanner anchor + locate (`src/shared/`) |
-| `trace.js` | `[MOD]` debug trace in `latest.log`, the chat buffer and the latest detector reading |
-| `storage.js` | Takes items out of `/ec` pages and `/bp` slots (Tools From Storage); shared, meant for the jungle key and apparatus next |
+| `trace.js` | `[MOD]` debug trace in `latest.log`, the chat buffer and the latest detector reading, on top of `tracer.js` |
+| `storage.js` | Shared: takes items out of `/ec` pages and `/bp` slots (Tools From Storage) (`src/shared/`) |
 
-Dry run (fake Polinex globals, kept outside the scripts folder): `node dry_run.js <script dir> [noDetector|haveTwo] [seed]`.
+Dry runs: `dev/storage_dry.js` and `dev/locate_dry.js` (see `dev/run_all.js` for their scenarios).
 
 ## Modules (QOL category)
 

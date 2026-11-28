@@ -35,6 +35,29 @@ before testing a change in game, and add a scenario when a bug gets fixed so it 
 | `fake_polinex.js` | Not a harness: required first by every harness, fills in Polinex APIs the harness doesn't fake (`skyblock.mana` / `lobby`, `transmission` with no item, `scan`, `entity.players`, `setting.tab`, ...) with defaults that keep the old behaviour. `fakePolinex.lobby("mini2B")` changes server |
 | `grapple_dry.js` | `src/jungle/grapple.js` on a straight walk over flat ground, played by the module's own hook and flight physics: a hop that lands, a refused hook, reels with no pull, hops not allowed, no hook |
 | `profit_dry.js` | The governor's profit tracking (`src/governor/profit.js`): the nucleus loot bundle, claim costs kept through a reload or a new tracker session, the Bal pet, the Divan's Alloy RNG meter share and payout, profit per run and lifetime |
+| `ahead_dry.js` | Shared travel's planning ahead at the nucleus: the settle after a warp or world load, only the areas still to do, none with the macro off |
+| `baltimer_dry.js` | `src/governor/baltimer.js`: contested lobbies, and learning how fast others kill Bal |
+| `box_dry.js` | `crystal.js` on a voxel world: finding the barrier box and choosing where to claim from |
+| `claim_crowd_dry.js` | A crystal claim with another player standing in us |
+| `crystal_dry.js` | Precursor run: the walk to the crystal's box parks short |
+| `deposit_dry.js` | `src/governor/deposit.js` and the storage menu (`deposit_editor.js`) |
+| `governor_dry.js` | The real governor, planner and Bal timer with fake modules and a fake clock; `mount` loads the built `nuc_run/` |
+| `grab_dry.js` | A module's `grab.js`: sacks, then bazaar, then the hotbar swap |
+| `grapple_grid_dry.js` | The grapple look grid on captured walks to the Jungle guardian (`fixtures/`) |
+| `grapple_selection_dry.js` | Which grapple angle is picked when the highest gain isn't safe |
+| `handback_dry.js` | What happens after a detector-macro takeover ends without handing back |
+| `jungle_trace_dry.js` | Event timing for the Jungle skip's pet and rod decisions |
+| `menugate_dry.js` | `src/governor/menugate.js`: a module is dropped while a menu is up |
+| `planner_dry.js` | The governor planner's per-area leg times |
+| `routemem_dry.js` | `routemem.js`'s trims on recorded routes |
+| `routemem_reload_dry.js` | Kept routes across a script reload and a lobby change |
+| `skip_floor_dry.js` | Where the Jungle skip stands and wedges for different floor heights |
+| `strides_dry.js` | `src/jungle/strides.js` against vanilla sprint-jump physics |
+| `terrain_deep_dry.js` | `terrain.search` from the nucleus down through a cave |
+| `terrain_reader_dry.js` | The terrain bulk reader copies each chunk once |
+| `tunnel_dry.js` | When the walker's instant transmission on a climb goes through |
+| `walker_dry.js` | The shared walker against a fake async planner |
+| `zones_dry.js` | `zones.js` on its own: the temple's box as trips see it |
 | `temple_dry.js` | `src/jungle/temple.js`: in on the entry line or a refused warp (that trip only), out on the tablist speed rising or a lobby change |
 | `warp_dry.js` | Jungle run: key hand-in, the 4-block step out, then the green warp refused until you've walked N blocks toward it |
 | `door_dry.js` | Jungle run: the guardian accepts the key, or says the door is already open |

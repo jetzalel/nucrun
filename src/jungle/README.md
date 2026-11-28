@@ -10,8 +10,11 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 |---|---|
 | `main.js` | Temple waypoints (from Mado's Nucleus Utilities), module toggles, event hooks |
 | `run.js` | **Jungle Temple Run**: guardian → key → etherwarp green → orange → hands off to the skip |
-| `skip.js` | Armadillo wall clip and the crystal claim |
-| `trace.js` | `[JTS]` debug trace in `latest.log` |
+| `skip.js` | The skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
+| `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
+| `grapple.js` | Grappling hook hops on the walk stretches (parts in `grapple/`) |
+| `strides.js` | Sprint jumps on the temple's straights |
+| `runkit.js` | Shared walk, stall and release helpers (`src/shared/`) |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 | `locate.js` | Shared structure scanner anchor + locate (`src/shared/`) |
@@ -19,8 +22,6 @@ First full hands-off loop: 2026-10-14, about 19 s from inside the temple to "✦
 | `waysin.js` | The temple's quickest way in, kept per guardian origin and in the store: where the trip last stood outside the no-cast zone and how long the walk in took; the next trip aims for the quickest (`WAYIN` lines) |
 | `instantrot.js` | Shared (`src/shared/`, Bal uses it too): Polinex's **Instant Rotations** held off in blatant mode. Jungle holds it off once a run or skip is inside the temple's no-ability zone (`temple.inside()`) and lets go when neither is running (`ROT` lines) |
 | `grab.js` | **Jungle Grabber**: `/gfs`, else a bazaar insta-buy, then the swap into its hotbar slot (this module's own copy) |
-| `skip.js` | the skip, run by Jungle Temple Run: orange → armadillo clip → fall → crystal claim |
-| `trace.js` | `[JTS]` debug trace in `latest.log`, riding detection, pet/rod state, chat buffer |
 
 Dry runs are in `dev/` (`grapple_dry.js`, `skip_floor_dry.js`, `strides_dry.js`, `temple_dry.js`, `waysin_dry.js`,
 `travel_dry.js`; `dev/run_all.js` lists their scenarios). They're crude (no walls, instant clips); in-game logs are

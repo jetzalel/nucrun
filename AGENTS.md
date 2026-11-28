@@ -67,7 +67,8 @@ rebuild, commit both (`nuc_run_alpha/` isn't committed).
 - `main.js`: entry point. Registers the area's modules (`module.create`), buttons, event hooks, waypoints.
 - `run.js` (Bal keeps it all in `main.js`): the run as a **step state machine**. `STEPS[run.step]()` is called
   every client tick; `enter(step)` switches; `finish(ok, reason)` ends the run and releases every key.
-- `trace.js`: per-tick trace and event log written to `latest.log` with the area's tag. Logs are how every
+- Trace: per-tick trace and event log written to `latest.log` with the area's tag (Goblin, Precursor and Placer use
+  `src/shared/tracer.js`, Divan builds its `trace.js` on it, Jungle has its own `trace.js`, Bal logs from `main.js`). Logs are how every
   area was tuned: run it in game, grep the tag, read what happened tick by tick.
   The per-tick lines only run with the Nuc Run page's **Detailed Trace** setting on (`script.detailedTrace()`
   from the store shim); turn it on before recording a run to tune from.
@@ -80,6 +81,8 @@ rebuild, commit both (`nuc_run_alpha/` isn't committed).
   - `loadout.js`: native `helper.loadout(n)` wrapper (`createLoadoutSwap({ log }).tick(n)` → null while working,
     then `{ ok, why }`); stops the native handle on reset. Bal and Divan use it.
   - `instantrot.js`: Polinex's Instant Rotations held off while an area needs smooth aim (blatant mode only).
+  - `tracer.js`: the tracer (see above). `runkit.js`: the walk, stall and release helpers of the run files.
+  - `serverid.js`: the lobby id reader (see Lobby id below).
 - `solver.js` (Divan only): treasure spots and metal detector maths.
 
 ## Crystal claims (`crystal.js`)
@@ -197,8 +200,8 @@ Nothing loaded ahead to plan onto: `nav.walkTo` a bare point 100 out. Only the 2
   Anything else on a climb is dropped (a hop onto a ledge above the walk walks into the cliff).
 - Jungle's trip passes `grapple` (`src/jungle/grapple.js`): hops run on every walk stretch of the trip and the
   guardian walk, wherever a hop saves 1 s or more. A refused hook stops hops within 5 of that spot for the lobby.
-- **Lobby id**: every shared file reads it through `globalThis.__nucServerId` (defined the same in `routemem.js`,
-  `walker.js`, `travel.js`): Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
+- **Lobby id**: one reader, `serverid.js`, used by `routemem.js`, `walker.js` and `travel.js` and set as
+  `globalThis.__nucServerId` for the governor: Polinex's `serverId`, else the scoreboard's date line. `serverId` read null for whole
   sessions in 11-21/11-22, which silently turned off route memory; never read `skyblock.lobby()` directly. The cause:
   Polinex's **Streamer Mode** with **Hide Server** on (it also writes the nick over the scoreboard's server id); the
   governor says so in chat 10 s into a run with no id. With no server id at all the reader names the lobby from the

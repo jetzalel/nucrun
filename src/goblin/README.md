@@ -9,7 +9,8 @@ Queen's den and claim the Amber crystal. Verified in game 2026-10-14 (throne fin
 |---|---|
 | `main.js` | Logs King Yolkar, finds the throne by block scan, modules, buttons, event hooks |
 | `run.js` | **Goblin Holdout Run**: travel → approach → give → findDen → toDen → toSpot → look → claim |
-| `trace.js` | `[GBH]` debug trace in `latest.log` and the chat buffer the run reads |
+| `tracer.js` | Shared `[GBH]` debug trace in `latest.log` and the chat buffer the run reads (`src/shared/`) |
+| `runkit.js` | Shared walk, stall and release helpers (`src/shared/`) |
 | `travel.js` | Shared nuc run travel (`src/shared/`) |
 | `runstat.js` | Shared run stats: step times, `SUMMARY` line, on-screen status, retry budget (`src/shared/`) |
 | `locate.js` | Shared structure scanner anchor + locate (`src/shared/`) |
